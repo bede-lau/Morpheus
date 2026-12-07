@@ -1,0 +1,219 @@
+"""Behavioral tests for independent, seeded geometric experiment campaigns."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from pipeline import experiments as e
+
+
+class ScenarioTests(unittest.TestCase):
+    def config(self):
+        asset = {"id": "bowl", "category": "bowl", "dimensions": [0.1, 0.1, 0.1]}
+        return {
+            "seed": 42,
+            "tasks": ["bowl"],
+            "assets": [asset],
+            "distractors": 0,
+            "edgeMargin": 0.02,
+            "gap": 0.01,
+            "surfaces": [
+                {"id": "table", "kind": "table", "height": 0.7, "bounds": [0, 0, 1, 1]}
+            ],
+        }
+
+    def test_seed_and_identity(self):
+        c = self.config()
+        a = e.sample(c, 7)
+        self.assertEqual(a, e.sample(c, 7))
+        self.assertNotEqual(a, e.sample(c, 8))
+        self.assertEqual(a["objects"][0]["id"], "target-bowl")
+        self.assertEqual(c, self.config())
+
+    def test_impossible_support_exhausts(self):
+        c = self.config()
+        c["surfaces"][0]["bounds"] = [0, 0, 0.02, 0.02]
+        s = e.sample(c, 0)
+        self.assertEqual(s["status"], "generation_exhausted")
+        self.assertEqual(s["rejections"], 200)
+
+    def test_objects_stay_supported_and_separated(self):
+        c = self.config()
+        c["distractors"] = 3
+        for i in range(30):
+            s = e.sample(c, i)
+            self.assertEqual(s["status"], "valid")
+            for o in s["objects"]:
+                x0, y0, x1, y1 = o["bounds"]
+                self.assertGreaterEqual(x0, 0.02)
+                self.assertLessEqual(x1, 0.98)
+                self.assertGreaterEqual(y0, 0.02)
+                self.assertLessEqual(y1, 0.98)
+
+    def test_error_excluded_from_denominator(self):
+        rows = [
+            {
+                "task": "bowl",
+                "robot": "stretch",
+                "status": s,
+                "duration": 1,
+                "pathLength": 2,
+                "minimumBaseClearance": 0.1,
+            }
+            for s in ["completed", "failed", "partial", "error"]
+        ]
+        s = e.summary(rows)["bowl/stretch"]
+        self.assertEqual(s["evaluated"], 3)
+        self.assertEqual(s["errors"], 1)
+        self.assertAlmostEqual(s["completionRate"], 1 / 3)
+        self.assertLess(s["wilson95"][0], 1 / 3)
+        self.assertGreater(s["wilson95"][1], 1 / 3)
+
+    def test_reject_traversal(self):
+        with self.assertRaises(ValueError):
+            e.Store().path("../secret")
+
+    def test_unreviewed_surfaces_rejected(self):
+        with (
+            patch.object(
+                e,
+                "defaults",
+                return_value={
+                    "environmentRevision": "abc",
+                    **self.config(),
+                    "repetitions": 1,
+                    "robots": ["stretch"],
+                    "source": {},
+                    "assets": [{"id": "bowl", "category": "bowl"}],
+                },
+            ),
+            self.assertRaisesRegex(ValueError, "review"),
+        ):
+            e.freeze({"environmentRevision": "abc", **self.config()})
+
+    def test_persistence_resume_does_not_repeat_completed_trials(self):
+        c = self.config()
+        c.update(repetitions=2, robots=["stretch"])
+        with tempfile.TemporaryDirectory() as d:
+            store = e.Store(d)
+            ident = "a" * 32
+
+            def evaluate(c, s, t, r):
+                return {
+                    "scenario": s["index"],
+                    "task": t,
+                    "robot": r,
+                    "status": "error",
+                }
+
+            with patch.object(e, "evaluate", side_effect=evaluate) as run:
+                e.LOCK.acquire()
+                store.run(ident, c)
+                self.assertEqual(run.call_count, 2)
+                e.LOCK.acquire()
+                store.run(ident, c)
+                self.assertEqual(run.call_count, 2)
+            self.assertEqual(len(store.get(ident)["results"]), 2)
+
+    def test_mesh_support_rejects_void_and_height_mismatch(self):
+        c = self.config()
+        c["supportGrid"] = {
+            "xs": [0, 0.5, 1],
+            "ys": [0, 0.5, 1],
+            "height": [[0.7] * 3] * 3,
+            "occupied": [[True] * 3] * 3,
+        }
+        self.assertTrue(e.supported(c, [0.2, 0.2, 0.8, 0.8], 0.7))
+        self.assertFalse(e.supported(c, [0.2, 0.2, 0.8, 0.8], 1.0))
+        c["supportGrid"]["occupied"][1][1] = False
+        self.assertFalse(e.supported(c, [0.2, 0.2, 0.8, 0.8], 0.7))
+
+    def test_landing_checks_actual_point_reach(self):
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        from pipeline.task_planner import simulate
+
+        lm = {
+            "id": "destination",
+            "kind": "table",
+            "label": "table",
+            "position": [2, 0, 0.35],
+            "size": [4, 1, 0.7],
+            "experimentDestination": True,
+        }
+        world = SimpleNamespace(
+            spawn=np.array([-0.4, 0]), spawn_yaw=0, mesh=None, by_id={"destination": lm}
+        )
+        # Regression: a base near a broad region's edge is not near its center.
+        world.landmark_rect = lambda lm: (0, -0.5, 4, 0.5)
+        world.approach = lambda *args, **kw: {
+            "position": np.array([-0.4, 0]),
+            "distance": 0.4,
+            "yaw": 0,
+        }
+        world.astar = lambda *args: [np.array([-0.4, 0])]
+        world.smooth = lambda robot, path: path
+        _timeline, results, status = simulate(
+            world,
+            "stretch",
+            "Experiment transfer bowl",
+            [
+                {"action": "navigate", "target": "destination"},
+                {"action": "place", "target": "destination"},
+            ],
+        )
+        self.assertNotEqual(status, "completed")
+        self.assertIn("reach", results[-1]["note"])
+
+    def test_carried_proxy_detects_obstacle(self):
+        c = self.config()
+        c["room"] = {"objects": [{"position": [0.5, 0, 0.95], "size": [0.1, 0.2, 0.2]}]}
+        obj = {"id": "target-bowl", "asset": {"dimensions": [0.1, 0.1, 0.1]}}
+        scenario = {"objects": [obj]}
+        carry = {
+            "objectId": "target-bowl",
+            "pickTime": 0,
+            "placeTime": 2,
+            "pickAt": [0.415, 0, 0.95],
+            "placeAt": [1, 0, 0.95],
+            "carryOffset": [0, 0, 0.05],
+        }
+        replay = {
+            "robot": "stretch",
+            "carried": [carry],
+            "frames": [
+                {"time": 0, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+                {"time": 1, "position": [0.1, 0.02, 0], "yaw": 0, "armExtension": 0},
+            ],
+        }
+        self.assertIsNotNone(e.carried_collision(c, scenario, replay))
+        c["room"]["objects"] = []
+        self.assertIsNone(e.carried_collision(c, scenario, replay))
+
+    def test_real_planner_uses_scenario_target(self):
+        if not Path("public/samples/rustic-kitchen-collider.glb").exists():
+            self.skipTest("sample collider absent")
+        c = e.defaults()
+        for s in c["surfaces"]:
+            s["reviewed"] = True
+        c = e.freeze(c)
+        scenario = e.sample(c, 0)
+        self.assertEqual(scenario["status"], "valid")
+        r = e.evaluate(c, scenario, "bowl", "stretch")
+        target = next(
+            l for l in r["envelope"]["replay"]["landmarks"] if l["id"] == "target-bowl"
+        )
+        self.assertEqual(
+            target["position"],
+            next(o for o in scenario["objects"] if o["role"] == "target-bowl")[
+                "position"
+            ],
+        )
+        self.assertNotIn("physics", r["envelope"]["replay"])
+
+
+if __name__ == "__main__":
+    unittest.main()

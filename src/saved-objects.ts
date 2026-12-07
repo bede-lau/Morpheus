@@ -40,7 +40,7 @@ export class SavedObjectLayer{
  /** Put every replacement back at its saved pose. */
  resetPoses(){for(const item of this.items){this.root.attach(item.mesh);item.mesh.position.copy(item.position);item.mesh.quaternion.copy(item.quaternion)}}
  constructor(private view:RoomViewer){view.scene.add(this.root)}
- async load(scene:SavedObjects){
+ async load(scene:SavedObjects, synthetic=false){
   const token=++this.generation;
   const results=await Promise.allSettled(scene.replacements.map(async item=>{
    const mesh=(await new GLTFLoader().loadAsync(`/api/objects/assets/${encodeURIComponent(item.assetId)}/model.glb`)).scene;
@@ -49,10 +49,11 @@ export class SavedObjectLayer{
    const mask=new SplatEditSdf({type:SplatEditSdfType.BOX,opacity:0});mask.position.fromArray(item.selection.position);mask.scale.fromArray(item.selection.size).multiplyScalar(.5);edit.add(mask);edit.updateMatrixWorld(true);
    return {mesh,edit,id:item.id};
   }));
+  if(synthetic)for(const result of results)if(result.status==='fulfilled')result.value.edit.visible=false;
   const loaded=results.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
   if(token!==this.generation||results.some(result=>result.status==='rejected')){loaded.forEach(({mesh})=>free(mesh));if(token===this.generation)throw new Error('A saved SimReady mesh could not load.');return;}
   this.clear();
-  for(const {mesh,edit,id} of loaded){this.root.add(mesh);this.edits.push(edit);this.items.push({id,mesh,position:mesh.position.clone(),quaternion:mesh.quaternion.clone()})}
+  for(const {mesh,edit,id} of loaded){this.root.add(mesh);if(!synthetic)this.edits.push(edit);this.items.push({id,mesh,position:mesh.position.clone(),quaternion:mesh.quaternion.clone()})}
   if(this.view.splat){this.view.splat.edits=[...(this.view.splat.edits??[]),...this.edits];this.view.splat.updateVersion()}
  }
  private clear(){for(const item of this.items)if(item.mesh.parent!==this.root){item.mesh.parent?.remove(item.mesh);this.root.add(item.mesh)}this.items=[];if(this.view.splat){this.view.splat.edits=(this.view.splat.edits??[]).filter(edit=>!this.edits.includes(edit));this.view.splat.updateVersion()}this.edits=[];free(this.root);this.root.clear()}
