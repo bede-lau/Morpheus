@@ -574,6 +574,8 @@ def arm_pose_for(pos, target):
 
 def place_point(world, lm, pos, half_height):
     """Point on the destination top PLACE_INSET inside its edge nearest pos; z = surface top + half height."""
+    if lm.get("experimentDestination"):
+        return [*lm["position"][:2], lm["size"][2] + half_height]
     x0, y0, x1, y1 = world.landmark_rect(lm)
     inset = min(PLACE_INSET, (x1 - x0) / 2, (y1 - y0) / 2)
     p = np.array([min(max(pos[0], x0 + inset), x1 - inset), min(max(pos[1], y0 + inset), y1 - inset)])
@@ -687,7 +689,11 @@ def simulate(world, robot, task, steps):
             aborted = True
             continue
         lo, hi = prof["armHeight"]
-        horizontal = arrival["distance"] - 0.15
+        if lm.get('experimentInvalid'):
+            results.append({'name':title,'status':'failed','note':lm['experimentInvalid']})
+            aborted=True
+            continue
+        horizontal = (float(np.linalg.norm(tl.pos-np.array(lm['position'][:2]))) if lm.get('experimentDestination') else arrival['distance']) - 0.15
         limit = prof["reach"] + (GRIPPER if step["action"] == "pick" else 0.0)
         if not lo <= top <= hi or horizontal > limit:
             tl.event(f"The {name} is out of reach")

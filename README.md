@@ -242,6 +242,10 @@ OPENAI_API_KEY=sk-...           # Decisions only (gpt-6-luna): matching + feasib
 OPENAI_TERRA_API_KEY=sk-...     # optional, terra-class vision only
 ```
 
+### Randomized robustness experiments
+
+Open the workspace and choose **Robustness** to review support regions, randomize classified objects and prepared-asset clutter, and evaluate bowl, cup and plate transfers across seeded layouts. Configure repetitions, inspect trial replays, and export JSON/CSV reports. These runs measure geometric feasibility, not physical manipulation success. See [the experiment guide](docs/EXPERIMENTS.md) for constraints, evidence limits, API and CLI usage.
+
 ### Regenerate the data
 
 ```sh

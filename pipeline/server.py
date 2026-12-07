@@ -56,6 +56,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": "Only localhost browser origins are allowed"})
             return
         path = urlparse(self.path).path
+        from .experiments import handle
+        if handle(self, "GET", path): return
         try:
             result = self.environment_store.read(path)
             if result is None:
@@ -80,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed_origin():
             self._json(403, {"error": "Only localhost browser origins are allowed"})
             return
-        if self.path not in {"/api/validate", "/api/export", "/api/tasks/plan"}:
+        if self.path not in {"/api/validate", "/api/export", "/api/tasks/plan"} and not self.path.startswith("/api/experiments"):
             self._json(404, {"error": "Not found"})
             return
         try:
@@ -98,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             manifest = json.loads(self.rfile.read(size))
+            from .experiments import handle
+            if handle(self, "POST", self.path, manifest): return
             if self.path == "/api/tasks/plan":
                 self._send(*self.task_store.plan(manifest))
             elif self.path == "/api/validate":

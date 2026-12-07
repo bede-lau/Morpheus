@@ -49,6 +49,16 @@ class HostedVisitorIsolationTests(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, json.load(exc)
 
+    def test_experiment_artifacts_are_visitor_isolated(self):
+        from pipeline.experiments import write
+        ident='1'*32; a='2'*64; b='3'*64
+        root=self.root/'output'/'visitors'/hashlib.sha256(a.encode()).hexdigest()/'experiments'/ident
+        write(root/'state.json',{'id':ident,'status':'completed','total':0})
+        self.assertEqual(self.request('/api/experiments/'+ident)[0],401)
+        self.assertEqual(self.request('/api/experiments/'+ident,a)[0],200)
+        self.assertEqual(self.request('/api/experiments/'+ident,b)[0],404)
+        self.assertEqual(self.request('/api/experiments/'+ident+'/cancel',b,{})[0],404)
+
     def test_existing_visitors_receive_the_current_builtin_catalog(self):
         token = 'c' * 64
         visitor = self.root / 'output' / 'visitors' / hashlib.sha256(token.encode()).hexdigest()
