@@ -211,6 +211,15 @@ class ScenarioTests(unittest.TestCase):
         self.assertIsNotNone(e.carried_collision(c, scenario, replay))
         c["room"]["objects"] = []
         self.assertIsNone(e.carried_collision(c, scenario, replay))
+        scenario["objects"].append(
+            {
+                "id": "rotated-spoon",
+                "position": [0.41516, 0.12, 0.95],
+                "asset": {"dimensions": [0.4, 0.02, 0.02]},
+                "bounds": [0.40516, -0.08, 0.42516, 0.32],
+            }
+        )
+        self.assertIsNotNone(e.carried_collision(c, scenario, replay))
 
     def test_real_planner_uses_scenario_target(self):
         if not Path("public/samples/rustic-kitchen-collider.glb").exists():
