@@ -493,8 +493,10 @@ def carried_collision(config, scenario, replay):
                     ox, oy, oz = other["position"]
                     sx, sy, sz = other["asset"]["dimensions"]
                     if (
-                        abs(px - ox) < radius + sx / 2
-                        and abs(py - oy) < radius + sy / 2
+                        abs(px - ox)
+                        < radius + (other["bounds"][2] - other["bounds"][0]) / 2
+                        and abs(py - oy)
+                        < radius + (other["bounds"][3] - other["bounds"][1]) / 2
                         and abs(pz - oz) < dz / 2 + sz / 2
                     ):
                         return t
@@ -738,6 +740,8 @@ class Store:
         results = []
         for p in sorted(root.glob("trial-*.json")):
             results.append(json.loads(p.read_text()))
+        if state.get("status") == "running" and not LOCK.locked():
+            state["status"] = "interrupted"
         state["results"] = [
             {k: v for k, v in r.items() if k != "envelope"} for r in results
         ]

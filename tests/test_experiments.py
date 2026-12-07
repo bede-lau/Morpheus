@@ -125,6 +125,16 @@ class ScenarioTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
             self.assertEqual(len(store.get(ident)["results"]), 2)
 
+    def test_orphan_running_job_is_resumable(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = e.Store(d)
+            ident = "b" * 32
+            e.write(
+                store.path(ident) / "state.json",
+                {"status": "running", "id": ident, "total": 1},
+            )
+            self.assertEqual(store.get(ident)["status"], "interrupted")
+
     def test_mesh_support_rejects_void_and_height_mismatch(self):
         c = self.config()
         c["supportGrid"] = {
