@@ -118,6 +118,8 @@ def freeze(body, scene_path=None):
         or body.get("environmentRevision") != base["environmentRevision"]
     ):
         raise ValueError("Room revision changed. Reload configuration.")
+    if "source" in body and digest(body["source"]) != digest(base["source"]):
+        raise ValueError("Saved object scene changed. Reload configuration.")
     out = {
         k: body.get(k, base[k])
         for k in (

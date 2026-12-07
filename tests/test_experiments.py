@@ -74,6 +74,15 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.Store().path("../secret")
 
+    def test_changed_object_scene_rejected(self):
+        with patch.object(
+            e,
+            "defaults",
+            return_value={"environmentRevision": "same", "source": {"revision": 2}},
+        ):
+            with self.assertRaisesRegex(ValueError, "object scene changed"):
+                e.freeze({"environmentRevision": "same", "source": {"revision": 1}})
+
     def test_unreviewed_surfaces_rejected(self):
         with (
             patch.object(
