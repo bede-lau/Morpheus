@@ -32,3 +32,4 @@ output/discovery/*
 .openai/
 COORDINATION.md
 *.tsbuildinfo
+.vercel

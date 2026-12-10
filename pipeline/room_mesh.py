@@ -32,12 +32,12 @@ import os
 from pathlib import Path
 
 import numpy as np
-from scipy import ndimage
+from .raster import close_floor, distance_transform_edt, label, largest_label
 
 REPO = Path(__file__).resolve().parents[1]
 GLB = Path(os.environ.get("MORPHEUS_COLLIDER_PATH", REPO / "public" / "samples" / "rustic-kitchen-collider.glb"))
 SCENE = REPO / "output" / "kitchen" / "scene.json"
-CACHE = REPO / "output" / "kitchen" / "mesh-grid.npz"
+CACHE = Path(os.environ.get("MORPHEUS_MESH_CACHE", REPO / "output" / "kitchen" / "mesh-grid.npz"))
 STEP = 0.05
 SAMPLES = 400_000
 SEED = 7
@@ -137,12 +137,11 @@ def build(scene, glb=GLB, count=SAMPLES, seed=SEED):
     floor_mask = floor_n > 0
     obstacle = obst_n >= MIN_OBSTACLE_POINTS
     # Interior: unobstructed floor, small closing to bridge sampling holes, largest component.
-    open_floor = ndimage.binary_closing(floor_mask & ~obstacle, structure=np.ones((3, 3)), iterations=1) & ~obstacle
-    labels, n = ndimage.label(open_floor, structure=np.ones((3, 3)))
+    open_floor = close_floor(floor_mask & ~obstacle) & ~obstacle
+    labels, n = label(open_floor, diagonal=True)
     interior = np.zeros(shape, bool)
     if n:
-        sizes = ndimage.sum(open_floor, labels, range(1, n + 1))
-        interior = labels == (int(np.argmax(sizes)) + 1)
+        interior = labels == largest_label(labels, n)
     rel = mesh.vertices @ matrix[:3, :3].T + matrix[:3, 3]
     return {"xs": xs, "ys": ys, "floor": floor_mask, "obstacle": obstacle, "interior": interior,
             "top": top, "surface": surface, "plane": np.asarray(plane), "planeRms": rms, "planeInliers": inliers,
@@ -180,16 +179,22 @@ def load_grids(scene=None, glb=GLB, cache=CACHE):
     out = build(scene, glb)
     if cache:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cache.with_name(cache.stem + ".tmp.npz")
-        np.savez_compressed(tmp, key=np.array(key), **out)
-        tmp.replace(cache)
+        from tempfile import NamedTemporaryFile
+        with NamedTemporaryFile(dir=cache.parent, suffix=".npz", delete=False) as temporary:
+            tmp = Path(temporary.name)
+            try:
+                np.savez_compressed(temporary, key=np.array(key), **out)
+                temporary.flush()
+                tmp.replace(cache)
+            finally:
+                tmp.unlink(missing_ok=True)
     out["key"] = key
     return out
 
 
 def obstacle_distance(grids):
     """Metres from each cell centre to the nearest mesh obstacle cell centre."""
-    return ndimage.distance_transform_edt(~grids["obstacle"]) * STEP
+    return distance_transform_edt(~grids["obstacle"]) * STEP
 
 
 def cell_index(grids, pts):

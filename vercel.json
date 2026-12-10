@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "node scripts/prepare-vercel.mjs && VITE_MORPHEUS_VERCEL=1 npm run build && cp -R public/. dist/",
+  "outputDirectory": "dist",
+  "regions": ["iad1"],
+  "functions": {
+    "api/morpheus.py": {
+      "maxDuration": 60,
+      "includeFiles": "{pipeline/**,output/kitchen/**,output/simready/**,rollouts/kitchen/**,licenses/**}",
+      "excludeFiles": "{node_modules/**,src/**,public/**,dist/**,docs/**,scripts/**,tests/**,sites/**,output/discovery/**,output/visitors/**,output/simready/prepared/*/visual.obj,**/*.pyi,**/tests/**,**/__pycache__/**}"
+    }
+  },
+  "rewrites": [{"source": "/api/:route*", "destination": "/api/morpheus?__morpheus_route=:route*"}]
+}

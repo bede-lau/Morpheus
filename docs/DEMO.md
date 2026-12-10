@@ -21,3 +21,20 @@ Codex built the Three.js/Spark workbench, the collision-geometry proposal and Mu
 ## Demo boundaries
 
 The kitchen is a synthetic World Labs sample with a companion mesh, not a measured scan of a real home, and its scale is assumed. Landmarks are inferred from geometry; the sink position was pinned by a person after looking at the scan. Rollouts are planned motions reviewed against collision geometry, not physics simulations, trained policies or proof of task success. Robot bodies are preview models. The API key is used only for the Decisions API; terra detection uses a separate terra-only key, and Astra runs through the Codex CLI login.
+
+## Vercel deployment
+
+Vercel serves the Vite build and routes `/api/*` to the existing Python API
+handlers. The build checks the sample kitchen collider against its pinned hash
+and packs the object meshes losslessly for MuJoCo exports.
+
+Link the project to this repository and connect a private Vercel Blob store.
+Configure `MORPHEUS_BLOB_STORE_ID` with its `store_…` ID and use the connector's
+`BLOB_READ_WRITE_TOKEN` for server-side access. Set `OPENAI_API_KEY` as a server
+secret to enable object matching. Set all three separately for any environment
+that needs the corresponding functionality.
+
+Each visitor's file layout is restored to request-local scratch space. Successful
+saves update the private Blob snapshot using its current ETag. Keep the existing
+Sites wrapper and its visitor handshake when changing the embedded deployment
+origin. Direct browser storage is scoped to its original domain.
