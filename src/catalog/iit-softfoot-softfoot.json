@@ -1,0 +1,502 @@
+{
+ "robot": "iit-softfoot-softfoot",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "softfoot.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.09523054833961092,
+ "bounds": {
+  "min": [
+   -0.0536,
+   -0.0919,
+   0.0
+  ],
+  "max": [
+   0.0536,
+   0.1769,
+   0.1282
+  ]
+ },
+ "faces": 60240,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "attachment_cube",
+   "position": [
+    0.0,
+    0.0,
+    0.0952
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "body": "posterior_arch",
+   "position": [
+    0.0,
+    0.0,
+    0.0952
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "posterior_arch_to_heel",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.5707963267948966,
+     1.5707963267948966
+    ]
+   },
+   "body": "heel",
+   "position": [
+    -0.0,
+    -0.053,
+    0.0225
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "body": "phalanx_1_1",
+   "position": [
+    -0.037,
+    -0.0355,
+    0.0105
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "body": "phalanx_2_1",
+   "position": [
+    -0.037,
+    -0.0135,
+    0.0105
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "body": "phalanx_3_1",
+   "position": [
+    -0.037,
+    0.0085,
+    0.0105
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "body": "phalanx_4_1",
+   "position": [
+    -0.037,
+    0.0305,
+    0.0105
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "body": "phalanx_5_1",
+   "position": [
+    -0.037,
+    0.0525,
+    0.0105
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "body": "reverse_phalanx_1",
+   "position": [
+    -0.037,
+    0.0745,
+    0.0105
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "body": "rollover_phalanx_1",
+   "position": [
+    -0.037,
+    0.0978,
+    0.0105
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "body": "phalanx_6_1",
+   "position": [
+    -0.037,
+    0.1298,
+    0.0105
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "body": "distal_phalanx_1",
+   "position": [
+    -0.037,
+    0.1518,
+    0.0105
+   ]
+  },
+  "link_13": {
+   "parent": "link_3",
+   "body": "phalanx_1_2",
+   "position": [
+    -0.0185,
+    -0.0355,
+    0.0105
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "body": "phalanx_2_2",
+   "position": [
+    -0.0185,
+    -0.0135,
+    0.0105
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "body": "phalanx_3_2",
+   "position": [
+    -0.0185,
+    0.0085,
+    0.0105
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "body": "phalanx_4_2",
+   "position": [
+    -0.0185,
+    0.0305,
+    0.0105
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "body": "phalanx_5_2",
+   "position": [
+    -0.0185,
+    0.0525,
+    0.0105
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "body": "reverse_phalanx_2",
+   "position": [
+    -0.0185,
+    0.0745,
+    0.0105
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "body": "rollover_phalanx_2",
+   "position": [
+    -0.0185,
+    0.0978,
+    0.0105
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "body": "phalanx_6_2",
+   "position": [
+    -0.0185,
+    0.1298,
+    0.0105
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "body": "distal_phalanx_2",
+   "position": [
+    -0.0185,
+    0.1518,
+    0.0105
+   ]
+  },
+  "link_22": {
+   "parent": "link_3",
+   "body": "phalanx_1_3",
+   "position": [
+    -0.0,
+    -0.0355,
+    0.0105
+   ]
+  },
+  "link_23": {
+   "parent": "link_22",
+   "body": "phalanx_2_3",
+   "position": [
+    -0.0,
+    -0.0135,
+    0.0105
+   ]
+  },
+  "link_24": {
+   "parent": "link_23",
+   "body": "phalanx_3_3",
+   "position": [
+    0.0,
+    0.0085,
+    0.0105
+   ]
+  },
+  "link_25": {
+   "parent": "link_24",
+   "body": "phalanx_4_3",
+   "position": [
+    0.0,
+    0.0305,
+    0.0105
+   ]
+  },
+  "link_26": {
+   "parent": "link_25",
+   "body": "phalanx_5_3",
+   "position": [
+    0.0,
+    0.0525,
+    0.0105
+   ]
+  },
+  "link_27": {
+   "parent": "link_26",
+   "body": "reverse_phalanx_3",
+   "position": [
+    0.0,
+    0.0745,
+    0.0105
+   ]
+  },
+  "link_28": {
+   "parent": "link_27",
+   "body": "rollover_phalanx_3",
+   "position": [
+    0.0,
+    0.0978,
+    0.0105
+   ]
+  },
+  "link_29": {
+   "parent": "link_28",
+   "body": "phalanx_6_3",
+   "position": [
+    0.0,
+    0.1298,
+    0.0105
+   ]
+  },
+  "link_30": {
+   "parent": "link_29",
+   "body": "distal_phalanx_3",
+   "position": [
+    0.0,
+    0.1518,
+    0.0105
+   ]
+  },
+  "link_31": {
+   "parent": "link_3",
+   "body": "phalanx_1_4",
+   "position": [
+    0.018,
+    -0.0355,
+    0.0105
+   ]
+  },
+  "link_32": {
+   "parent": "link_31",
+   "body": "phalanx_2_4",
+   "position": [
+    0.018,
+    -0.0135,
+    0.0105
+   ]
+  },
+  "link_33": {
+   "parent": "link_32",
+   "body": "phalanx_3_4",
+   "position": [
+    0.018,
+    0.0085,
+    0.0105
+   ]
+  },
+  "link_34": {
+   "parent": "link_33",
+   "body": "phalanx_4_4",
+   "position": [
+    0.018,
+    0.0305,
+    0.0105
+   ]
+  },
+  "link_35": {
+   "parent": "link_34",
+   "body": "phalanx_5_4",
+   "position": [
+    0.018,
+    0.0525,
+    0.0105
+   ]
+  },
+  "link_36": {
+   "parent": "link_35",
+   "body": "reverse_phalanx_4",
+   "position": [
+    0.018,
+    0.0745,
+    0.0105
+   ]
+  },
+  "link_37": {
+   "parent": "link_36",
+   "body": "rollover_phalanx_4",
+   "position": [
+    0.018,
+    0.0978,
+    0.0105
+   ]
+  },
+  "link_38": {
+   "parent": "link_37",
+   "body": "phalanx_6_4",
+   "position": [
+    0.018,
+    0.1298,
+    0.0105
+   ]
+  },
+  "link_39": {
+   "parent": "link_38",
+   "body": "distal_phalanx_4",
+   "position": [
+    0.018,
+    0.1518,
+    0.0105
+   ]
+  },
+  "link_40": {
+   "parent": "link_3",
+   "body": "phalanx_1_5",
+   "position": [
+    0.037,
+    -0.0355,
+    0.0105
+   ]
+  },
+  "link_41": {
+   "parent": "link_40",
+   "body": "phalanx_2_5",
+   "position": [
+    0.037,
+    -0.0135,
+    0.0105
+   ]
+  },
+  "link_42": {
+   "parent": "link_41",
+   "body": "phalanx_3_5",
+   "position": [
+    0.037,
+    0.0085,
+    0.0105
+   ]
+  },
+  "link_43": {
+   "parent": "link_42",
+   "body": "phalanx_4_5",
+   "position": [
+    0.037,
+    0.0305,
+    0.0105
+   ]
+  },
+  "link_44": {
+   "parent": "link_43",
+   "body": "phalanx_5_5",
+   "position": [
+    0.037,
+    0.0525,
+    0.0105
+   ]
+  },
+  "link_45": {
+   "parent": "link_44",
+   "body": "reverse_phalanx_5",
+   "position": [
+    0.037,
+    0.0745,
+    0.0105
+   ]
+  },
+  "link_46": {
+   "parent": "link_45",
+   "body": "rollover_phalanx_5",
+   "position": [
+    0.037,
+    0.0978,
+    0.0105
+   ]
+  },
+  "link_47": {
+   "parent": "link_46",
+   "body": "phalanx_6_5",
+   "position": [
+    0.037,
+    0.1298,
+    0.0105
+   ]
+  },
+  "link_48": {
+   "parent": "link_47",
+   "body": "distal_phalanx_5",
+   "position": [
+    0.037,
+    0.1518,
+    0.0105
+   ]
+  },
+  "link_49": {
+   "parent": "link_1",
+   "joint": {
+    "name": "cube_to_frontal_arch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "frontal_arch",
+   "position": [
+    0.0,
+    0.0,
+    0.0952
+   ]
+  }
+ },
+ "actuators": 0,
+ "joints": 92
+}

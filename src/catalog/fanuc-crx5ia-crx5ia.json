@@ -1,0 +1,203 @@
+{
+ "robot": "fanuc-crx5ia-crx5ia",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "crx5ia.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 9.255332680813133e-10,
+ "bounds": {
+  "min": [
+   -0.0744,
+   -0.1862,
+   -0.0
+  ],
+  "max": [
+   0.2305,
+   0.575,
+   0.656
+  ]
+ },
+ "faces": 55264,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "J1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.4906585,
+     3.4906585
+    ]
+   },
+   "body": "J1_link",
+   "position": [
+    0.0,
+    0.0,
+    0.185
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "J2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.1398473,
+     3.1398473
+    ]
+   },
+   "body": "J2_link",
+   "position": [
+    0.0,
+    0.0,
+    0.185
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "J3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.1868239,
+     4.3284165
+    ]
+   },
+   "body": "J3_link",
+   "position": [
+    0.0,
+    0.0,
+    0.595
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "J4",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.3161256,
+     3.3161256
+    ]
+   },
+   "body": "J4_link",
+   "position": [
+    0.0,
+    0.0,
+    0.595
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "J5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.1398473,
+     3.1398473
+    ]
+   },
+   "body": "J5_link",
+   "position": [
+    0.0,
+    0.43,
+    0.595
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "J6",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.9269908,
+     3.9269908
+    ]
+   },
+   "body": "J6_link",
+   "position": [
+    0.13,
+    0.43,
+    0.595
+   ]
+  }
+ },
+ "actuators": 6,
+ "joints": 6
+}

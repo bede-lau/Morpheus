@@ -322,7 +322,7 @@ export default function Demo(){
     </div>
     {ui.stage!=='empty'&&<header className="d-brand"><Brand/>{ui.stage==='ready'&&d&&<em>{d.env.scene.name} · rev {d.env.revision.slice(0,8)}</em>}</header>}
     {ui.stage==='empty'&&<main className="home">
-      <header className="home-header"><a className="home-brand" href="/" aria-label="Morpheus home"><Brand/><span>Home robotics, in perspective.</span></a><a className="home-workspace" href="/?view=workspace">Open workspace <span aria-hidden="true">↗</span></a></header>
+      <header className="home-header"><a className="home-brand" href="/" aria-label="Morpheus home"><Brand/><span>Home robotics, in perspective.</span></a><nav className="home-actions"><a className="home-workspace" href="/?view=robots">Robot library</a><a className="home-workspace" href="/?view=workspace">Open workspace <span aria-hidden="true">↗</span></a></nav></header>
       <section className="home-hero" aria-labelledby="home-title">
         <div className="home-intro"><span className="home-eyebrow">A NEW PERSPECTIVE</span><h1 id="home-title">See your home<br/>through new eyes.</h1><p>Choose a room. Turn the scan into a simulation,<br className="home-wide-break"/> then see how each robot moves through it.</p></div>
         <div className="home-glasses"><Brand large/><span>Same room. Different possibilities.</span></div>
@@ -356,7 +356,7 @@ export default function Demo(){
         {!ui.running&&Object.keys(ui.verdicts).length>0&&<div className="d-verdicts">{(['go2','g1','stretch'] as RobotId[]).filter(id=>ui.verdicts[id]).map(id=>{const r=ui.verdicts[id]!,v=r.verdict;return <div key={id} className={`d-verdict glass ${v!=='missing'?v.status:''}`}>
             <small>{ROBOT_NAME[id]} · {r.task}</small>{v!=='missing'?<><b>{v.status}</b><span>{v.steps.filter(s=>s.status==='done').length}/{v.steps.length} steps</span><ul>{v.steps.map(s=><li key={s.name} className={s.status}>{s.status==='done'?'✓':s.status==='failed'?'✗':'–'} {s.name}</li>)}</ul></>:<b>no rollout</b>}</div>})}</div>}
         {ui.panel&&!ui.running&&<div className="d-robots glass">
-          <div className="d-k">06 · SELECT ROBOT</div>
+          <div className="d-k">06 · SELECT ROBOT <a style={{float:'right',color:'inherit'}} href="/?view=robots" target="_blank" rel="noreferrer">3D library ↗</a></div>
           <div className="d-robot-row">{ROBOTS.map(r=><button key={r.id} className={`d-robot ${ui.pick.robot===r.id?'sel':''}`} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,robot:r.id}}))}><Glyph id={r.id}/><b>{r.name}</b><small>{r.id==='go2'&&['wipe-the-table-and-clean-the-sink','wipe-the-table','fill-a-glass-of-water','wipe-the-table-and-move-the-bowl-to-the-sink','move-the-bowl-to-the-sink','clean-the-sink','counter-reach','drawer-opening'].includes(ui.pick.slug)?'Simulated arm':r.type}</small>{ui.verdicts[r.id]&&ui.verdicts[r.id]!.verdict!=='missing'&&<i className={(ui.verdicts[r.id]!.verdict as Verdict).status}/>}</button>)}</div>
           <div className="d-k" style={{marginTop:12}}>TASK</div>
           <div className="d-task-list">{d.tasks.map(t=><button key={t.slug} className={ui.pick.slug===t.slug?'sel':''} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,slug:t.slug}}))}><span>{ui.pick.slug===t.slug?'◉':'○'}</span>{t.task}</button>)}</div>

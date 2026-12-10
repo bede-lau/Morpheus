@@ -1,0 +1,225 @@
+{
+ "robot": "kinova-gen3-gen3",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "gen3.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 3.6100463451926856e-09,
+ "bounds": {
+  "min": [
+   -0.0545,
+   -0.0463,
+   -0.0
+  ],
+  "max": [
+   0.0608,
+   0.4596,
+   0.7372
+  ]
+ },
+ "faces": 54990,
+ "cameras": {
+  "wrist": [
+   -0.0014,
+   0.4536,
+   0.4901
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint_1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "shoulder_link",
+   "position": [
+    0.0,
+    0.0,
+    0.1564
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "joint_2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.26179939,
+    "range": [
+     -2.24,
+     2.24
+    ]
+   },
+   "body": "half_arm_1_link",
+   "position": [
+    0.0054,
+    -0.0,
+    0.2848
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "joint_3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 3.14159265,
+    "range": null
+   },
+   "body": "half_arm_2_link",
+   "position": [
+    0.0118,
+    0.0545,
+    0.488
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "joint_4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -2.26892803,
+    "range": [
+     -2.57,
+     2.57
+    ]
+   },
+   "body": "forearm_link",
+   "position": [
+    0.0054,
+    0.1089,
+    0.6912
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "joint_5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "spherical_wrist_1_link",
+   "position": [
+    -0.001,
+    0.2285,
+    0.5205
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "joint_6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.95993109,
+    "range": [
+     -2.09,
+     2.09
+    ]
+   },
+   "body": "spherical_wrist_2_link",
+   "position": [
+    -0.0012,
+    0.2892,
+    0.4337
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "joint_7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.57079633,
+    "range": null
+   },
+   "body": "bracelet_link",
+   "position": [
+    -0.0014,
+    0.3951,
+    0.4337
+   ]
+  }
+ },
+ "actuators": 7,
+ "joints": 7
+}

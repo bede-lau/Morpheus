@@ -49,3 +49,7 @@
 @media(prefers-reduced-motion:reduce){.home *{transition:none!important}}
 
 @media(min-width:901px) and (max-height:800px){.home-header{padding:22px 0}.home-hero{padding:16px 0}.home-glasses>span{margin-top:34px}.home h1{font-size:50px;margin:12px 0 16px}.home-room-image{aspect-ratio:2.2}.home-spaces{padding-bottom:20px}.home-footer{padding:20px 0}}
+
+.home-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.home-actions a:first-child{background:var(--home-ink);color:white;border-color:var(--home-ink)}
+.home-actions a:first-child:hover{background:#335e4c}

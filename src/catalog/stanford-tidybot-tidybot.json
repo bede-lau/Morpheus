@@ -1,0 +1,508 @@
+{
+ "robot": "stanford-tidybot-tidybot",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "tidybot.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.026599999367753795,
+ "bounds": {
+  "min": [
+   -0.2407,
+   -0.2407,
+   0.0
+  ],
+  "max": [
+   0.2406,
+   0.6061,
+   1.0456
+  ]
+ },
+ "faces": 56292,
+ "cameras": {
+  "base": [
+   0.0,
+   0.2525,
+   0.3084
+  ],
+  "wrist": [
+   -0.0014,
+   0.4536,
+   0.7985
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    -0.0266
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "body": "gen3/base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.3084
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "joint_1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "shoulder_link",
+   "position": [
+    0.0,
+    0.0,
+    0.4648
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "joint_2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.26179939,
+    "range": [
+     -2.24,
+     2.24
+    ]
+   },
+   "body": "half_arm_1_link",
+   "position": [
+    0.0054,
+    -0.0,
+    0.5932
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "joint_3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 3.14159265,
+    "range": null
+   },
+   "body": "half_arm_2_link",
+   "position": [
+    0.0118,
+    0.0545,
+    0.7964
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "joint_4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -2.26892803,
+    "range": [
+     -2.57,
+     2.57
+    ]
+   },
+   "body": "forearm_link",
+   "position": [
+    0.0054,
+    0.1089,
+    0.9996
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "joint_5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "spherical_wrist_1_link",
+   "position": [
+    -0.001,
+    0.2285,
+    0.8289
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "joint_6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.95993109,
+    "range": [
+     -2.09,
+     2.09
+    ]
+   },
+   "body": "spherical_wrist_2_link",
+   "position": [
+    -0.0012,
+    0.2892,
+    0.7421
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "joint_7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.57079633,
+    "range": null
+   },
+   "body": "bracelet_link",
+   "position": [
+    -0.0014,
+    0.3951,
+    0.7421
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "body": "base",
+   "position": [
+    -0.0014,
+    0.4566,
+    0.7421
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "joint": {
+    "name": "right_driver_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.8
+    ]
+   },
+   "body": "right_driver",
+   "position": [
+    0.0293,
+    0.5115,
+    0.7421
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "right_coupler_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     0.0
+    ]
+   },
+   "body": "right_coupler",
+   "position": [
+    0.0608,
+    0.5074,
+    0.7421
+   ]
+  },
+  "link_13": {
+   "parent": "link_10",
+   "joint": {
+    "name": "right_spring_link_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.29670597283,
+     0.8
+    ]
+   },
+   "body": "right_spring_link",
+   "position": [
+    0.0118,
+    0.5175,
+    0.7421
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "joint": {
+    "name": "right_follower_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     -0.018,
+     0.0065
+    ],
+    "home": 0.0,
+    "range": [
+     -0.872664,
+     0.872664
+    ]
+   },
+   "body": "right_follower",
+   "position": [
+    0.0668,
+    0.555,
+    0.7421
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "body": "right_pad",
+   "position": [
+    0.0479,
+    0.5686,
+    0.7421
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "body": "right_silicone_pad",
+   "position": [
+    0.0479,
+    0.5686,
+    0.7421
+   ]
+  },
+  "link_17": {
+   "parent": "link_10",
+   "joint": {
+    "name": "left_driver_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.8
+    ]
+   },
+   "body": "left_driver",
+   "position": [
+    -0.032,
+    0.5115,
+    0.7421
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "joint": {
+    "name": "left_coupler_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     0.0
+    ]
+   },
+   "body": "left_coupler",
+   "position": [
+    -0.0635,
+    0.5074,
+    0.7421
+   ]
+  },
+  "link_19": {
+   "parent": "link_10",
+   "joint": {
+    "name": "left_spring_link_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.29670597283,
+     0.8
+    ]
+   },
+   "body": "left_spring_link",
+   "position": [
+    -0.0146,
+    0.5175,
+    0.7421
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "joint": {
+    "name": "left_follower_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     -0.018,
+     0.0065
+    ],
+    "home": 0.0,
+    "range": [
+     -0.872664,
+     0.872664
+    ]
+   },
+   "body": "left_follower",
+   "position": [
+    -0.0696,
+    0.555,
+    0.7421
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "body": "left_pad",
+   "position": [
+    -0.0507,
+    0.5686,
+    0.7421
+   ]
+  },
+  "link_22": {
+   "parent": "link_21",
+   "body": "left_silicone_pad",
+   "position": [
+    -0.0507,
+    0.5686,
+    0.7421
+   ]
+  }
+ },
+ "actuators": 11,
+ "joints": 18
+}

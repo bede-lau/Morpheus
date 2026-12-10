@@ -1,0 +1,35 @@
+{
+ "robot": "realsense-d435i-d435i",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "d435i.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.02505300036689962,
+ "bounds": {
+  "min": [
+   -0.0125,
+   -0.0449,
+   0.0
+  ],
+  "max": [
+   0.0125,
+   0.045,
+   0.0251
+  ]
+ },
+ "faces": 55345,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "d435i",
+   "position": [
+    0.0,
+    0.0,
+    0.0251
+   ]
+  }
+ },
+ "actuators": 0,
+ "joints": 0
+}
