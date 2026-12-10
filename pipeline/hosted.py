@@ -86,12 +86,15 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
             self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
+    def visitor_path(self, digest):
+        return ROOT / "output" / "visitors" / digest
+
     def prepare_visitor(self):
         token = self.headers.get("X-Morpheus-Visitor", "")
         if not re.fullmatch(r"[0-9a-f]{64}", token):
             self._json(401, {"error": "A valid visitor session is required"})
             return False
-        visitor = ROOT / "output" / "visitors" / hashlib.sha256(token.encode()).hexdigest()
+        visitor = self.visitor_path(hashlib.sha256(token.encode()).hexdigest())
         rollouts = visitor / "rollouts"
         self.scene_path = visitor / "scene.json"
         baseline = Path("/seed-output/simready/scene.json")

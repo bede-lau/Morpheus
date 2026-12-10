@@ -26,7 +26,7 @@
 <body>
   <iframe id="morpheus" title="Morpheus" allow="fullscreen; clipboard-write"></iframe>
   <script>
-    const appOrigin = 'https://morpheus-production-992a.up.railway.app';
+    const appOrigin = 'https://morpheus-swart.vercel.app';
     const visitorKey = 'morpheus-visitor-v1';
     const randomVisitor = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
     let visitor;
@@ -41,8 +41,8 @@
         frame.contentWindow.postMessage({type: 'morpheus-visitor', visitor}, appOrigin);
       }
     });
-    frame.src = appOrigin + '/?release=visitor-v1';
+    frame.src = appOrigin + '/?release=visitor-v2-vercel';
   </script>
-  <noscript>JavaScript is required. <a href="https://morpheus-production-992a.up.railway.app/">Open Morpheus</a>.</noscript>
+  <noscript>JavaScript is required. <a href="https://morpheus-swart.vercel.app/">Open Morpheus</a>.</noscript>
 </body>
 </html>

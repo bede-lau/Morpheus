@@ -35,6 +35,12 @@ globalThis.fetch = async (input, init) => {
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   headers.set('X-Morpheus-Visitor', await visitor);
+  if(import.meta.env.VITE_MORPHEUS_VERCEL==='1'&&typeof init?.body==='string'&&init.body.length>1_000_000){
+    const {gzipSync,strToU8}=await import('fflate');
+    const body=gzipSync(strToU8(init.body));
+    headers.set('X-Morpheus-Body-Encoding','gzip');
+    return nativeFetch(input,{...init,headers,body:new Blob([body.slice().buffer])});
+  }
   return nativeFetch(input, { ...init, headers });
 };
 

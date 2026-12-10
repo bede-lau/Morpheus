@@ -1,6 +1,7 @@
 """Local SimReady catalogue, Decisions matching and mesh bundle API (port 8001)."""
 from __future__ import annotations
 import base64
+import gzip
 import io
 import json
 import math
@@ -189,7 +190,8 @@ def replacement_bundle(body):
         ident = f'object_{i}'
         folder = CACHE/'prepared'/entry['id']
         mesh_path = f'assets/{ident}.obj'
-        files[mesh_path] = (folder/'visual.obj').read_bytes()
+        mesh = folder/'visual.obj'
+        files[mesh_path] = mesh.read_bytes() if mesh.is_file() else gzip.decompress(mesh.with_suffix('.obj.gz').read_bytes())
         files[f'assets/{ident}.glb'] = (folder/'model.glb').read_bytes()
         ET.SubElement(asset_xml,'mesh',name=ident,file=mesh_path,scale=' '.join([str(scale)]*3))
         node = ET.SubElement(world,'body',name=ident,pos=' '.join(map(str,pos)),quat=' '.join(map(str,q)))
