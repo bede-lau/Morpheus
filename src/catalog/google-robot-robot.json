@@ -1,0 +1,305 @@
+{
+ "robot": "google-robot-robot",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "robot.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.0021530015587807524,
+ "bounds": {
+  "min": [
+   -0.1957,
+   -0.3986,
+   0.0
+  ],
+  "max": [
+   0.4351,
+   0.1914,
+   1.782
+  ]
+ },
+ "faces": 15208,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.0642
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint_torso",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -4.49,
+     1.35
+    ]
+   },
+   "body": "link_torso",
+   "position": [
+    0.0,
+    0.0,
+    0.6587
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "joint_shoulder",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.66,
+     3.18
+    ]
+   },
+   "body": "link_shoulder",
+   "position": [
+    0.1673,
+    -0.0,
+    0.7717
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "joint_bicep",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.13,
+     3.71
+    ]
+   },
+   "body": "link_bicep",
+   "position": [
+    0.165,
+    -0.0,
+    0.9867
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "joint_elbow",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.05,
+     3.79
+    ]
+   },
+   "body": "link_elbow",
+   "position": [
+    0.229,
+    0.0,
+    1.1718
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "joint_forearm",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.92,
+     2.92
+    ]
+   },
+   "body": "link_forearm",
+   "position": [
+    0.33,
+    0.0,
+    1.2632
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "joint_wrist",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.79,
+     1.79
+    ]
+   },
+   "body": "link_wrist",
+   "position": [
+    0.336,
+    0.0,
+    1.5367
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "joint_gripper",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -4.49,
+     1.35
+    ]
+   },
+   "body": "link_gripper",
+   "position": [
+    0.33,
+    0.0,
+    1.6458
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "joint_finger_right",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.01,
+     1.3
+    ]
+   },
+   "body": "link_finger_right",
+   "position": [
+    0.305,
+    0.0,
+    1.7047
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "body": "link_finger_tip_right",
+   "position": [
+    0.257,
+    0.0,
+    1.7485
+   ]
+  },
+  "link_11": {
+   "parent": "link_8",
+   "joint": {
+    "name": "joint_finger_left",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.01,
+     1.3
+    ]
+   },
+   "body": "link_finger_left",
+   "position": [
+    0.355,
+    0.0,
+    1.7047
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "body": "link_finger_tip_left",
+   "position": [
+    0.403,
+    0.0,
+    1.7485
+   ]
+  }
+ },
+ "actuators": 9,
+ "joints": 9
+}

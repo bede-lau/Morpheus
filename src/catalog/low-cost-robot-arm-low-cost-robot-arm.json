@@ -1,0 +1,203 @@
+{
+ "robot": "low-cost-robot-arm-low-cost-robot-arm",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "low_cost_robot_arm.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -1.4837692741132003e-09,
+ "bounds": {
+  "min": [
+   -0.091,
+   -0.2171,
+   0.0
+  ],
+  "max": [
+   0.0675,
+   0.08,
+   0.1851
+  ]
+ },
+ "faces": 54979,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    -0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "base_rotation",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.2,
+     2.2
+    ]
+   },
+   "body": "shoulder_rotation",
+   "position": [
+    0.0,
+    0.012,
+    0.0409
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     0.6
+    ]
+   },
+   "body": "shoulder_to_elbow",
+   "position": [
+    0.0209,
+    0.012,
+    0.0563
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "elbow",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     1.45
+    ]
+   },
+   "body": "elbow_to_wrist_extension",
+   "position": [
+    0.0144,
+    -0.0028,
+    0.1646
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "wrist_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.0,
+     2.0
+    ]
+   },
+   "body": "elbow_to_wrist",
+   "position": [
+    0.0143,
+    -0.1033,
+    0.1673
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "wrist_roll",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.14,
+     3.14
+    ]
+   },
+   "body": "gripper_static_finger",
+   "position": [
+    0.0013,
+    -0.1483,
+    0.1673
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "gripper",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.6,
+     0.032
+    ]
+   },
+   "body": "gripper_moving_finger",
+   "position": [
+    0.0088,
+    -0.1614,
+    0.1818
+   ]
+  }
+ },
+ "actuators": 6,
+ "joints": 6
+}

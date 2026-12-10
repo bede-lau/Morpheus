@@ -1,0 +1,304 @@
+{
+ "robot": "robotiq-2f85-2f85",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "2f85.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 2.935307235121809e-09,
+ "bounds": {
+  "min": [
+   -0.0375,
+   -0.0742,
+   -0.0
+  ],
+  "max": [
+   0.0375,
+   0.0742,
+   0.1602
+  ]
+ },
+ "faces": 55264,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_mount",
+   "position": [
+    0.0,
+    0.0,
+    0.007
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.0108
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "right_driver_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.8
+    ]
+   },
+   "body": "right_driver",
+   "position": [
+    0.0,
+    0.0306,
+    0.0657
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "right_coupler_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     0.0
+    ]
+   },
+   "body": "right_coupler",
+   "position": [
+    0.0,
+    0.0621,
+    0.0616
+   ]
+  },
+  "link_5": {
+   "parent": "link_2",
+   "joint": {
+    "name": "right_spring_link_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.29670597283,
+     0.8
+    ]
+   },
+   "body": "right_spring_link",
+   "position": [
+    0.0,
+    0.0132,
+    0.0717
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "right_follower_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     -0.018,
+     0.0065
+    ],
+    "home": 0.0,
+    "range": [
+     -0.872664,
+     0.872664
+    ]
+   },
+   "body": "right_follower",
+   "position": [
+    0.0,
+    0.0682,
+    0.1092
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "body": "right_pad",
+   "position": [
+    0.0,
+    0.0493,
+    0.1227
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "body": "right_silicone_pad",
+   "position": [
+    0.0,
+    0.0493,
+    0.1227
+   ]
+  },
+  "link_9": {
+   "parent": "link_2",
+   "joint": {
+    "name": "left_driver_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.8
+    ]
+   },
+   "body": "left_driver",
+   "position": [
+    -0.0,
+    -0.0306,
+    0.0657
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "left_coupler_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     0.0
+    ]
+   },
+   "body": "left_coupler",
+   "position": [
+    -0.0,
+    -0.0621,
+    0.0616
+   ]
+  },
+  "link_11": {
+   "parent": "link_2",
+   "joint": {
+    "name": "left_spring_link_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.29670597283,
+     0.8
+    ]
+   },
+   "body": "left_spring_link",
+   "position": [
+    -0.0,
+    -0.0132,
+    0.0717
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "left_follower_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     -0.018,
+     0.0065
+    ],
+    "home": 0.0,
+    "range": [
+     -0.872664,
+     0.872664
+    ]
+   },
+   "body": "left_follower",
+   "position": [
+    -0.0,
+    -0.0682,
+    0.1092
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "body": "left_pad",
+   "position": [
+    -0.0,
+    -0.0493,
+    0.1227
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "body": "left_silicone_pad",
+   "position": [
+    -0.0,
+    -0.0493,
+    0.1227
+   ]
+  }
+ },
+ "actuators": 1,
+ "joints": 8
+}

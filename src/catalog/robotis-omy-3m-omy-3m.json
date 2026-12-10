@@ -1,0 +1,203 @@
+{
+ "robot": "robotis-omy-3m-omy-3m",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "omy_3m.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 1.870083546351431e-09,
+ "bounds": {
+  "min": [
+   -0.085,
+   -0.085,
+   -0.0
+  ],
+  "max": [
+   0.216,
+   0.085,
+   0.792
+  ]
+ },
+ "faces": 56354,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_unit",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -6.283185,
+     6.283185
+    ]
+   },
+   "body": "link1",
+   "position": [
+    0.0,
+    0.0,
+    0.1715
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "joint2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -6.283185,
+     6.283185
+    ]
+   },
+   "body": "link2",
+   "position": [
+    0.1215,
+    -0.0,
+    0.1715
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "joint3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.617994,
+     2.617994
+    ]
+   },
+   "body": "link3",
+   "position": [
+    0.1215,
+    -0.0,
+    0.4185
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "joint4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -6.283185,
+     6.283185
+    ]
+   },
+   "body": "link4",
+   "position": [
+    0.0,
+    0.0,
+    0.638
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "joint5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -6.283185,
+     6.283185
+    ]
+   },
+   "body": "link5",
+   "position": [
+    0.113,
+    -0.0,
+    0.638
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "joint6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -6.283185,
+     6.283185
+    ]
+   },
+   "body": "link6",
+   "position": [
+    0.113,
+    -0.0,
+    0.7535
+   ]
+  }
+ },
+ "actuators": 6,
+ "joints": 6
+}

@@ -1,0 +1,372 @@
+{
+ "robot": "unitree-go2-go2",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "go2.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.01854301647382143,
+ "bounds": {
+  "min": [
+   -0.162,
+   -0.3831,
+   -0.0
+  ],
+  "max": [
+   0.162,
+   0.332,
+   0.3774
+  ]
+ },
+ "faces": 56799,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.2885
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "FL_hip_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.0472,
+     1.0472
+    ]
+   },
+   "body": "FL_hip",
+   "position": [
+    -0.0465,
+    0.1934,
+    0.2885
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "FL_thigh_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.9,
+    "range": [
+     -1.5708,
+     3.4907
+    ]
+   },
+   "body": "FL_thigh",
+   "position": [
+    -0.142,
+    0.1934,
+    0.2885
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "FL_calf_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.8,
+    "range": [
+     -2.7227,
+     -0.83776
+    ]
+   },
+   "body": "FL_calf",
+   "position": [
+    -0.142,
+    0.0266,
+    0.1561
+   ]
+  },
+  "link_5": {
+   "parent": "link_1",
+   "joint": {
+    "name": "FR_hip_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.0472,
+     1.0472
+    ]
+   },
+   "body": "FR_hip",
+   "position": [
+    0.0465,
+    0.1934,
+    0.2885
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "FR_thigh_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.9,
+    "range": [
+     -1.5708,
+     3.4907
+    ]
+   },
+   "body": "FR_thigh",
+   "position": [
+    0.142,
+    0.1934,
+    0.2885
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "FR_calf_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.8,
+    "range": [
+     -2.7227,
+     -0.83776
+    ]
+   },
+   "body": "FR_calf",
+   "position": [
+    0.142,
+    0.0266,
+    0.1561
+   ]
+  },
+  "link_8": {
+   "parent": "link_1",
+   "joint": {
+    "name": "RL_hip_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.0472,
+     1.0472
+    ]
+   },
+   "body": "RL_hip",
+   "position": [
+    -0.0465,
+    -0.1934,
+    0.2885
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "RL_thigh_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.9,
+    "range": [
+     -0.5236,
+     4.5379
+    ]
+   },
+   "body": "RL_thigh",
+   "position": [
+    -0.142,
+    -0.1934,
+    0.2885
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "RL_calf_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.8,
+    "range": [
+     -2.7227,
+     -0.83776
+    ]
+   },
+   "body": "RL_calf",
+   "position": [
+    -0.142,
+    -0.3602,
+    0.1561
+   ]
+  },
+  "link_11": {
+   "parent": "link_1",
+   "joint": {
+    "name": "RR_hip_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.0472,
+     1.0472
+    ]
+   },
+   "body": "RR_hip",
+   "position": [
+    0.0465,
+    -0.1934,
+    0.2885
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "RR_thigh_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.9,
+    "range": [
+     -0.5236,
+     4.5379
+    ]
+   },
+   "body": "RR_thigh",
+   "position": [
+    0.142,
+    -0.1934,
+    0.2885
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "RR_calf_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.8,
+    "range": [
+     -2.7227,
+     -0.83776
+    ]
+   },
+   "body": "RR_calf",
+   "position": [
+    0.142,
+    -0.3602,
+    0.1561
+   ]
+  }
+ },
+ "actuators": 12,
+ "joints": 13
+}

@@ -1,0 +1,513 @@
+{
+ "robot": "hello-robot-stretch-stretch",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "stretch.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.0004460004706924592,
+ "bounds": {
+  "min": [
+   -0.1715,
+   -0.2765,
+   0.0
+  ],
+  "max": [
+   0.3604,
+   0.0503,
+   1.4097
+  ]
+ },
+ "faces": 59366,
+ "cameras": {
+  "camera_rgb": [
+   0.0029,
+   0.0454,
+   1.3217
+  ],
+  "camera_depth": [
+   0.0029,
+   0.0454,
+   1.3067
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    -0.0004
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "body": "link_mast",
+   "position": [
+    -0.135,
+    -0.067,
+    0.028
+   ]
+  },
+  "link_3": {
+   "parent": "link_1",
+   "body": "link_head",
+   "position": [
+    -0.135,
+    -0.067,
+    1.358
+   ]
+  },
+  "link_4": {
+   "parent": "link_1",
+   "body": "link_aruco_right_base",
+   "position": [
+    0.1305,
+    -0.0015,
+    0.1593
+   ]
+  },
+  "link_5": {
+   "parent": "link_1",
+   "body": "link_aruco_left_base",
+   "position": [
+    -0.1305,
+    -0.0015,
+    0.1593
+   ]
+  },
+  "link_6": {
+   "parent": "link_1",
+   "body": "laser",
+   "position": [
+    0.0,
+    0.004,
+    0.166
+   ]
+  },
+  "link_7": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint_right_wheel",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "link_right_wheel",
+   "position": [
+    0.1704,
+    -0.0,
+    0.0504
+   ]
+  },
+  "link_8": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint_left_wheel",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "link_left_wheel",
+   "position": [
+    -0.1704,
+    0.0,
+    0.0504
+   ]
+  },
+  "link_9": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint_lift",
+    "type": "slide",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.5,
+     0.6
+    ]
+   },
+   "body": "link_lift",
+   "position": [
+    -0.135,
+    -0.1044,
+    0.6946
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "body": "link_arm_l4",
+   "position": [
+    -0.135,
+    -0.1044,
+    0.6946
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "joint": {
+    "name": "joint_arm_l3",
+    "type": "slide",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.13
+    ]
+   },
+   "body": "link_arm_l3",
+   "position": [
+    0.1327,
+    -0.1044,
+    0.6946
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "joint_arm_l2",
+    "type": "slide",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.13
+    ]
+   },
+   "body": "link_arm_l2",
+   "position": [
+    0.1457,
+    -0.1044,
+    0.6946
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "joint_arm_l1",
+    "type": "slide",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.13
+    ]
+   },
+   "body": "link_arm_l1",
+   "position": [
+    0.1587,
+    -0.1044,
+    0.6946
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "joint": {
+    "name": "joint_arm_l0",
+    "type": "slide",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.13
+    ]
+   },
+   "body": "link_arm_l0",
+   "position": [
+    0.145,
+    -0.1044,
+    0.6946
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "body": "link_aruco_top_wrist",
+   "position": [
+    0.145,
+    -0.0571,
+    0.7238
+   ]
+  },
+  "link_16": {
+   "parent": "link_14",
+   "body": "link_aruco_inner_wrist",
+   "position": [
+    0.1177,
+    -0.0571,
+    0.6827
+   ]
+  },
+  "link_17": {
+   "parent": "link_14",
+   "joint": {
+    "name": "joint_wrist_yaw",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.75,
+     4.0
+    ]
+   },
+   "body": "link_wrist_yaw",
+   "position": [
+    0.145,
+    -0.0214,
+    0.6638
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "joint": {
+    "name": "joint_gripper_slide",
+    "type": "slide",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.005,
+     0.04
+    ]
+   },
+   "body": "link_gripper_slider",
+   "position": [
+    0.1922,
+    -0.0214,
+    0.617
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "joint_gripper_finger_left_open",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.6,
+     0.6
+    ]
+   },
+   "body": "link_gripper_finger_left",
+   "position": [
+    0.1922,
+    -0.0112,
+    0.617
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "body": "rubber_tip_left",
+   "position": [
+    0.3404,
+    0.0037,
+    0.5315
+   ]
+  },
+  "link_21": {
+   "parent": "link_18",
+   "joint": {
+    "name": "joint_gripper_finger_right_open",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.6,
+     0.6
+    ]
+   },
+   "body": "link_gripper_finger_right",
+   "position": [
+    0.1922,
+    -0.0314,
+    0.617
+   ]
+  },
+  "link_22": {
+   "parent": "link_21",
+   "body": "rubber_tip_right",
+   "position": [
+    0.3404,
+    -0.0463,
+    0.5315
+   ]
+  },
+  "link_23": {
+   "parent": "link_9",
+   "body": "link_aruco_shoulder",
+   "position": [
+    -0.1216,
+    -0.1602,
+    0.7811
+   ]
+  },
+  "link_24": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint_head_pan",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.9,
+     1.5
+    ]
+   },
+   "body": "link_head_pan",
+   "position": [
+    0.0,
+    0.0061,
+    1.3548
+   ]
+  },
+  "link_25": {
+   "parent": "link_24",
+   "joint": {
+    "name": "joint_head_tilt",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.53,
+     0.79
+    ]
+   },
+   "body": "link_head_tilt",
+   "position": [
+    -0.0278,
+    0.0048,
+    1.3014
+   ]
+  },
+  "link_26": {
+   "parent": "link_25",
+   "body": "realsense",
+   "position": [
+    0.0029,
+    0.0454,
+    1.3067
+   ]
+  }
+ },
+ "actuators": 8,
+ "joints": 18
+}

@@ -46,7 +46,11 @@ globalThis.fetch = async (input, init) => {
 
 const view=new URLSearchParams(location.search).get('view');
 // `/` (and the `?view=demo` alias) is the showpiece demo; the full workspace lives at `?view=workspace`.
-if (view === 'objects') {
+if (view === 'robots') {
+  void import('./robot-library').then(({ default: RobotLibrary }) => {
+    createRoot(document.getElementById('root')!).render(<RobotLibrary/>);
+  });
+} else if (view === 'objects') {
   void import('./object-workspace').then(({ default: Objects }) => {
     createRoot(document.getElementById('root')!).render(<Objects/>);
   });

@@ -1,0 +1,472 @@
+{
+ "robot": "franka-fr3-duo-fr3-duo",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "fr3_duo.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -1.056776792598968e-05,
+ "bounds": {
+  "min": [
+   -0.5835,
+   -0.114,
+   0.0
+  ],
+  "max": [
+   0.5839,
+   0.7754,
+   0.7279
+  ]
+ },
+ "faces": 62176,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.0308
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "body": "head_link",
+   "position": [
+    0.0,
+    0.0,
+    0.1978
+   ]
+  },
+  "link_3": {
+   "parent": "link_1",
+   "body": "left_fr3v2_link0",
+   "position": [
+    -0.0502,
+    0.037,
+    0.0808
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "left_fr3v2_joint1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.90074,
+     2.90074
+    ]
+   },
+   "body": "left_fr3v2_link1",
+   "position": [
+    -0.2985,
+    0.1205,
+    0.2864
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "left_fr3v2_joint2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.83609,
+     1.83609
+    ]
+   },
+   "body": "left_fr3v2_link2",
+   "position": [
+    -0.2985,
+    0.1205,
+    0.2864
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "left_fr3v2_joint3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.90074,
+     2.90074
+    ]
+   },
+   "body": "left_fr3v2_link3",
+   "position": [
+    -0.5341,
+    0.1998,
+    0.4814
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "left_fr3v2_joint4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.57079,
+    "range": [
+     -3.07702,
+     -0.116937
+    ]
+   },
+   "body": "left_fr3v2_link4",
+   "position": [
+    -0.4978,
+    0.2725,
+    0.4957
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "left_fr3v2_joint5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.8763,
+     2.8763
+    ]
+   },
+   "body": "left_fr3v2_link5",
+   "position": [
+    -0.3903,
+    0.6315,
+    0.6134
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "left_fr3v2_joint6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.57079,
+    "range": [
+     0.439823,
+     4.62163
+    ]
+   },
+   "body": "left_fr3v2_link6",
+   "position": [
+    -0.3903,
+    0.6315,
+    0.6134
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "left_fr3v2_joint7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.7853,
+    "range": [
+     -3.05083,
+     3.05083
+    ]
+   },
+   "body": "left_fr3v2_link7",
+   "position": [
+    -0.3516,
+    0.709,
+    0.6286
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "body": "left_fr3v2_link8",
+   "position": [
+    -0.2718,
+    0.6822,
+    0.5626
+   ]
+  },
+  "link_12": {
+   "parent": "link_1",
+   "body": "right_fr3v2_link0",
+   "position": [
+    0.0502,
+    0.037,
+    0.0808
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "right_fr3v2_joint1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.90074,
+     2.90074
+    ]
+   },
+   "body": "right_fr3v2_link1",
+   "position": [
+    0.2985,
+    0.1205,
+    0.2864
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "joint": {
+    "name": "right_fr3v2_joint2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.83609,
+     1.83609
+    ]
+   },
+   "body": "right_fr3v2_link2",
+   "position": [
+    0.2985,
+    0.1205,
+    0.2864
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "joint": {
+    "name": "right_fr3v2_joint3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.90074,
+     2.90074
+    ]
+   },
+   "body": "right_fr3v2_link3",
+   "position": [
+    0.5341,
+    0.1998,
+    0.4814
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "joint": {
+    "name": "right_fr3v2_joint4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.57079,
+    "range": [
+     -3.07702,
+     -0.116937
+    ]
+   },
+   "body": "right_fr3v2_link4",
+   "position": [
+    0.4978,
+    0.2725,
+    0.4957
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "joint": {
+    "name": "right_fr3v2_joint5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.8763,
+     2.8763
+    ]
+   },
+   "body": "right_fr3v2_link5",
+   "position": [
+    0.3903,
+    0.6315,
+    0.6134
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "joint": {
+    "name": "right_fr3v2_joint6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.57079,
+    "range": [
+     0.439823,
+     4.62163
+    ]
+   },
+   "body": "right_fr3v2_link6",
+   "position": [
+    0.3903,
+    0.6315,
+    0.6134
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "right_fr3v2_joint7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.7853,
+    "range": [
+     -3.05083,
+     3.05083
+    ]
+   },
+   "body": "right_fr3v2_link7",
+   "position": [
+    0.3516,
+    0.709,
+    0.6286
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "body": "right_fr3v2_link8",
+   "position": [
+    0.2718,
+    0.6822,
+    0.5626
+   ]
+  }
+ },
+ "actuators": 14,
+ "joints": 14
+}
