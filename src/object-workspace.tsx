@@ -8,7 +8,7 @@ type Match={category:string;candidates:{asset:Asset;score:number;confidence:numb
 const sample='/samples/rustic-kitchen-500k.spz',mesh='/samples/rustic-kitchen-collider.glb';
 // `?view=objects&scan=office` opens the office scan instead of the kitchen (used by scripts/discover-objects.py --room office).
 const SCANS:Record<string,{url:string;file:string;name:string}>={office:{url:'/samples/spark-fireplace.spz',file:'spark-fireplace.spz',name:'Office (sparkjs.dev fireplace sample)'}};
-const scanParam=SCANS[new URLSearchParams(location.search).get('scan')??''];
+const scanParam=import.meta.env.DEV&&SCANS[new URLSearchParams(location.search).get('scan')??''];
 async function api(path:string,body?:unknown){const response=await fetch(`/api/objects/${path}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined);if(!response.ok){const error=await response.json().catch(()=>({error:'Object service unavailable. Start python -m pipeline.object_server.'}));throw new Error(error.error)}return response;}
 function save(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}
 export default function ObjectWorkspace(){
