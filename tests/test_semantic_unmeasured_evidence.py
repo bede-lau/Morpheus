@@ -58,7 +58,7 @@ def test_explicitly_unknown_measurements_cannot_qualify():
 def test_trial_rejects_unassociated_motion_before_the_hold_gate(monkeypatch):
     tracker = SimpleNamespace(selection=None, selected_views=())
     camera = SimpleNamespace(tracker=tracker, current=None, integrity_failed=False, depth_lost=False,
-                             payload=lambda: {"perception": {"blind": False}})
+                             scan_failure=None, payload=lambda: {"perception": {"blind": False}})
     monkeypatch.setattr(lift, "CameraRun", lambda *args, **kwargs: camera)
     bench = SimpleNamespace(model=None, visuals=None, execute=lambda *args, **kwargs: dict(
         success=True, score=1., frames=[], lift_hold=.8,

@@ -6,6 +6,7 @@ import zlib
 
 import numpy as np
 
+from . import discovery_backdrop
 from .sensor_integrity import integrity_reason
 from .vision_camera import HeadCamera, accumulate_backdrop, calibration, merge_backdrops
 from .semantic_request import identity_parts
@@ -72,6 +73,8 @@ class CameraRun:
         self.stride = 8
         self.policy_audit = None
         self.stop_on_depth_loss = False
+        self.require_registered_kitchen = False
+        self.scan_failure = None
 
     def require(self, label):
         if label is not None and label!=self.required and self.tracker.estimates[label].state=="unseen":
@@ -89,6 +92,8 @@ class CameraRun:
                 raise Blind(self.blind)
 
     def finish(self):
+        if self.require_registered_kitchen:
+            self.check_scan()
         if self.dark:
             self.blind = f"{self.required or self.tracker.labels[0]} lost for {self.dark} frames"
             raise Blind(self.blind)
@@ -109,11 +114,13 @@ class CameraRun:
 
     def capture(self, data, commands, step):
         actual = self.sensor.capture(data,step=step,phase=self.phase)
-        rgb,depth = self._policy_pixels(actual)
         if self.policy_audit is not None:
             self.policy_audit["tracking_frames"] += 1
-            if self.index==0:
-                self.policy_audit["initial_image_sha256"] = self._image_digest(rgb,depth)
+        if self.require_registered_kitchen:
+            self._require_backdrop(actual.backdrop,actual,commands)
+        rgb,depth = self._policy_pixels(actual)
+        if self.policy_audit is not None and self.index==0:
+            self.policy_audit["initial_image_sha256"] = self._image_digest(rgb,depth)
         # The detail sensor identifies semantic lifts, not palette-based discovery.
         semantic = self.recognition_sensor is not None
         reason = integrity_reason(rgb,depth,self.calibration) if semantic and np.any(depth) else None
@@ -123,6 +130,8 @@ class CameraRun:
                 self.recognition_sensor.capture(data,step=step,phase=self.phase))
             if detail.backdrop is not None:
                 self._recognition_backdrop = accumulate_backdrop(self._recognition_backdrop,detail.backdrop)
+            if self.require_registered_kitchen:
+                self._require_backdrop(detail.backdrop,actual,commands)
             detail_rgb,detail_depth = self._policy_pixels(detail)
             if self.policy_audit is not None:
                 self.policy_audit.setdefault("recognition_image_sha256",self._image_digest(detail_rgb,detail_depth))
@@ -143,16 +152,7 @@ class CameraRun:
                 reason = f"RGB-D depth unavailable during {scene}."
             else:
                 self.integrity_failed = True
-            self.blind = reason
-            rgb,depth = np.zeros_like(rgb),np.zeros_like(depth)
-            rgb.setflags(write=False)
-            depth.setflags(write=False)
-            estimates = tuple(self.tracker.estimates.values())
-            self.current = Observation(rgb,depth,self.calibration,tuple(commands[-6:]),estimates)
-            self.index += 1
-            if self.publish:
-                self.store(actual,estimates)
-            raise Blind(self.blind)
+            self._reject(reason,actual,commands)
         estimates = self.tracker.update(rgb,depth,actual.t)
         self.current = Observation(rgb,depth,self.calibration,tuple(commands[-6:]),estimates)
         self.index += 1
@@ -175,6 +175,34 @@ class CameraRun:
         if self.blind:
             raise Blind(self.blind)
 
+    def check_scan(self):
+        self._require_backdrop(discovery_backdrop.registered_status())
+
+    def _require_backdrop(self, backdrop, actual=None, commands=()):
+        if backdrop and backdrop.get("registered_kitchen"):
+            return
+        self.scan_failure = merge_backdrops([]) if backdrop is None else backdrop
+        if self.scan_failure.get("status")=="registered_scan":
+            self.scan_failure = dict(backdrop,status="uncomposited_scan",fallback=True,
+                                     reason="The registered scan contributed no pixels to this camera exposure.")
+        self._reject(self.scan_failure.get("reason") or "Registered kitchen camera backdrop was not verified.",
+                     actual,commands)
+
+    def _reject(self, reason, actual, commands):
+        self.blind = reason
+        source = actual if actual is not None else self.current
+        if source is not None:
+            rgb,depth = np.zeros_like(source.rgb),np.zeros_like(source.depth)
+            rgb.setflags(write=False)
+            depth.setflags(write=False)
+            estimates = tuple(self.tracker.estimates.values())
+            self.current = Observation(rgb,depth,self.calibration,tuple(commands[-6:]),estimates)
+            if actual is not None:
+                self.index += 1
+                if self.publish:
+                    self.store(actual,estimates)
+        raise Blind(reason)
+
     @staticmethod
     def _image_digest(rgb,depth):
         digest = sha256(rgb.tobytes())
@@ -196,6 +224,9 @@ class CameraRun:
         self.bytes += size
 
     def backdrop_provenance(self):
+        if self.scan_failure is not None:
+            return dict(self.scan_failure,total_frames=self.scan_failure.get("total_frames",0),
+                        composited_frames=self.scan_failure.get("composited_frames",0))
         primary = self.sensor.backdrop_provenance()
         if self._recognition_backdrop is None:
             return primary

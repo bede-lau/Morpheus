@@ -252,7 +252,7 @@ class ManipulationBench:
         return frame
 
     def execute(self, plan, *, record=False, check=None, resolve=None, camera=None, on_blind=None,
-                on_control_step=None):
+                on_control_step=None, before_control_step=None):
         poll(check)
         if self.props and camera is None:
             raise ValueError("Language-selected lifts require camera observations.")
@@ -405,6 +405,8 @@ class ManipulationBench:
                 if step%self.frame_steps==0:
                     poll(check)
                 issued_target = target+(finish-target)*(i/ticks)
+                if before_control_step is not None:
+                    before_control_step()
                 d.ctrl[self.ctrl] = self.signals(issued_target)
                 if on_control_step is not None:
                     on_control_step()

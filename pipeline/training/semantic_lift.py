@@ -10,7 +10,7 @@ import time
 
 import numpy as np
 
-from . import semantic_grasp_transfer, semantic_model, semantic_owl, semantic_scene
+from . import discovery_backdrop, semantic_grasp_transfer, semantic_model, semantic_owl, semantic_scene
 from .discovery_physics import Cancelled, poll
 from .kitchen_manipulation import (
     MAX_SEGMENTS, MAX_STEPS, lift_replay_span, parse_task, _library, _seed,
@@ -181,13 +181,14 @@ def _failure_code(result, rejection):
 
 def _trial(bench, plan, *, tracker, phase, check, frame_hook, record, recognition_sensor,initial_recognition,
            capture_cloud=None, record_geometry=False, recognition_only=False, on_control_step=None,
-           fresh_approach=False, watch_approach=False, policy_audit=None):
+           fresh_approach=False, watch_approach=False, policy_audit=None, require_registered_kitchen=False):
     camera = CameraRun(bench.model,(LABEL,),phase,frame_hook,scene="manipulation",
                        publish=record,tracker=tracker,visuals=bench.visuals,recognition_sensor=recognition_sensor,
                        initial_recognition=initial_recognition)
     camera.fresh_approach = fresh_approach
     camera.watch_approach = watch_approach
     camera.stop_on_depth_loss = True
+    camera.require_registered_kitchen = require_registered_kitchen
     if policy_audit is not None:
         camera.policy_audit = policy_audit
         issued = on_control_step
@@ -203,6 +204,8 @@ def _trial(bench, plan, *, tracker, phase, check, frame_hook, record, recognitio
         if recognition_only:
             data,_ = bench.reset()
             camera.capture(data,(),0)
+            if require_registered_kitchen:
+                camera.check_scan()
             if camera.tracker.error is not None:
                 raise camera.tracker.error
             if camera.tracker.selection is None:
@@ -210,6 +213,8 @@ def _trial(bench, plan, *, tracker, phase, check, frame_hook, record, recognitio
             result = failure
         else:
             control = {} if on_control_step is None else dict(on_control_step=on_control_step)
+            if require_registered_kitchen:
+                control["before_control_step"] = camera.check_scan
             result = bench.execute(plan,camera=camera,record=record or record_geometry,check=check,**control)
             scored = dict(result,frames=[]) if record_geometry and not record else result
             if result["evidence"].get("association_unverified"):
@@ -235,7 +240,11 @@ def _trial(bench, plan, *, tracker, phase, check, frame_hook, record, recognitio
     result = dict(result,**payload,reason=reason)
     if watch_approach and camera.approach_lock_lost:
         result["_approach_lock_lost"] = True
-    result["failure_code"] = _failure_code(result,rejection)
+    if camera.scan_failure is None:
+        result["failure_code"] = _failure_code(result,rejection)
+    else:
+        result["failure_code"],result["reason"] = backdrop_failure(payload["camera_backdrop"])
+        result["perception"]["scan_failed"] = True
     if capture_cloud is not None and not plan:
         capture_cloud(camera.tracker.grasp_cloud)
     return result,camera.current,camera.tracker.selected_views
@@ -360,13 +369,21 @@ def _depth_pinch_recovery(initial, cloud):
 def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=True, record_attempts=False,
          clock=time.thread_time, progress=None, program=None, allow_replan=True, categories=None,layout="tabletop",
          reference=None, recognition_only=False, on_control_step=None, grasp_frame=None, nominal_budget=None,
-         skill_library=None, prop_revision=None, verified_reference=False, defer_identity=False, camera_audit=None):
+         skill_library=None, prop_revision=None, verified_reference=False, defer_identity=False, camera_audit=None,
+         require_registered_kitchen=False):
     poll(check)
     if claims_functional_state(query):
         code = "unsupported_description"
         return [],dict(success=False,score=-99.,frames=[],evidence=None,failure_code=code,
                        reason="Static camera views cannot verify the requested functional state.",
                        recognition=dict(status=code,query=query)),0
+    if require_registered_kitchen:
+        backdrop = discovery_backdrop.registered_status()
+        if not backdrop["registered_kitchen"]:
+            code,reason = backdrop_failure(backdrop)
+            backdrop = dict(backdrop,total_frames=0,composited_frames=0)
+            return [],dict(success=False,score=-99.,frames=[],evidence=None,failure_code=code,reason=reason,
+                           camera_backdrop=backdrop,perception=dict(blind=True,blind_reason=reason,scan_failed=True)),0
     model = semantic_model.load()
     score = model.score
     confirmer = semantic_owl.load()
@@ -411,7 +428,7 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
         grasp_cloud = value
 
     def verified(result, views):
-        if trial_backdrops:
+        if trial_backdrops and not result.get("perception",{}).get("scan_failed"):
             result = dict(result,camera_backdrop=merge_backdrops(trial_backdrops))
 
         def score(final):
@@ -448,7 +465,8 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
         result,view,views = _trial(active,plan,tracker=tracker,check=check,frame_hook=frame_hook,
                                   recognition_sensor=sensor,
                                   initial_recognition=initial_recognition if frame_hook is None and active is bench else None,
-                                  capture_cloud=capture_cloud,on_control_step=on_control_step,**kwargs)
+                                  capture_cloud=capture_cloud,on_control_step=on_control_step,
+                                  require_registered_kitchen=require_registered_kitchen,**kwargs)
         if result.get("camera_backdrop"):
             trial_backdrops.append(result["camera_backdrop"])
         if revisions:
@@ -736,7 +754,7 @@ def evaluate_current(skill, *, seed, layout, categories, control_counter=None, p
 
 def _sensor_failure(result):
     perception = result.get("perception") or {}
-    return bool(perception.get("integrity_failed") or perception.get("depth_lost"))
+    return bool(perception.get("integrity_failed") or perception.get("depth_lost") or perception.get("scan_failed"))
 
 
 def nominal_lift(task, scene, skill, *, control_counter, new_discovery=False, **search):
@@ -768,7 +786,8 @@ def nominal_lift(task, scene, skill, *, control_counter, new_discovery=False, **
         return result
 
     if skill is not None:
-        options = {key:search[key] for key in ("check","clock","frame_hook","camera_audit") if key in search}
+        options = {key:search[key] for key in ("check","clock","frame_hook","camera_audit","require_registered_kitchen")
+                   if key in search}
         nominal = evaluate_current(skill,**scene,allow_replan=False,nominal_budget=budget,
                                    control_counter=control_counter,defer_identity=True,**options)
         visual_mismatch = (use_current_scene and not nominal["success"]
@@ -790,7 +809,7 @@ def nominal_lift(task, scene, skill, *, control_counter, new_discovery=False, **
         search_scene = dict(scene,prop_revision=skill["prop_revisions"])
     result = discover(task,**search_scene,control_counter=control_counter,nominal_budget=budget,**search)
     backdrops = [r["camera_backdrop"] for r in (nominal,result) if r and r.get("camera_backdrop")]
-    if len(backdrops)>1:
+    if len(backdrops)>1 and not result.get("perception",{}).get("scan_failed"):
         result["camera_backdrop"] = merge_backdrops(backdrops)
     if transfer is not None:
         result["grasp_transfer"] = transfer
@@ -890,7 +909,9 @@ def _skill_references(path):
 
 def save_skill(path, skill, *, check=None, control_counter=None, require_registered_kitchen=False):
     replay = evaluate(skill,check=check,record=True,allow_replan=False,control_counter=control_counter,
-                      skill_library=path)
+                      skill_library=path,require_registered_kitchen=require_registered_kitchen)
+    if require_registered_kitchen and replay.get("perception",{}).get("scan_failed"):
+        raise UnregisteredBackdrop(replay.get("camera_backdrop"))
     if not replay["success"]:
         raise ValueError("Language-selection skill failed re-simulation.")
     if require_registered_kitchen and not registered_kitchen_success(replay):
@@ -918,6 +939,10 @@ def save_skill(path, skill, *, check=None, control_counter=None, require_registe
             temp.unlink(missing_ok=True)
             raise
     try:
+        if require_registered_kitchen:
+            backdrop = discovery_backdrop.registered_status()
+            if not backdrop["registered_kitchen"]:
+                raise UnregisteredBackdrop(backdrop)
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)

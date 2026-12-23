@@ -28,6 +28,7 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+from stat import S_ISREG
 import struct
 import threading
 import zlib
@@ -76,13 +77,15 @@ def _inside(points, boxes):
 
 
 def scan_key(path):
-    if not path.is_file():
-        return None
     try:
         stat = path.stat()
     except FileNotFoundError:
         return None
-    return str(path), stat.st_size, stat.st_mtime_ns
+    except OSError as exc:
+        return str(path), exc.errno
+    if not S_ISREG(stat.st_mode):
+        return None
+    return str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def _load_asset(path, key):
@@ -148,6 +151,10 @@ def _read_asset(path, key):
 
 def backdrop_status(path: Path = SPLAT, *, asset_key=_CURRENT_SCAN):
     return _load_asset(path,scan_key(path) if asset_key is _CURRENT_SCAN else asset_key)[0].copy()
+
+
+def registered_status():
+    return backdrop_status(SPLAT)
 
 
 def load_splat(path: Path = SPLAT):

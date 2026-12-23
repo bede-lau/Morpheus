@@ -294,6 +294,9 @@ class DiscoveryJobs:
     def _camera_result(result, nominal, *, legacy_manipulation=False):
         result.update({k:nominal[k] for k in ("camera","camera_images","perception","observation","camera_backdrop")
                        if k in nominal})
+        if nominal.get("perception",{}).get("scan_failed"):
+            result.update(status="failed",failure_code=nominal["failure_code"],error=nominal["reason"])
+            return True
         if nominal.get("perception",{}).get("blind"):
             result["error"] = "camera blind: "+nominal["perception"]["blind_reason"]
             if legacy_manipulation and nominal.get("failure_code")=="blind":
@@ -312,7 +315,7 @@ class DiscoveryJobs:
             scene["prop_revision"] = run["prop_revision"]
         skill,nominal,source = semantic_lift.nominal_lift(
             task,scene,skill,new_discovery=True,record_attempts=props is not None,check=check,clock=active_clock,
-            progress=set_progress,control_counter=control_counter)
+            progress=set_progress,control_counter=control_counter,require_registered_kitchen=True)
         success = semantic_lift.verified_result(nominal)
         evidence = semantic_lift.reported_evidence(nominal.get("evidence"))
         if source=="frozen_replay" and success:
@@ -343,8 +346,13 @@ class DiscoveryJobs:
         set_progress(dict(run["progress"],stage="revalidate",segments=len(skill["segments"])))
         held_scene = dict(scene,prop_revision=nominal["prop_revisions"]) if nominal.get("prop_revisions") else scene
         held = semantic_lift.revalidate(skill,scene=held_scene,check=check,clock=active_clock,
-                                       control_counter=control_counter)
+                                       control_counter=control_counter,require_registered_kitchen=True)
         result["revalidation"] = held
+        for case in held.get("cases",[]):
+            if (case.get("failure_code") or "").startswith("camera_backdrop_"):
+                result.update(status="failed",failure_code=case["failure_code"],error="Unseen start: "+case["reason"],
+                              camera_backdrop=case["camera_backdrop"])
+                return
         if held["passed"]!=3 or held["total"]!=3 or not check():
             result["failure_code"] = "held_starts_failed"
             result["error"] = "Language-selected lift did not pass all unseen starts."

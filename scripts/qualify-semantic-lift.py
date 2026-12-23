@@ -63,6 +63,8 @@ def main(argv=None):
                         help="Select the color revision for listed local props")
     parser.add_argument("--skill-library",type=Path,help="Replay a cached skill or save after three verified held starts")
     parser.add_argument("--warm-read-only",action="store_true",help="Audit a saved skill without updating its library")
+    parser.add_argument("--sample-free",action="store_true",
+                        help="Allow unregistered camera tooling without saving skills")
     parser.add_argument("--grayscale",action="store_true")
     parser.add_argument("--intervention",choices=("blackout-initial","blackout-mid","shift","occlusion"),
                         help="Warm RGB-D intervention; mid-run blackout starts after 50 commanded steps")
@@ -77,9 +79,10 @@ def main(argv=None):
     if args.warm_read_only:
         if args.skill_library is None or args.absent or args.reject or args.preview or args.list_props:
             parser.error("--warm-read-only requires --skill-library and lift qualification.")
-        if args.json is not None and (args.json.resolve()==args.skill_library.resolve() or
-                (args.json.exists() and args.skill_library.exists() and args.json.samefile(args.skill_library))):
-            parser.error("The report cannot overwrite the read-only skill library.")
+    if args.json is not None and args.skill_library is not None and (
+            args.json.resolve()==args.skill_library.resolve() or
+            (args.json.exists() and args.skill_library.exists() and args.json.samefile(args.skill_library))):
+        parser.error("The report cannot overwrite the skill library.")
     if args.list_props:
         labels = local_props.listing()
         for name in semantic_scene.catalogue():
@@ -117,6 +120,7 @@ def main(argv=None):
             hook = intervention(args.intervention,args.grayscale,counter)
             audit = [] if args.warm_read_only else None
             options = {"camera_audit":audit} if audit is not None else {}
+            options["require_registered_kitchen"] = not args.sample_free
             try:
                 scene = dict(seed=seed,layout=args.layout,categories=props,**revision)
                 if args.skill_library is not None:
@@ -137,12 +141,17 @@ def main(argv=None):
                     case["passed"] = case["failure_code"]=="absent" and counter.steps==0
                 elif args.reject:
                     case["passed"] = counter.steps==0 and case["failure_code"] in ("absent","ambiguous")
-                elif case["registered_kitchen_success"]:
+                elif case["registered_kitchen_success"] or (args.sample_free and case["success"]):
                     held_scene = dict(scene,prop_revision=run["prop_revisions"]) if run.get("prop_revisions") else scene
                     held = semantic_lift.revalidate(skill,scene=held_scene,starts=args.held_starts,frame_hook=hook,
                                                    control_counter=counter,**options)
-                    case.update(held_starts=held,passed=held["registered_kitchen_passed"]==held["total"])
-                    if (args.skill_library is not None and not (args.grayscale or args.warm_read_only)
+                    passed = held["passed"] if args.sample_free else held["registered_kitchen_passed"]
+                    case.update(held_starts=held,passed=passed==held["total"]==args.held_starts)
+                    for start in held.get("cases",[]):
+                        if (start.get("failure_code") or "").startswith("camera_backdrop_"):
+                            case.update(failure_code=start["failure_code"],reason="Unseen start: "+start["reason"])
+                            break
+                    if (args.skill_library is not None and not (args.grayscale or args.warm_read_only or args.sample_free)
                             and source in ("search","rediscovery")
                             and held["registered_kitchen_passed"]==held["total"]==3):
                         try:
@@ -168,7 +177,7 @@ def main(argv=None):
                             actuator_writes=sum(entry["actuator_writes"] for entry in audit))
             cases.append(dict(case,task=task,commanded_control_steps=counter.steps,no_motion=counter.steps==0))
     report = dict(layout=args.layout,categories=props,grayscale=args.grayscale,
-                  expect_absent=args.absent,expect_rejection=args.reject,
+                  expect_absent=args.absent,expect_rejection=args.reject,sample_free=args.sample_free,
                   camera_backdrop=[case["camera_backdrop"] for case in cases],
                   registered_kitchen_success=all(case["passed"] and case["registered_kitchen_success"] for case in cases),
                   passed=sum(case["passed"] for case in cases),total=len(cases),cases=cases,
