@@ -1,3 +1,4 @@
+import {ReuiSelect} from './reui-dropdown';
 import { Brand } from './brand';
 import React,{useEffect,useRef,useState} from 'react';
 import {RoomViewer} from './viewer';
@@ -8,7 +9,7 @@ type Match={category:string;candidates:{asset:Asset;score:number;confidence:numb
 const sample='/samples/rustic-kitchen-500k.spz',mesh='/samples/rustic-kitchen-collider.glb';
 // `?view=objects&scan=office` opens the office scan instead of the kitchen (used by scripts/discover-objects.py --room office).
 const SCANS:Record<string,{url:string;file:string;name:string}>={office:{url:'/samples/spark-fireplace.spz',file:'spark-fireplace.spz',name:'Office (sparkjs.dev fireplace sample)'}};
-const scanParam=SCANS[new URLSearchParams(location.search).get('scan')??''];
+const scanParam=import.meta.env.DEV&&SCANS[new URLSearchParams(location.search).get('scan')??''];
 async function api(path:string,body?:unknown){const response=await fetch(`/api/objects/${path}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined);if(!response.ok){const error=await response.json().catch(()=>({error:'Object service unavailable. Start python -m pipeline.object_server.'}));throw new Error(error.error)}return response;}
 function save(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}
 export default function ObjectWorkspace(){
@@ -55,7 +56,7 @@ export default function ObjectWorkspace(){
   </aside>
   <main><div className="object-viewport" ref={host}/><div className="object-view-tools"><button onClick={()=>view.current?.home()}>Room view</button><button onClick={()=>view.current?.interior()}>Inside</button><button onClick={()=>view.current?.top()}>Top</button></div><div className="object-status" role="status">{status}</div>{error&&<div className="object-error" role="alert">{error}<button onClick={()=>setError('')}>Dismiss</button></div>}</main>
   <aside className="object-catalogue"><span className="object-eyebrow">NVIDIA SIMREADY</span><h2>{match?`${match.category} candidates`:'Asset library'}</h2><p>{assets.length} prepared meshes / {catalogueCount} indexed kitchen assets</p><button onClick={refreshCatalogue}>Refresh catalogue / key status</button>
-   {!match&&<select aria-label="Asset category" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All prepared objects</option>{[...new Set(assets.map(a=>a.category))].map(c=><option key={c}>{c}</option>)}</select>}
+   {!match&&<ReuiSelect aria-label="Asset category" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All prepared objects</option>{[...new Set(assets.map(a=>a.category))].map(c=><option key={c}>{c}</option>)}</ReuiSelect>}
    {match&&<><p className="object-note">Ranked against your captured views. Scores are model estimates, not validated accuracy.</p><button onClick={()=>setMatch(null)}>Browse all assets manually</button><details><summary>Decision trace</summary><pre>{JSON.stringify(match.trace,null,2)}</pre></details></>}
    <div className="object-asset-grid">{shown.map(asset=><button key={asset.id} className={`object-asset ${preview?.id===asset.id?'selected':''}`} disabled={!selection||!!busy} onClick={()=>void choose(asset)}><img src={assetUrl(asset,'preview.jpg')} alt={asset.name}/><strong>{asset.name}</strong><span>{asset.triangles.toLocaleString()} triangles{match&&` · ${match.candidates.find(c=>c.asset.id===asset.id)?.score.toFixed(2)}/3`}</span></button>)}</div>
    {preview&&<section className="object-fit"><span className="object-eyebrow">03 / FIT & REPLACE</span><h3>{preview.name}</h3><a href={preview.sourceUrl} target="_blank" rel="noreferrer">NVIDIA source · {preview.license}</a><label>Uniform scale<input type="number" min=".01" max="100" step=".05" value={Number(scale.toFixed(3))} onChange={e=>{const n=+e.target.value;if(n>=.01&&n<=100)setScale(n)}}/></label>

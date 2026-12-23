@@ -10,7 +10,6 @@
 .stage-empty .d-vignette{opacity:0}.d-vignette.gone{opacity:.35}
 .glass{background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border:1px solid rgba(13,15,14,.1);box-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 18px 40px -24px rgba(0,0,0,.25)}
 .d-brand{position:absolute;top:20px;left:24px;display:flex;align-items:center;gap:9px;font-weight:700;font-size:11px;letter-spacing:.32em;z-index:5}
-.d-brand em{font-style:normal;font-weight:400;letter-spacing:.04em;color:var(--mute);font-size:10px;margin-left:10px;padding-left:12px;border-left:1px solid var(--rule)}
 .d-mark{width:9px;height:9px;background:var(--ink);display:inline-block;box-shadow:3px 3px 0 var(--green)}
 /* stage 0 */
 .d-rooms{position:absolute;left:24px;bottom:56px;display:flex;gap:12px}
@@ -168,7 +167,7 @@
 .d-robot.sel svg{color:#0e8f59}
 .d-robot:disabled{cursor:default}
 .d-robot i{position:absolute;right:8px;top:8px;width:7px;height:7px;border-radius:50%;background:#b9bebb}.d-robot i.completed{background:var(--green)}.d-robot i.partial{background:var(--amber)}.d-robot i.failed{background:#d4583a}
-.d-task-list{display:flex;flex-direction:column;border:1px solid var(--rule);background:#fff}
+.d-task-list{display:flex;flex-direction:column;border:1px solid var(--rule);background:#fff;max-height:min(32vh,275px);overflow-y:auto}
 .d-task-list button{display:flex;gap:10px;align-items:center;padding:8px 10px;border:0;border-bottom:1px solid var(--rule);background:transparent;font-size:11px;text-align:left;cursor:pointer;color:var(--ink)}
 .d-task-list button:last-child{border-bottom:0}.d-task-list button span{color:var(--mute)}.d-task-list button.sel{background:#f2fbf6}.d-task-list button.sel span{color:var(--green)}
 .d-run-row{display:flex;justify-content:space-between;align-items:center;margin-top:12px}

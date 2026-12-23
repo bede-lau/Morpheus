@@ -1,0 +1,203 @@
+{
+ "robot": "trs-so-arm100-so-arm100",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "so_arm100.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 1.4001578056699326e-09,
+ "bounds": {
+  "min": [
+   -0.0249,
+   -0.0555,
+   -0.0
+  ],
+  "max": [
+   0.2629,
+   0.0555,
+   0.2534
+  ]
+ },
+ "faces": 54984,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "Base",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "Rotation",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.92,
+     1.92
+    ]
+   },
+   "body": "Rotation_Pitch",
+   "position": [
+    0.0452,
+    -0.0,
+    0.0165
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "Pitch",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.57,
+    "range": [
+     -3.32,
+     0.174
+    ]
+   },
+   "body": "Upper_Arm",
+   "position": [
+    0.0758,
+    -0.0,
+    0.119
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "Elbow",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.57,
+    "range": [
+     -0.174,
+     3.14
+    ]
+   },
+   "body": "Lower_Arm",
+   "position": [
+    0.1039,
+    -0.0,
+    0.2315
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "Wrist_Pitch",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.57,
+    "range": [
+     -1.66,
+     1.66
+    ]
+   },
+   "body": "Wrist_Pitch_Roll",
+   "position": [
+    0.2388,
+    -0.0,
+    0.2367
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "Wrist_Roll",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.57,
+    "range": [
+     -2.79,
+     2.79
+    ]
+   },
+   "body": "Fixed_Jaw",
+   "position": [
+    0.2388,
+    -0.0,
+    0.1766
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "Jaw",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.174,
+     1.75
+    ]
+   },
+   "body": "Moving_Jaw",
+   "position": [
+    0.2389,
+    -0.0202,
+    0.1522
+   ]
+  }
+ },
+ "actuators": 6,
+ "joints": 6
+}

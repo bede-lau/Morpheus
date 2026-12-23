@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .venv/
+.venv-catalog/
 **/.venv/
 __pycache__/
 *.pyc
@@ -33,3 +34,10 @@ output/discovery/*
 COORDINATION.md
 *.tsbuildinfo
 .claude/
+
+# Pinned simulation dependencies and local training evidence
+.morpheus/assets/
+.morpheus/training/
+.venv-training/
+
+.hypothesis/

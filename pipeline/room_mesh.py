@@ -31,7 +31,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy import ndimage
 
 REPO = Path(__file__).resolve().parents[1]
 GLB = REPO / "public" / "samples" / "rustic-kitchen-collider.glb"
@@ -110,7 +109,37 @@ def fit_floor_plane(world, nz):
     return coef, float(np.sqrt(np.mean(resid[keep] ** 2))), int(keep.sum())
 
 
+def floor_surface(mesh, matrix, plane, xs, ys):
+    """Sample the highest near-floor triangle at each registered XY cell."""
+    world = mesh.vertices @ matrix[:3, :3].T + matrix[:3, 3]
+    triangles = world[mesh.faces]
+    lower, upper = triangles[:, :, :2].min(axis=1), triangles[:, :, :2].max(axis=1)
+    overlaps = ((lower[:, 0] <= xs[-1]) & (upper[:, 0] >= xs[0]) &
+                (lower[:, 1] <= ys[-1]) & (upper[:, 1] >= ys[0]))
+    surface = np.full((len(ys), len(xs)), -np.inf)
+    for p, q, r in triangles[overlaps]:
+        a, b = q-p, r-p
+        determinant = a[0]*b[1]-a[1]*b[0]
+        if abs(determinant) < 1e-10:
+            continue
+        left = int(np.searchsorted(xs, min(p[0],q[0],r[0])))
+        right = int(np.searchsorted(xs, max(p[0],q[0],r[0]), side="right"))
+        bottom = int(np.searchsorted(ys, min(p[1],q[1],r[1])))
+        top = int(np.searchsorted(ys, max(p[1],q[1],r[1]), side="right"))
+        x, y = np.meshgrid(xs[left:right]-p[0], ys[bottom:top]-p[1])
+        u = (x*b[1]-y*b[0])/determinant
+        v = (a[0]*y-a[1]*x)/determinant
+        z = p[2]+u*a[2]+v*b[2]
+        relative = z-(plane[0]*(x+p[0])+plane[1]*(y+p[1])+plane[2])
+        inside = (u >= -1e-8) & (v >= -1e-8) & (u+v <= 1.+1e-8) & (np.abs(relative) < .075)
+        patch = surface[bottom:top,left:right]
+        np.maximum(patch, np.where(inside,z,-np.inf), out=patch)
+    return np.where(np.isfinite(surface), surface, np.nan)
+
+
 def build(scene, glb=GLB, count=SAMPLES, seed=SEED):
+    from scipy import ndimage
+
     matrix = source_matrix(scene)
     floor = floor_rect(scene)
     xs, ys = axes(floor)
@@ -188,6 +217,8 @@ def load_grids(scene=None, glb=GLB, cache=CACHE):
 
 def obstacle_distance(grids):
     """Metres from each cell centre to the nearest mesh obstacle cell centre."""
+    from scipy import ndimage
+
     return ndimage.distance_transform_edt(~grids["obstacle"]) * STEP
 
 

@@ -58,7 +58,7 @@ class Show {
     this.set(u=>({...u,stage:'loading',status:'GET /api/environments/kitchen'}));
     const [envRaw,views,detections,report,objects,tasks]=await Promise.all([getJson('/api/environments/kitchen'),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),getJson('/api/objects/scene'),fetchTasks()]);
     const env=parseEnvironment(envRaw);if(!env.visual.splatUrl)throw new Error('The kitchen has no visual scan.');
-    const chosen=tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
+    const chosen=tasks.find(t=>t.slug==='wipe-the-table-and-clean-the-sink')??tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
     const replay=parseTaskEnvelope(await getJson(taskUrl(chosen.slug,'stretch')),env,'stretch').replay;
     if(this.disposed)return;
     const v=this.viewer,axis=env.visual.sourceUpAxis==='Z-up'?'z-up':env.visual.sourceUpAxis==='Y-up'?'y-up':'y-down';
@@ -176,7 +176,7 @@ class Show {
       this.robotScene.clearReplay();this.robotScene.setCarriedObjects(this.layer);this.cameraTo(this.home.pos,this.home.target,1);
       this.log(`environment ready · ${d.tasks.length} tasks published · choose a robot and run`,'ok');this.set(u=>({...u,panel:true}))});
   }
-  play(robot:RobotId,replay:Replay,onEnd:()=>void,speed=1){if(!this.robotScene)return;this.robotScene.setReplay(replay);this.run={robot,replay,start:this.t+.4,speed};this.onRunEnd=onEnd;this.firedRobotEvents=new Set();this.log(`spawn ${ROBOT_NAME[robot]} · ${replay.duration.toFixed(1)} s rollout${speed!==1?` · ${speed}× playback`:''}`,'hi')}
+  play(robot:RobotId,replay:Replay,onEnd:()=>void,speed=1){if(!this.robotScene)return;this.robotScene.route.visible=true;this.robotScene.setReplay(replay);this.run={robot,replay,start:this.t+.4,speed};this.onRunEnd=onEnd;this.firedRobotEvents=new Set();this.log(`spawn ${ROBOT_NAME[robot]} · ${replay.duration.toFixed(1)} s rollout${speed!==1?` · ${speed}× playback`:''}`,'hi')}
   private firedRobotEvents=new Set<number>();
   private envelopes=new Map<string,Replay>();
   /** Load (or reuse) the chosen robot's published rollout for a task and play it; nothing moves before this is called. */
@@ -201,7 +201,21 @@ class Show {
       for(const [i,s] of this.swaps.entries()){const p=progress(t,SWAP_T+i*SWAP_DT,.9);s.flash.update(progress(t,SWAP_T+i*SWAP_DT,1.1));const mesh=this.layerReady?this.layer?.getMesh(s.item.id):null;if(mesh)mesh.scale.setScalar(p>=1?s.item.scale:Math.max(.0001,backOut(p)*s.item.scale))}
       if(this.collidersOn)fadeColliders(v,t<START[5]?easeOutCubic(progress(t,START[4]+.1,1.4)):1-.8*progress(t,START[5],1));
       if(this.run&&this.robotScene){const rt=Math.max(0,(t-this.run.start)*this.run.speed);this.robotScene.update(Math.min(rt,this.run.replay.duration));
-        (this.run.replay.events??[]).forEach((e,i)=>{if(rt>=e.time&&!this.firedRobotEvents.has(i)){this.firedRobotEvents.add(i);this.log(`[${this.run!.robot}] t=${e.time.toFixed(1)}s ${e.label}`,/cannot|fail|unable|no manipulator|partial/i.test(e.label)?'warn':'ok')}});
+        (this.run.replay.events??[]).forEach((e,i)=>{if(rt>=e.time&&!this.firedRobotEvents.has(i)){this.firedRobotEvents.add(i);
+          const wipe=this.run!.replay.wipes?.find(w=>w.start===e.time);
+          const transfer=this.run!.replay.transfers?.find(t=>t.reach===e.time||t.lower===e.time);
+          const contact=this.run!.replay.contact;
+          const point=wipe?.point??(transfer&&(e.time===transfer.reach?transfer.pick:transfer.place))
+            ??(contact?.start===e.time?contact.point:undefined);
+          if(point){
+            this.robotScene!.route.visible=false;
+            const destination=new THREE.Vector3(...point);
+            const body=this.robotScene!.robot.position;
+            const offset=new THREE.Vector3(body.x-destination.x,body.y-destination.y,0).normalize();
+            offset.applyAxisAngle(new THREE.Vector3(0,0,1),.78).multiplyScalar(1.7);offset.z=1.15;
+            this.cameraTo(destination.clone().add(offset),destination,.65);
+          }else if(e.label.startsWith('Navigating')&&(this.run!.replay.wipes?.length||this.run!.replay.transfers?.length)){this.robotScene!.route.visible=true;this.cameraTo(this.home.pos,this.home.target,.8);}
+          this.log(`[${this.run!.robot}] t=${e.time.toFixed(1)}s ${e.label}`,/cannot|fail|unable|no manipulator|partial/i.test(e.label)?'warn':'ok')}});
         if(rt>=this.run.replay.duration&&this.onRunEnd){const end=this.onRunEnd,r=this.run;this.onRunEnd=null;const vd=r.replay.verdict;if(vd)this.log(`verdict ${ROBOT_NAME[r.robot]} · ${vd.status} · ${vd.steps.filter(s=>s.status==='done').length}/${vd.steps.length} steps`,vd.status==='completed'?'ok':'warn');end()}}
     }
     // HTML labels pinned to world points.
@@ -215,11 +229,7 @@ class Show {
 
 const INITIAL:UI={stage:'empty',status:'',error:'',data:null,phase:-1,now:0,paused:false,logs:[],crops:{},robot:null,verdicts:{},panel:false,running:false,pick:{robot:'stretch',slug:''},room:''};
 type Room={name:string;meta:string;image:string;kind:'kitchen'|'splat';discovery?:string;splat?:string;file?:string;up?:'y-down'|'y-up'|'z-up';credit?:string};
-const ROOMS:Room[]=[
-  {name:'Rustic kitchen',meta:'500k gaussians',image:'/rooms/rustic-kitchen.jpg',kind:'kitchen'},
-  {name:'Hackney flat',meta:'scan only',image:'/rooms/hackney-flat.jpg',kind:'splat',splat:'/samples/hackney-room.spz',file:'hackney-room.spz',up:'y-down',credit:'Scaniverse capture · hackney-room'},
-  {name:'Studio',meta:'scan only',image:'/rooms/studio.jpg',kind:'splat',splat:'/samples/mipnerf-room.splat',file:'mipnerf-room.splat',up:'y-down',credit:'Mip-NeRF 360 “room” · antimatter15 .splat'},
-  {name:'Fireplace',meta:'scan only',image:'/rooms/studio.jpg',kind:'splat',discovery:'/discovery/office',splat:'/samples/spark-fireplace.spz',file:'spark-fireplace.spz',up:'y-down',credit:'sparkjs.dev sample'}];
+const KITCHEN:Room={name:'Rustic Kitchen',meta:'500k gaussians',image:'/rooms/rustic-kitchen.jpg',kind:'kitchen'};
 
 function Glyph({id}:{id:RobotId}){const c={fill:'none',stroke:'currentColor',strokeWidth:1.4,strokeLinecap:'square' as const};
   return <svg viewBox="0 0 64 44" width="64" height="44" aria-hidden="true">{id==='go2'?<g {...c}><rect x="14" y="14" width="30" height="9"/><rect x="44" y="11" width="9" height="8"/><path d="M18 23l-3 9 3 7M26 23l2 9-2 7M36 23l-3 9 3 7M42 23l2 9-2 7"/><path d="M4 41h56" strokeDasharray="2 3"/></g>
@@ -265,7 +275,7 @@ function LunaCard({data,item,crop,local}:{data:Data;item:Replacement;crop?:strin
 
 export default function Demo(){
   const host=useRef<HTMLDivElement>(null),labels=useRef<HTMLDivElement>(null),show=useRef<Show|null>(null),logEnd=useRef<HTMLDivElement>(null);
-  const [ui,setUi]=useState<UI>(INITIAL),[gen,setGen]=useState(0),[auto,setAuto]=useState(false),room=useRef<Room>(ROOMS[0]);
+  const [ui,setUi]=useState<UI>(INITIAL),[gen,setGen]=useState(0),[auto,setAuto]=useState(false),room=useRef<Room>(KITCHEN);
   const fail=(e:unknown)=>{console.error(e);setUi(u=>({...u,stage:'empty',error:e instanceof Error?e.message:String(e)}))};
   const load=(s:Show,r:Room)=>{setUi(u=>({...u,error:'',room:r.name}));void (r.kind==='kitchen'?s.loadKitchen():s.loadScan(r)).catch(fail)};
   useEffect(()=>{const s=new Show(host.current!,setUi,()=>labels.current);show.current=s;setUi(INITIAL);
@@ -275,7 +285,7 @@ export default function Demo(){
   const start=(r:Room)=>{if(ui.stage!=='empty'||!show.current)return;room.current=r;load(show.current,r)};
   const restart=()=>{setAuto(true);setGen(g=>g+1)};const back=()=>{setAuto(false);setGen(g=>g+1)};
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.target instanceof HTMLElement&&e.target.closest('button,a,input,select,textarea'))return;const s=show.current;if(!s)return;
-      if(e.code==='Space'){e.preventDefault();if(ui.stage==='ready')s.startMorph();else if(ui.stage==='morph')s.togglePause();else if(ui.stage==='empty')start(ROOMS[0])}
+      if(e.code==='Space'){e.preventDefault();if(ui.stage==='ready')s.startMorph();else if(ui.stage==='morph')s.togglePause();else if(ui.stage==='empty')start(KITCHEN)}
       else if(e.key==='ArrowRight'){s.next()}else if(e.key.toLowerCase()==='r'&&ui.stage!=='empty'&&ui.stage!=='loading')restart()};
     addEventListener('keydown',key);return()=>removeEventListener('keydown',key)});
   const d=ui.data,now=ui.now,phase=ui.phase;
@@ -292,26 +302,25 @@ export default function Demo(){
       {d&&phase>=1&&phase<=3&&now>=RINGS_T&&d.report.map((o,i)=><div key={`r${i}`} className={`d-pin ${o.result}`} data-x={o.position[0]} data-y={o.position[1]} data-z={o.position[2]}><span>{o.label} · v{pad(o.view)} · {pct(o.confidence)}<b>{o.result}</b></span></div>)}
       {d&&phase===4&&now>START[4]+1.8&&landmarkList.map(l=><div key={l.id} className="d-pin land" data-x={l.position[0]} data-y={l.position[1]} data-z={l.position[2]+l.size[2]/2}><span>{l.label}<b>{l.size.slice(0,2).map(n=>Math.abs(n).toFixed(2)).join('×')} m</b></span></div>)}
     </div>
-    {ui.stage!=='empty'&&<header className="d-brand"><Brand/>{ui.stage==='ready'&&d&&<em>{d.env.scene.name} · rev {d.env.revision.slice(0,8)}</em>}</header>}
+    {ui.stage!=='empty'&&<header className="d-brand"><Brand/></header>}
     {ui.stage==='empty'&&<main className="home">
-      <header className="home-header"><a className="home-brand" href="/" aria-label="Morpheus home"><Brand/><span>Home robotics, in perspective.</span></a><a className="home-workspace" href="/?view=workspace">Open workspace <span aria-hidden="true">↗</span></a></header>
+      <header className="home-header"><a className="home-brand" href="/" aria-label="Morpheus home"><Brand/><span>Home robotics, in perspective.</span></a><nav className="home-actions"><a className="home-workspace" href="/?view=robots">Robot library</a><a className="home-workspace" href="/?view=train&robot=g1">Train a robot</a><a className="home-workspace" href="/?view=workspace">Open workspace <span aria-hidden="true">↗</span></a></nav></header>
       <section className="home-hero" aria-labelledby="home-title">
-        <div className="home-intro"><span className="home-eyebrow">A NEW PERSPECTIVE</span><h1 id="home-title">See your home<br/>through new eyes.</h1><p>Choose a room. Turn the scan into a simulation,<br className="home-wide-break"/> then see how each robot moves through it.</p></div>
+        <div className="home-intro"><span className="home-eyebrow">A NEW PERSPECTIVE</span><h1 id="home-title">See your home<br/>through new eyes.</h1><p>Turn a kitchen scan into a simulation,<br className="home-wide-break"/> then see how each robot moves through it.</p></div>
         <div className="home-glasses"><Brand large/><span>Same room. Different possibilities.</span></div>
       </section>
-      <section className="home-spaces" aria-labelledby="spaces-title">
-        <div className="home-section-heading"><h2 id="spaces-title">Choose your space</h2><span>{ROOMS.length} rooms to explore</span></div>
-        <div className="home-room-grid">{ROOMS.map(r=><button key={r.name} className={`home-room ${r.kind==='kitchen'?'featured':''}`} onClick={()=>start(r)} aria-label={`Open ${r.name}${r.kind==='kitchen'?', full simulation':', scan preview'}`}>
-          <div className="home-room-image"><img src={r.image} alt="" draggable={false}/><span className="home-room-badge">{r.kind==='kitchen'?'Full simulation':'Scan preview'}</span><span className="home-room-open" aria-hidden="true">↗</span></div>
-          <div className="home-room-caption"><h3>{r.name}</h3><p>{r.kind==='kitchen'?'Scan, simulate, compare robots':'Step inside the room scan'}</p></div>
-        </button>)}</div>
+      <section className="home-spaces" aria-label="Kitchen simulation">
+        <button className="home-room featured" onClick={()=>start(KITCHEN)} aria-label="Open Rustic Kitchen, full simulation">
+          <div className="home-room-image"><img src={KITCHEN.image} alt="" draggable={false}/><span className="home-room-badge">Full simulation</span><span className="home-room-open" aria-hidden="true">↗</span></div>
+          <div className="home-room-caption"><h2>{KITCHEN.name}</h2><p>Scan, simulate, compare robots</p></div>
+        </button>
         {ui.error&&<div className="home-error" role="alert">{ui.error}</div>}
       </section>
       <footer className="home-footer"><span><i aria-hidden="true"/>Start with a space. Find what fits.</span><nav aria-label="Preparation tools"><a href="/?view=objects">Object library</a><a href="/?view=builder">Environment builder <span aria-hidden="true">↗</span></a></nav></footer>
     </main>}
     {ui.stage==='loading'&&<div className="d-loading"><span className="d-spin"/>{ui.status||'loading'}</div>}
-    {ui.stage==='ready'&&(d?<div className="d-cta"><button onClick={()=>show.current?.startMorph()}>MORPH TO SIM <span>→</span></button><small>{d.office?'scan → terra → luna':'scan → objects → physics → robots'}</small></div>
-      :<div className="d-cta"><small>{ui.room} · {ROOMS.find(r=>r.name===ui.room)?.credit??'scan preview'}</small><button onClick={back}>← CHOOSE ROOM</button><small>pipeline demo runs on the rustic kitchen</small></div>)}
+    {ui.stage==='ready'&&(d?<div className="d-cta">{!d.office&&<button onClick={()=>location.assign('/?view=train&room=kitchen')}>TRAIN IN KITCHEN →</button>}<button onClick={()=>show.current?.startMorph()}>MORPH TO SIM <span>→</span></button><small>{d.office?'scan → terra → luna':'scan → objects → physics → robots'}</small></div>
+      :<div className="d-cta"><small>{ui.room} · scan preview</small><button onClick={back}>← HOME</button><small>pipeline demo runs on the rustic kitchen</small></div>)}
     {ui.stage==='morph'&&d&&<>
       <nav className="d-phases">{PHASES.slice(0,d.office?3:PHASES.length).map((p,i)=><span key={p} className={i===phase?'on':i<phase?'past':''}><b>{pad(i+1)}</b>{p}</span>)}</nav>
       <aside className="d-console glass"><div className="d-console-head"><span>BUILD LOG</span><span className={ui.paused?'warn':'ok'}>{ui.paused?'❚❚ paused':'● live'} · {stamp(now)}</span></div>
@@ -323,14 +332,14 @@ export default function Demo(){
       {phase===3&&<div className="d-swap glass">{d.replacements.map((r,i)=><div key={r.id} className={now>=SWAP_T+i*SWAP_DT?'on':''}><img src={`/api/objects/assets/${encodeURIComponent(r.assetId)}/preview.jpg`} alt=""/><span>{r.assetId}<small>×{r.scale.toFixed(2)} · [{r.position.map(n=>n.toFixed(2)).join(', ')}]</small></span></div>)}</div>}
       {phase===4&&val&&now>START[4]+3.3&&<div className="d-stamp"><b>{val.engine} {String(val.engineVersion).split('.').slice(0,2).join('.')}</b><span>compiled {val.compile==='passed'?'✓':'✗'}</span><span>floor-contact probe {val.dropProbe?.status==='passed'?'✓':'✗'}</span><small>{val.compiledGeomCount} geoms · rest z {Number(val.dropProbe?.actualRestZ).toFixed(3)} m</small></div>}
       {phase===5&&<>
-        {ui.robot&&<div className="d-task glass"><small>TASK · {ROBOT_NAME[ui.robot.id]}</small><b>{ui.robot.replay.task??''}</b><div className="d-prog"><i style={{width:`${ui.robot.time/ui.robot.replay.duration*100}%`}}/></div></div>}
+        {ui.robot&&<div className="d-task glass"><small>TASK · {ROBOT_NAME[ui.robot.id]}{ui.robot.replay.cleaningKit?' + simulated arm':''}</small><b>{ui.robot.replay.task??''}</b><div className="d-prog"><i style={{width:`${ui.robot.time/ui.robot.replay.duration*100}%`}}/></div></div>}
         {event&&ui.running&&<div className="d-caption" key={event.label+ui.robot?.id}>{event.label}</div>}
-        {Object.keys(ui.verdicts).length>0&&<div className="d-verdicts">{(['go2','g1','stretch'] as RobotId[]).filter(id=>ui.verdicts[id]).map(id=>{const r=ui.verdicts[id]!,v=r.verdict;return <div key={id} className={`d-verdict glass ${v!=='missing'?v.status:''}`}>
+        {!ui.running&&Object.keys(ui.verdicts).length>0&&<div className="d-verdicts">{(['go2','g1','stretch'] as RobotId[]).filter(id=>ui.verdicts[id]).map(id=>{const r=ui.verdicts[id]!,v=r.verdict;return <div key={id} className={`d-verdict glass ${v!=='missing'?v.status:''}`}>
             <small>{ROBOT_NAME[id]} · {r.task}</small>{v!=='missing'?<><b>{v.status}</b><span>{v.steps.filter(s=>s.status==='done').length}/{v.steps.length} steps</span><ul>{v.steps.map(s=><li key={s.name} className={s.status}>{s.status==='done'?'✓':s.status==='failed'?'✗':'–'} {s.name}</li>)}</ul></>:<b>no rollout</b>}</div>})}</div>}
-        {ui.panel&&<div className="d-robots glass">
-          <div className="d-k">06 · SELECT ROBOT</div>
-          <div className="d-robot-row">{ROBOTS.map(r=><button key={r.id} className={`d-robot ${ui.pick.robot===r.id?'sel':''}`} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,robot:r.id}}))}><Glyph id={r.id}/><b>{r.name}</b><small>{r.type}</small>{ui.verdicts[r.id]&&ui.verdicts[r.id]!.verdict!=='missing'&&<i className={(ui.verdicts[r.id]!.verdict as Verdict).status}/>}</button>)}</div>
-          <div className="d-k" style={{marginTop:12}}>TASK · GET /api/tasks</div>
+        {ui.panel&&!ui.running&&<div className="d-robots glass">
+          <div className="d-k">06 · SELECT ROBOT <a style={{float:'right',color:'inherit'}} href="/?view=robots" target="_blank" rel="noreferrer">3D library ↗</a></div>
+          <div className="d-robot-row">{ROBOTS.map(r=><button key={r.id} className={`d-robot ${ui.pick.robot===r.id?'sel':''}`} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,robot:r.id}}))}><Glyph id={r.id}/><b>{r.name}</b><small>{r.id==='go2'&&['wipe-the-table-and-clean-the-sink','wipe-the-table','fill-a-glass-of-water','wipe-the-table-and-move-the-bowl-to-the-sink','move-the-bowl-to-the-sink','clean-the-sink','counter-reach','drawer-opening'].includes(ui.pick.slug)?'Simulated arm':r.type}</small>{ui.verdicts[r.id]&&ui.verdicts[r.id]!.verdict!=='missing'&&<i className={(ui.verdicts[r.id]!.verdict as Verdict).status}/>}</button>)}</div>
+          <div className="d-k" style={{marginTop:12}}>TASK</div>
           <div className="d-task-list">{d.tasks.map(t=><button key={t.slug} className={ui.pick.slug===t.slug?'sel':''} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,slug:t.slug}}))}><span>{ui.pick.slug===t.slug?'◉':'○'}</span>{t.task}</button>)}</div>
           <div className="d-run-row"><button className="d-run" disabled={ui.running||!ui.pick.slug} onClick={()=>void show.current?.runTask(ui.pick.slug,ui.pick.robot)}>{ui.running?<>RUNNING<span className="d-spin light"/></>:<>RUN TASK <span>→</span></>}</button>
             <div className="d-run-links"><button className="ghost" onClick={restart}>↺ replay</button><a href="/?view=workspace">Open workspace →</a></div></div>

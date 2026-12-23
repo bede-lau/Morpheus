@@ -1,0 +1,725 @@
+{
+ "robot": "fourier-n1-n1",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "n1.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.0005339157563311065,
+ "bounds": {
+  "min": [
+   -0.2205,
+   -0.0747,
+   0.0
+  ],
+  "max": [
+   0.2206,
+   0.2348,
+   1.2407
+  ]
+ },
+ "faces": 98128,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.6995
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "left_hip_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.617,
+     2.617
+    ]
+   },
+   "body": "left_thigh_pitch_link",
+   "position": [
+    -0.0505,
+    0.0,
+    0.6321
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "left_hip_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.261,
+     1.57
+    ]
+   },
+   "body": "left_thigh_roll_link",
+   "position": [
+    -0.12,
+    0.0,
+    0.6135
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "left_hip_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.617,
+     2.617
+    ]
+   },
+   "body": "left_thigh_yaw_link",
+   "position": [
+    -0.12,
+    0.0,
+    0.532
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "left_knee_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.0872,
+     2.356
+    ]
+   },
+   "body": "left_shank_pitch_link",
+   "position": [
+    -0.12,
+    0.0,
+    0.3245
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "left_ankle_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.436,
+     0.436
+    ]
+   },
+   "body": "left_foot_roll_link",
+   "position": [
+    -0.12,
+    0.0,
+    0.0445
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "left_ankle_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.785,
+     0.785
+    ]
+   },
+   "body": "left_foot_pitch_link",
+   "position": [
+    -0.12,
+    0.0,
+    0.0445
+   ]
+  },
+  "link_8": {
+   "parent": "link_1",
+   "joint": {
+    "name": "right_hip_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.617,
+     2.617
+    ]
+   },
+   "body": "right_thigh_pitch_link",
+   "position": [
+    0.0505,
+    -0.0,
+    0.6321
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "right_hip_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.57,
+     0.261
+    ]
+   },
+   "body": "right_thigh_roll_link",
+   "position": [
+    0.12,
+    -0.0,
+    0.6135
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "right_hip_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.617,
+     2.617
+    ]
+   },
+   "body": "right_thigh_yaw_link",
+   "position": [
+    0.12,
+    -0.0,
+    0.532
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "joint": {
+    "name": "right_knee_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.0872,
+     2.356
+    ]
+   },
+   "body": "right_shank_pitch_link",
+   "position": [
+    0.12,
+    -0.0,
+    0.3245
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "right_ankle_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.436,
+     0.436
+    ]
+   },
+   "body": "right_foot_roll_link",
+   "position": [
+    0.12,
+    -0.0,
+    0.0445
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "right_ankle_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.785,
+     0.785
+    ]
+   },
+   "body": "right_foot_pitch_link",
+   "position": [
+    0.12,
+    -0.0,
+    0.0445
+   ]
+  },
+  "link_14": {
+   "parent": "link_1",
+   "body": "imu_link",
+   "position": [
+    0.0,
+    0.0,
+    0.5523
+   ]
+  },
+  "link_15": {
+   "parent": "link_1",
+   "joint": {
+    "name": "waist_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.617,
+     2.617
+    ]
+   },
+   "body": "waist_yaw_link",
+   "position": [
+    0.0,
+    0.0,
+    0.7251
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "body": "torso_link",
+   "position": [
+    0.0,
+    0.0,
+    0.9849
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "body": "camera_link",
+   "position": [
+    0.0048,
+    0.0713,
+    1.1645
+   ]
+  },
+  "link_18": {
+   "parent": "link_16",
+   "joint": {
+    "name": "left_shoulder_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.966,
+     2.966
+    ]
+   },
+   "body": "left_upper_arm_pitch_link",
+   "position": [
+    -0.0976,
+    0.0,
+    0.9849
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "left_shoulder_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.174,
+     2.792
+    ]
+   },
+   "body": "left_upper_arm_roll_link",
+   "position": [
+    -0.1756,
+    0.0,
+    0.9849
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "joint": {
+    "name": "left_shoulder_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.832,
+     1.832
+    ]
+   },
+   "body": "left_upper_arm_yaw_link",
+   "position": [
+    -0.1756,
+    0.0,
+    0.8844
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "joint": {
+    "name": "left_elbow_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.349,
+     1.658
+    ]
+   },
+   "body": "left_lower_arm_pitch_link",
+   "position": [
+    -0.1756,
+    0.0,
+    0.7749
+   ]
+  },
+  "link_22": {
+   "parent": "link_21",
+   "joint": {
+    "name": "left_wrist_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.832,
+     1.832
+    ]
+   },
+   "body": "left_hand_yaw_link",
+   "position": [
+    -0.1756,
+    0.1005,
+    0.7749
+   ]
+  },
+  "link_23": {
+   "parent": "link_22",
+   "body": "left_end_effector_link",
+   "position": [
+    -0.1756,
+    0.205,
+    0.7749
+   ]
+  },
+  "link_24": {
+   "parent": "link_16",
+   "joint": {
+    "name": "right_shoulder_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.966,
+     2.966
+    ]
+   },
+   "body": "right_upper_arm_pitch_link",
+   "position": [
+    0.0976,
+    -0.0,
+    0.9849
+   ]
+  },
+  "link_25": {
+   "parent": "link_24",
+   "joint": {
+    "name": "right_shoulder_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.792,
+     0.174
+    ]
+   },
+   "body": "right_upper_arm_roll_link",
+   "position": [
+    0.1756,
+    -0.0,
+    0.9849
+   ]
+  },
+  "link_26": {
+   "parent": "link_25",
+   "joint": {
+    "name": "right_shoulder_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.832,
+     1.832
+    ]
+   },
+   "body": "right_upper_arm_yaw_link",
+   "position": [
+    0.1756,
+    -0.0,
+    0.8844
+   ]
+  },
+  "link_27": {
+   "parent": "link_26",
+   "joint": {
+    "name": "right_elbow_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.349,
+     1.658
+    ]
+   },
+   "body": "right_lower_arm_pitch_link",
+   "position": [
+    0.1756,
+    -0.0,
+    0.7749
+   ]
+  },
+  "link_28": {
+   "parent": "link_27",
+   "joint": {
+    "name": "right_wrist_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.832,
+     1.832
+    ]
+   },
+   "body": "right_hand_yaw_link",
+   "position": [
+    0.1757,
+    0.1005,
+    0.7749
+   ]
+  },
+  "link_29": {
+   "parent": "link_28",
+   "body": "right_end_effector_link",
+   "position": [
+    0.1757,
+    0.205,
+    0.7749
+   ]
+  }
+ },
+ "actuators": 23,
+ "joints": 24
+}

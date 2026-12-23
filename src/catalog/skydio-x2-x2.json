@@ -1,0 +1,42 @@
+{
+ "robot": "skydio-x2-x2",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "x2.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.2948367883676247,
+ "bounds": {
+  "min": [
+   -0.3202,
+   -0.2758,
+   -0.0
+  ],
+  "max": [
+   0.3209,
+   0.274,
+   0.2193
+  ]
+ },
+ "faces": 2554,
+ "cameras": {
+  "track": [
+   -0.0,
+   -1.0,
+   0.5052
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "x2",
+   "position": [
+    0.0,
+    0.0,
+    0.0052
+   ]
+  }
+ },
+ "actuators": 4,
+ "joints": 1
+}

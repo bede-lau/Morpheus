@@ -1,0 +1,42 @@
+{
+ "robot": "bitcraze-crazyflie-2-cf2",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "cf2.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.08748299995095503,
+ "bounds": {
+  "min": [
+   -0.0465,
+   -0.0547,
+   0.0
+  ],
+  "max": [
+   0.0515,
+   0.0508,
+   0.031
+  ]
+ },
+ "faces": 9434,
+ "cameras": {
+  "track": [
+   -0.0,
+   -1.0,
+   0.5125
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "cf2",
+   "position": [
+    0.0,
+    0.0,
+    0.0125
+   ]
+  }
+ },
+ "actuators": 4,
+ "joints": 1
+}

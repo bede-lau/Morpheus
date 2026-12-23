@@ -1,0 +1,189 @@
+"""Bridge physical execution to the pixel policy and collect its published frames."""
+from dataclasses import asdict, replace
+import struct
+import zlib
+
+import numpy as np
+
+from .vision_camera import HeadCamera, calibration
+from .semantic_request import identity_parts
+from .vision_perception import MAX_COAST, Tracker, WORK_VOLUMES
+from .vision_policy import Blind, Observation
+
+
+MAX_FRAMES = 48
+MAX_BYTES = 3_000_000
+EXPLORATION_FRAMES = 24
+
+
+def _png(pixels):
+    h,w = pixels.shape[:2]
+    color, bits = (2,8) if pixels.ndim == 3 else (0,16)
+    data = b"".join(b"\0"+row.tobytes() for row in pixels)
+
+    def chunk(tag, body):
+        return (struct.pack(">I",len(body))+tag+body
+                +struct.pack(">I",zlib.crc32(tag+body)))
+
+    return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,bits,color,0,0,0))
+            +chunk(b"IDAT",zlib.compress(data,1))+chunk(b"IEND",b""))
+
+
+PREVIEW_DEPTH_COLORS = ((253,231,37),(94,201,98),(33,145,140),(59,82,139),(68,1,84))
+PREVIEW_DEPTH_RANGE_MM = (250,1250)
+
+
+def preview_images(frame):
+    lo,hi = PREVIEW_DEPTH_RANGE_MM
+    depth = frame.depth*1000.
+    valid = np.isfinite(depth)&(depth>0.)
+    palette = np.asarray(PREVIEW_DEPTH_COLORS)
+    stops = np.linspace(lo,hi,len(palette))
+    colored = np.stack([np.interp(np.where(valid,depth,lo),stops,ch) for ch in palette.T],axis=-1)
+    pixels = np.rint(np.where(valid[...,None],colored,28.)).astype(np.uint8)
+    return {"rgb":_png(frame.rgb),"depth":_png(pixels)},PREVIEW_DEPTH_RANGE_MM,PREVIEW_DEPTH_COLORS
+
+
+class CameraRun:
+    def __init__(self, model, labels, phase, hook, *, scene, publish=False, tracker=None, visuals=(),
+                 recognition_sensor=None, initial_recognition=None):
+        self.sensor = HeadCamera(model,kitchen=scene in ("kitchen","manipulation"),
+                                 manipulating=scene=="manipulation",visuals=visuals)
+        self.calibration = dict(calibration(),work_volume=WORK_VOLUMES[scene])
+        self.tracker = Tracker(labels,self.calibration) if tracker is None else tracker(self.calibration)
+        self.recognition_sensor = recognition_sensor
+        self.initial_recognition = initial_recognition
+        self.phase, self.hook, self.publish = phase, hook, publish
+        self.current = None
+        self.blind = None
+        self.fresh_approach = False
+        self.watch_approach = False
+        self.approach_lock_lost = False
+        self.segment_index = None
+        self.required = None
+        self.dark = 0
+        self.index = self.bytes = 0
+        self.frames, self.images = [], {}
+        self.stride = 8
+
+    def require(self, label):
+        if label is not None and label!=self.required and self.tracker.estimates[label].state=="unseen":
+            self.tracker.missing[label] = 0
+        self.required = label
+
+    def waiting(self):
+        return (self.dark or self.required is not None
+                and self.tracker.estimates[self.required].state=="unseen")
+
+    def before_segment(self):
+        if self.fresh_approach and self.required is not None:
+            if self.tracker.estimates[self.required].state!="tracked":
+                self.blind = "No fresh RGB-D lock at the approach waypoint."
+                raise Blind(self.blind)
+
+    def finish(self):
+        if self.dark:
+            self.blind = f"{self.required or self.tracker.labels[0]} lost for {self.dark} frames"
+            raise Blind(self.blind)
+
+    def _policy_pixels(self,actual):
+        frame = actual if self.hook is None else self.hook(actual)
+        if frame is None:
+            frame = replace(actual,rgb=np.zeros_like(actual.rgb),depth=np.zeros_like(actual.depth))
+        if (frame.rgb.shape != actual.rgb.shape or frame.rgb.dtype != np.uint8
+                or frame.depth.shape != actual.depth.shape or frame.depth.dtype != np.float32):
+            raise ValueError("Frame hook must preserve calibrated array shapes and dtypes")
+        depth = np.where(np.isfinite(frame.depth) & (frame.depth>=self.calibration["depth_min"])
+                         & (frame.depth<=self.calibration["depth_max"]),frame.depth,0.)
+        rgb = frame.rgb.copy()
+        rgb.setflags(write=False)
+        depth.setflags(write=False)
+        return rgb,depth
+
+    def capture(self, data, commands, step):
+        actual = self.sensor.capture(data,step=step,phase=self.phase)
+        rgb,depth = self._policy_pixels(actual)
+        if (self.recognition_sensor is not None and self.tracker.selection is None
+                and self.tracker.error is None and np.any(depth)):
+            detail = self.initial_recognition(data,step,self.phase) if self.initial_recognition is not None else (
+                self.recognition_sensor.capture(data,step=step,phase=self.phase))
+            detail_rgb,detail_depth = self._policy_pixels(detail)
+            if np.any(detail_depth):
+                camera = dict(self.recognition_sensor.calibration,work_volume=self.calibration["work_volume"],
+                              pixel_scale=self.recognition_sensor.pixel_scale)
+                self.tracker.recognize(detail_rgb,detail_depth,actual.t,camera)
+            else:
+                rgb,depth = np.zeros_like(rgb),np.zeros_like(depth)
+                rgb.setflags(write=False)
+                depth.setflags(write=False)
+        estimates = self.tracker.update(rgb,depth,actual.t)
+        self.current = Observation(rgb,depth,self.calibration,tuple(commands[-6:]),estimates)
+        self.index += 1
+        dark = not np.any(depth)
+        self.dark = self.dark+1 if dark else 0
+        if (self.fresh_approach or self.watch_approach) and self.dark:
+            self.blind = "RGB-D depth unavailable during grasp transfer."
+        elif self.dark>MAX_COAST:
+            self.blind = f"{self.required or self.tracker.labels[0]} lost for {self.dark} frames"
+        elif self.required is not None:
+            e = self.tracker.estimates[self.required]
+            n = self.tracker.missing[self.required]
+            if e.state=="lost" or e.state=="unseen" and n>=EXPLORATION_FRAMES:
+                self.blind = f"{e.label} lost for {n} frames"
+                self.approach_lock_lost = (self.watch_approach and self.segment_index==0
+                                           and e.state=="lost" and not e.visible_px and not dark
+                                           and self.required in self.tracker.first_seen)
+        if self.publish and ((self.index-1)%self.stride==0 or self.blind):
+            self.store(actual,estimates)
+        if self.blind:
+            raise Blind(self.blind)
+
+    def store(self, frame, estimates):
+        if len(self.frames)>=MAX_FRAMES:
+            return
+        rgb = _png(self.current.rgb)
+        depth = _png(np.rint(self.current.depth*1000).astype(">u2"))
+        size = len(rgb)+len(depth)
+        if self.bytes+size>MAX_BYTES-12_000:
+            return
+        k = len(self.frames)
+        self.images[k] = {"rgb":rgb,"depth":depth}
+        self.frames.append(dict(k=k,t=frame.t,phase=self.phase,blind=self.blind is not None,
+                                estimates=[asdict(e) for e in estimates]))
+        self.bytes += size
+
+    def payload(self):
+        return dict(observation=dict(mode="camera",camera=calibration()),
+                    camera=dict(frames=self.frames,stride=self.stride,stored=len(self.frames)),
+                    perception=dict(blind=self.blind is not None,blind_reason=self.blind,
+                                    max_coast_frames=MAX_COAST,first_seen_s=self.tracker.first_seen),
+                    camera_images=self.images)
+
+
+def manipulation_verdict(result, lift, replay_span):
+    passed = bool(result["success"] and (not lift or (
+        result["lift_hold"]+1e-9>=.56 and (not result["frames"] or replay_span(result["frames"])+1e-9>=.5))))
+    return passed, float(result["score"])
+
+
+def verify_lift_identity(result, query, fixtures, *, supports_request=None):
+    if not result["success"]:
+        return result
+    requested,clause = identity_parts(query)
+    categories = [identity_parts(item["category"])[0] for item in fixtures]
+    exact = [index for index,category in enumerate(categories) if requested==category]
+    matches = exact or [index for index,category in enumerate(categories)
+                        if requested[-len(category):]==category]
+    match = len(matches)==1 and result["evidence"]["selected_object"]==f"prop_{matches[0]}"
+    if not match:
+        result.update(success=False,failure_code="wrong_identity",
+                      reason="Lifted object did not independently match one requested fixture.")
+    elif clause or not exact:
+        bare = fixtures[matches[0]]["category"]
+        match = bool(supports_request is not None and supports_request(query,bare))
+        result["evidence"]["request_verified"] = match
+        if not match:
+            result.update(success=False,failure_code="unsupported_description",
+                          reason="Camera evidence did not independently support the full object description.")
+    result["evidence"]["identity_verified"] = match
+    return result
