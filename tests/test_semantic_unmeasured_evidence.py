@@ -18,14 +18,15 @@ def test_qualification_and_service_preserve_only_measured_evidence(
                         finger_force={side: dict(min=8., mean=9.) for side in ("left", "right")},
                         distractor_contact=False)
     evidence = dict(measurements, association_unverified=association_unverified, door_angle_max_deg=0.)
-    nominal = dict(success=True, frames=[], evidence=evidence, mode="frozen")
+    nominal = dict(success=True, frames=[], evidence=evidence, mode="frozen",
+                   camera_backdrop=dict(status="registered_scan", registered_kitchen=True))
     monkeypatch.setattr(lift, "load_skill", lambda *_: None)
     monkeypatch.setattr(lift, "nominal_lift", lambda *a, **k: (dict(segments=[]), nominal, "frozen_replay"))
     revalidations = []
 
     def revalidate(*args, **kwargs):
         revalidations.append(True)
-        return dict(passed=3, total=3)
+        return dict(passed=3, total=3, registered_kitchen_passed=3)
 
     monkeypatch.setattr(lift, "revalidate", revalidate)
     cli = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/qualify-semantic-lift.py"))
@@ -56,7 +57,7 @@ def test_explicitly_unknown_measurements_cannot_qualify():
 
 def test_trial_rejects_unassociated_motion_before_the_hold_gate(monkeypatch):
     tracker = SimpleNamespace(selection=None, selected_views=())
-    camera = SimpleNamespace(tracker=tracker, current=None,
+    camera = SimpleNamespace(tracker=tracker, current=None, integrity_failed=False, depth_lost=False,
                              payload=lambda: {"perception": {"blind": False}})
     monkeypatch.setattr(lift, "CameraRun", lambda *args, **kwargs: camera)
     bench = SimpleNamespace(model=None, visuals=None, execute=lambda *args, **kwargs: dict(

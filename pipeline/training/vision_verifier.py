@@ -1,11 +1,13 @@
 """Bridge physical execution to the pixel policy and collect its published frames."""
 from dataclasses import asdict, replace
+from hashlib import sha256
 import struct
 import zlib
 
 import numpy as np
 
-from .vision_camera import HeadCamera, calibration
+from .sensor_integrity import integrity_reason
+from .vision_camera import HeadCamera, accumulate_backdrop, calibration, merge_backdrops
 from .semantic_request import identity_parts
 from .vision_perception import MAX_COAST, Tracker, WORK_VOLUMES
 from .vision_policy import Blind, Observation
@@ -53,9 +55,12 @@ class CameraRun:
         self.tracker = Tracker(labels,self.calibration) if tracker is None else tracker(self.calibration)
         self.recognition_sensor = recognition_sensor
         self.initial_recognition = initial_recognition
+        self._recognition_backdrop = None
         self.phase, self.hook, self.publish = phase, hook, publish
         self.current = None
         self.blind = None
+        self.integrity_failed = False
+        self.depth_lost = False
         self.fresh_approach = False
         self.watch_approach = False
         self.approach_lock_lost = False
@@ -65,6 +70,8 @@ class CameraRun:
         self.index = self.bytes = 0
         self.frames, self.images = [], {}
         self.stride = 8
+        self.policy_audit = None
+        self.stop_on_depth_loss = False
 
     def require(self, label):
         if label is not None and label!=self.required and self.tracker.estimates[label].state=="unseen":
@@ -103,25 +110,55 @@ class CameraRun:
     def capture(self, data, commands, step):
         actual = self.sensor.capture(data,step=step,phase=self.phase)
         rgb,depth = self._policy_pixels(actual)
-        if (self.recognition_sensor is not None and self.tracker.selection is None
+        if self.policy_audit is not None:
+            self.policy_audit["tracking_frames"] += 1
+            if self.index==0:
+                self.policy_audit["initial_image_sha256"] = self._image_digest(rgb,depth)
+        # The detail sensor identifies semantic lifts, not palette-based discovery.
+        semantic = self.recognition_sensor is not None
+        reason = integrity_reason(rgb,depth,self.calibration) if semantic and np.any(depth) else None
+        if (reason is None and semantic and self.tracker.selection is None
                 and self.tracker.error is None and np.any(depth)):
             detail = self.initial_recognition(data,step,self.phase) if self.initial_recognition is not None else (
                 self.recognition_sensor.capture(data,step=step,phase=self.phase))
+            if detail.backdrop is not None:
+                self._recognition_backdrop = accumulate_backdrop(self._recognition_backdrop,detail.backdrop)
             detail_rgb,detail_depth = self._policy_pixels(detail)
+            if self.policy_audit is not None:
+                self.policy_audit.setdefault("recognition_image_sha256",self._image_digest(detail_rgb,detail_depth))
             if np.any(detail_depth):
                 camera = dict(self.recognition_sensor.calibration,work_volume=self.calibration["work_volume"],
                               pixel_scale=self.recognition_sensor.pixel_scale)
-                self.tracker.recognize(detail_rgb,detail_depth,actual.t,camera)
+                reason = integrity_reason(detail_rgb,detail_depth,camera)
+                if reason is None:
+                    self.tracker.recognize(detail_rgb,detail_depth,actual.t,camera)
             else:
                 rgb,depth = np.zeros_like(rgb),np.zeros_like(depth)
                 rgb.setflags(write=False)
                 depth.setflags(write=False)
+        self.depth_lost = self.stop_on_depth_loss and not np.any(depth)
+        if reason is not None or self.depth_lost:
+            if reason is None:
+                scene = "grasp transfer" if self.fresh_approach or self.watch_approach else "semantic manipulation"
+                reason = f"RGB-D depth unavailable during {scene}."
+            else:
+                self.integrity_failed = True
+            self.blind = reason
+            rgb,depth = np.zeros_like(rgb),np.zeros_like(depth)
+            rgb.setflags(write=False)
+            depth.setflags(write=False)
+            estimates = tuple(self.tracker.estimates.values())
+            self.current = Observation(rgb,depth,self.calibration,tuple(commands[-6:]),estimates)
+            self.index += 1
+            if self.publish:
+                self.store(actual,estimates)
+            raise Blind(self.blind)
         estimates = self.tracker.update(rgb,depth,actual.t)
         self.current = Observation(rgb,depth,self.calibration,tuple(commands[-6:]),estimates)
         self.index += 1
         dark = not np.any(depth)
         self.dark = self.dark+1 if dark else 0
-        if (self.fresh_approach or self.watch_approach) and self.dark:
+        if (self.fresh_approach or self.watch_approach) and dark:
             self.blind = "RGB-D depth unavailable during grasp transfer."
         elif self.dark>MAX_COAST:
             self.blind = f"{self.required or self.tracker.labels[0]} lost for {self.dark} frames"
@@ -138,6 +175,12 @@ class CameraRun:
         if self.blind:
             raise Blind(self.blind)
 
+    @staticmethod
+    def _image_digest(rgb,depth):
+        digest = sha256(rgb.tobytes())
+        digest.update(depth.astype("<f4",copy=False).tobytes())
+        return digest.hexdigest()
+
     def store(self, frame, estimates):
         if len(self.frames)>=MAX_FRAMES:
             return
@@ -152,8 +195,16 @@ class CameraRun:
                                 estimates=[asdict(e) for e in estimates]))
         self.bytes += size
 
+    def backdrop_provenance(self):
+        primary = self.sensor.backdrop_provenance()
+        if self._recognition_backdrop is None:
+            return primary
+        recognition = merge_backdrops([self._recognition_backdrop],sensor=True)
+        return dict(merge_backdrops([primary,recognition]),tracking=primary,recognition=recognition)
+
     def payload(self):
-        return dict(observation=dict(mode="camera",camera=calibration()),
+        backdrop = self.backdrop_provenance()
+        return dict(observation=dict(mode="camera",camera=calibration(),backdrop=backdrop),camera_backdrop=backdrop,
                     camera=dict(frames=self.frames,stride=self.stride,stored=len(self.frames)),
                     perception=dict(blind=self.blind is not None,blind_reason=self.blind,
                                     max_coast_frames=MAX_COAST,first_seen_s=self.tracker.first_seen),

@@ -55,13 +55,14 @@ def test_cli_and_service_use_same_revision_for_preview_search_held_and_reuse(
     def nominal(task,scene,skill,**kwargs):
         revisions = inspect(scene["categories"],scene["prop_revision"])
         seen.append(("reuse" if skill else "search",revisions))
-        report = dict(success=True,frames=[],prop_revisions=revisions,segments=[])
+        report = dict(success=True,frames=[],prop_revisions=revisions,segments=[],
+                      camera_backdrop=dict(status="registered_scan",registered_kitchen=True))
         return skill or report,report,"frozen_replay" if skill else "search"
 
     def held(skill,*,scene,**kwargs):
         seen.append(("held",inspect(scene["categories"],scene["prop_revision"])))
         assert skill["prop_revisions"]=={ID:expected}
-        return dict(passed=3,total=3)
+        return dict(passed=3,total=3,registered_kitchen_passed=3)
 
     monkeypatch.setattr(lift,"preview",preview)
     monkeypatch.setattr(lift,"nominal_lift",nominal)

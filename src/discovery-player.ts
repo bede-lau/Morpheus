@@ -41,7 +41,7 @@ export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refin
       comparison_label?:string;comparison_similarity?:number;margin?:number;refuted?:boolean}|null}|null;
   variation?:{hinge?:{side?:string}};
   /** First-person camera record of a run. Opaque here so older archives still type-check; read with cameraTrace. */
-  camera?:unknown;perception?:unknown;observation?:unknown;
+  camera?:unknown;perception?:unknown;observation?:unknown;camera_backdrop?:CameraBackdrop;
   progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer';segments?:number|null};
   revalidation:{passed:number;total:number;as_is?:number;replanned?:number;
     cases?:{variation?:unknown;pose_seed?:number;success:boolean;mode:'frozen'|'replanned'|null;
@@ -318,14 +318,50 @@ export type Estimate={label:string;state:EstimateState;visiblePx:number;confiden
 export type Decision={k:number;time:number;image:string;depth:string;visible:boolean;status:Visibility;
   phase?:string;reason?:string;estimates?:Estimate[]};
 export type Perception={blind:boolean;blindReason?:string;maxCoastFrames?:number;firstSeen:Record<string,number>};
+export type CameraBackdrop={status:string;registered_kitchen:boolean;fallback:boolean;sample_free:boolean;
+  scan_file?:string|null;expected_sha256?:string|null;actual_sha256?:string|null;
+  expected_bytes?:number|null;actual_bytes?:number|null;composited_frames?:number;total_frames?:number;reason?:string|null};
+type BackdropRecord={room?:Room;status?:Run['status'];camera_backdrop?:CameraBackdrop;observation?:unknown};
 export type CameraTrace={decisions:Decision[];stride:number;stored:number;perception?:Perception;
-  camera?:{width:number;height:number;rateHz?:number;mount?:string};blind:boolean};
+  camera?:{width:number;height:number;rateHz?:number;mount?:string};blind:boolean;backdrop?:CameraBackdrop};
 const worst:Record<Visibility,number>={blackout:4,lost:3,occluded:2,unknown:1,visible:0};
 const text:Record<Visibility,string>={visible:'Visible',occluded:'Occluded',lost:'Tracking lost',blackout:'Camera black',unknown:'No reading'};
 const record=(value:unknown):Record<string,unknown>|undefined=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
 
+function recordedBackdrop(value:unknown):CameraBackdrop|undefined{
+  const b=record(value);
+  if(b&&typeof b.status==='string'&&typeof b.registered_kitchen==='boolean'&&
+    typeof b.fallback==='boolean'&&typeof b.sample_free==='boolean')return b as CameraBackdrop;
+}
+
+export function cameraBackdrop(run?:BackdropRecord|null):CameraBackdrop|undefined{
+  return recordedBackdrop(run?.camera_backdrop)??recordedBackdrop(record(run?.observation)?.backdrop)??
+    (run?.room==='kitchen'&&run.status!=='refine'?{status:'legacy_unrecorded',registered_kitchen:false,
+      fallback:false,sample_free:false,reason:'Legacy run saved before camera backdrop provenance was recorded.'}:undefined);
+}
+
+export function cameraBackdropSummary(run?:BackdropRecord|null):string|undefined{
+  const b=cameraBackdrop(run);
+  if(!b)return;
+  let label:string;
+  switch(b.status){
+    case 'registered_scan': label=b.registered_kitchen?'Registered Rustic kitchen scan':'Registered scan not verified in camera input';break;
+    case 'missing_scan': label='Kitchen scan missing';break;
+    case 'mismatched_scan': label='Kitchen scan does not match the registered sample';break;
+    case 'corrupt_scan': label='Kitchen scan corrupt or unreadable';break;
+    case 'synthetic_override': label='Sample-free camera test';break;
+    case 'legacy_unrecorded': label='Legacy run — camera backdrop not recorded';break;
+    case 'non_kitchen': label='Non-kitchen scene';break;
+    case 'not_captured': label='No head-camera capture';break;
+    default: label='Registered kitchen backdrop unverified';
+  }
+  return label+(b.fallback?' · simulated backdrop fallback':'')+
+    (b.composited_frames!==undefined&&b.total_frames&&b.status!=='non_kitchen'?
+      ` · backdrop pixels in ${b.composited_frames}/${b.total_frames} frames`:'');
+}
+
 /** Reads a run's camera record. Returns null for runs without one, so earlier archives show as before. */
-export function cameraTrace(run?:Pick<Run,'id'|'camera'|'perception'|'observation'>|null):CameraTrace|null{
+export function cameraTrace(run?:Pick<Run,'id'|'camera'|'perception'>&BackdropRecord|null):CameraTrace|null{
   const source=record(run?.camera), perception=record(run?.perception);
   if(!source||!Array.isArray(source.frames)||!run?.id)return null;
   const blind=perception?.blind===true;
@@ -352,9 +388,10 @@ export function cameraTrace(run?:Pick<Run,'id'|'camera'|'perception'|'observatio
   if(!decisions.length)return null;
   decisions.sort((a,b)=>a.time-b.time);
   const camera=record(record(run.observation)?.camera);
+  const backdrop=recordedBackdrop(record(run.observation)?.backdrop)??cameraBackdrop(run);
   const firstSeen=record(perception?.first_seen_s);
   return {decisions,stride:typeof source.stride==='number'?source.stride:1,stored:typeof source.stored==='number'?source.stored:decisions.length,
-    blind,camera:camera&&typeof camera.width==='number'&&typeof camera.height==='number'?{width:camera.width,height:camera.height,
+    blind,backdrop,camera:camera&&typeof camera.width==='number'&&typeof camera.height==='number'?{width:camera.width,height:camera.height,
       rateHz:typeof camera.rate_hz==='number'?camera.rate_hz:undefined,mount:typeof camera.mount==='string'?camera.mount:undefined}:undefined,
     perception:perception?{blind,blindReason:typeof perception.blind_reason==='string'?perception.blind_reason:undefined,
       maxCoastFrames:typeof perception.max_coast_frames==='number'?perception.max_coast_frames:undefined,
@@ -407,9 +444,12 @@ const ordinal=(n:number)=>`${n}${n%100>=11&&n%100<=13?'th':['th','st','nd','rd']
 /** Camera rows for the evidence panel, in the units a person reads. */
 export function cameraRows(trace:CameraTrace):[string,string][]{
   const decisions=trace.decisions;
-  if(!decisions.length)return[];
+  const backdrop=cameraBackdropSummary({camera_backdrop:trace.backdrop});
+  const backdropRows:[string,string][]=backdrop?[['Camera backdrop',backdrop]]:[];
+  if(!decisions.length)return backdropRows;
   const s=cameraSummary(decisions,trace.camera?.rateHz?1/trace.camera.rateHz:undefined);
   const rows:[string,string][]=[
+    ...backdropRows,
     ['Sampled frames',plural(s.total,'frame')+` over ${s.spanS.toFixed(2)} s`+(trace.stride>1?` · every ${ordinal(trace.stride)} camera frame`:'')],
     ['Visible',`${Math.round(s.visibleFraction*100)}% of frames`],
     ['Occluded',plural(s.occluded,'frame')],

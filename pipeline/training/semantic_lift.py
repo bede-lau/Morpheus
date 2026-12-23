@@ -20,7 +20,7 @@ from .semantic_grasp import antipodal_sites
 from .semantic_perception import LABEL, MIN_SUPPORT_SCORE, SelectionError, SemanticTracker, _supports_shallow_lock
 from .semantic_pinch import depth_pinch
 from .semantic_request import UNSUPPORTED, UnsupportedRequest, claims_functional_state, head
-from .vision_camera import HeadCamera
+from .vision_camera import HeadCamera, merge_backdrops
 from .vision_policy import Blind, Feedback, learn, valid_action
 from .vision_verifier import CameraRun, manipulation_verdict, preview_images, verify_lift_identity
 
@@ -44,6 +44,24 @@ def verified_result(result):
     evidence = result.get("evidence") or {}
     return bool(result["success"] and not evidence.get("association_unverified")
                 and not any(key in evidence and evidence[key] is None for key in TARGET_MEASUREMENTS))
+
+
+def registered_kitchen_success(result):
+    return (verified_result(result)
+            and (result.get("camera_backdrop") or {}).get("registered_kitchen") is True)
+
+
+def backdrop_failure(backdrop):
+    backdrop = backdrop or {}
+    return (f"camera_backdrop_{backdrop.get('status','unverified')}",
+            backdrop.get("reason") or "Registered kitchen camera backdrop was not verified.")
+
+
+class UnregisteredBackdrop(ValueError):
+    def __init__(self, backdrop):
+        self.backdrop = backdrop
+        self.failure_code,reason = backdrop_failure(backdrop)
+        super().__init__(reason)
 
 
 class ControlCounter:
@@ -163,12 +181,21 @@ def _failure_code(result, rejection):
 
 def _trial(bench, plan, *, tracker, phase, check, frame_hook, record, recognition_sensor,initial_recognition,
            capture_cloud=None, record_geometry=False, recognition_only=False, on_control_step=None,
-           fresh_approach=False, watch_approach=False):
+           fresh_approach=False, watch_approach=False, policy_audit=None):
     camera = CameraRun(bench.model,(LABEL,),phase,frame_hook,scene="manipulation",
                        publish=record,tracker=tracker,visuals=bench.visuals,recognition_sensor=recognition_sensor,
                        initial_recognition=initial_recognition)
     camera.fresh_approach = fresh_approach
     camera.watch_approach = watch_approach
+    camera.stop_on_depth_loss = True
+    if policy_audit is not None:
+        camera.policy_audit = policy_audit
+        issued = on_control_step
+
+        def on_control_step():
+            policy_audit["actuator_writes"] += 1
+            if issued is not None:
+                issued()
     failure = dict(success=False,score=-99.,frames=[],evidence=None)
     reason = None
     rejection = None
@@ -198,6 +225,10 @@ def _trial(bench, plan, *, tracker, phase, check, frame_hook, record, recognitio
         result,reason = failure,str(exc)
         rejection = exc.evidence
     payload = camera.payload()
+    if camera.integrity_failed:
+        payload["perception"]["integrity_failed"] = True
+    if camera.depth_lost:
+        payload["perception"]["depth_lost"] = True
     recognition = rejection or camera.tracker.selection
     if recognition is not None:
         payload["recognition"] = dict(model=semantic_model.MODEL,**recognition)
@@ -329,7 +360,7 @@ def _depth_pinch_recovery(initial, cloud):
 def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=True, record_attempts=False,
          clock=time.thread_time, progress=None, program=None, allow_replan=True, categories=None,layout="tabletop",
          reference=None, recognition_only=False, on_control_step=None, grasp_frame=None, nominal_budget=None,
-         skill_library=None, prop_revision=None, verified_reference=False, defer_identity=False):
+         skill_library=None, prop_revision=None, verified_reference=False, defer_identity=False, camera_audit=None):
     poll(check)
     if claims_functional_state(query):
         code = "unsupported_description"
@@ -374,11 +405,15 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             first_frame = recognition_sensor.capture(data,step=0,phase=phase)
         return first_frame
     grasp_cloud = None
+    trial_backdrops = []
     def capture_cloud(value):
         nonlocal grasp_cloud
         grasp_cloud = value
 
     def verified(result, views):
+        if trial_backdrops:
+            result = dict(result,camera_backdrop=merge_backdrops(trial_backdrops))
+
         def score(final):
             try:
                 scored = verify_lift_identity(dict(final),query,objects,supports_request=partial(
@@ -393,8 +428,10 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             return scored
         return dict(result,_identity_verdict=score) if defer_identity else score(result)
 
-    def trial(plan, **kwargs):
-        nonlocal wrist_bench
+    sensor_failure = None
+
+    def trial(plan, *, attempt=None, **kwargs):
+        nonlocal wrist_bench,sensor_failure
         active = bench
         sensor = recognition_sensor
         if _uses_yaw(plan):
@@ -402,14 +439,26 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
                 wrist = ManipulationBench(goals(query),variation,wrist_yaw=True)
                 wrist_bench = wrist,HeadCamera(wrist.model,kitchen=True,manipulating=True,visuals=wrist.visuals,scale=4)
             active,sensor = wrist_bench
+        if camera_audit is not None:
+            entry = dict(source=attempt or ("cold" if program is None else "replan"),
+                         phase=kwargs["phase"],pose_seed=pose_seed,tracking_frames=0,
+                         initial_image_sha256=None,actuator_writes=0)
+            camera_audit.append(entry)
+            kwargs["policy_audit"] = entry
         result,view,views = _trial(active,plan,tracker=tracker,check=check,frame_hook=frame_hook,
                                   recognition_sensor=sensor,
                                   initial_recognition=initial_recognition if frame_hook is None and active is bench else None,
                                   capture_cloud=capture_cloud,on_control_step=on_control_step,**kwargs)
+        if result.get("camera_backdrop"):
+            trial_backdrops.append(result["camera_backdrop"])
         if revisions:
             result["prop_revisions"] = revisions
         if revision_diagnostics:
             result["prop_revision_diagnostics"] = revision_diagnostics
+        if camera_audit is not None:
+            entry.update(commanded_control_steps=entry["actuator_writes"],failure_code=result.get("failure_code"))
+        if _sensor_failure(result):
+            sensor_failure = result,views
         return result,view,views
     if recognition_only:
         result,_,_ = trial([],phase="search",record=False,recognition_only=True)
@@ -418,7 +467,7 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
                     executed=False,skip_reason="no_saved_frame" if grasp_frame is None else "not_failed_lift")
     transfer_only = program is not None and not allow_replan and nominal_budget is not None and grasp_frame is not None
     if program is not None:
-        result,view,views = trial(program,phase="reuse",record=record)
+        result,view,views = trial(program,phase="reuse",record=record,attempt="frozen_replay")
         frozen = result,views
         recoverable_loss = result["perception"]["blind"] and view.depth.any()
         if result["success"] or not (allow_replan or transfer_only) or result["reason"] and not recoverable_loss:
@@ -450,8 +499,10 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
         shared["trials"] += int(trial_slot)
         return True
 
-    def run(plan, *, recovering=False, record_trial=False, fresh_approach=False, watch_approach=False):
+    def run(plan, *, recovering=False, record_trial=False, fresh_approach=False, watch_approach=False, attempt=None):
         nonlocal steps,visits,grasp_failure
+        if sensor_failure is not None:
+            return None
         if plan:
             cost = sum(bench.control_steps(action[-1]) for action in plan)
             elapsed = clock()-start
@@ -468,15 +519,15 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             steps += cost
         capture_attempt = record and record_attempts and _uses_yaw(plan)
         if fresh_approach:
-            result,view,views = trial(plan,phase=phase,record=record_trial,fresh_approach=True)
+            result,view,views = trial(plan,phase=phase,record=record_trial,fresh_approach=True,attempt=attempt)
         elif watch_approach:
-            result,view,views = trial(plan,phase=phase,record=record_trial,watch_approach=True)
+            result,view,views = trial(plan,phase=phase,record=record_trial,watch_approach=True,attempt=attempt)
         elif record_trial:
-            result,view,views = trial(plan,phase=phase,record=True)
+            result,view,views = trial(plan,phase=phase,record=True,attempt=attempt)
         elif capture_attempt:
-            result,view,views = trial(plan,phase=phase,record=False,record_geometry=True)
+            result,view,views = trial(plan,phase=phase,record=False,record_geometry=True,attempt=attempt)
         else:
-            result,view,views = trial(plan,phase=phase,record=False)
+            result,view,views = trial(plan,phase=phase,record=False,attempt=attempt)
         if capture_attempt and len(result["frames"])>1:
             wrist_attempts.append({"frames":result["frames"]})
         feedback = Feedback(view,result["score"],result["success"],
@@ -488,7 +539,7 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             progress(dict(stage="search",trial=visits-1,budget=BUDGET,best=result["score"],
                           source="search",segments=len(plan)))
         return feedback
-    initial = run([])
+    initial = run([],record_trial=record)
     recovery_plan = _vertical_recovery(initial) if not (initial.blind or transfer_only) else None
     yaw_plans = _yaw_recoveries(initial,grasp_cloud) if not (initial.blind or transfer_only) else ()
     start = clock()
@@ -504,7 +555,7 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
                 transfer["skip_reason"] = "out_of_action_bounds"
             else:
                 poll(check)
-                retry = run(adapted,recovering=True,record_trial=record)
+                retry = run(adapted,recovering=True,record_trial=record,attempt="visual_transfer")
                 transfer["executed"] = retry is not None
                 if retry is None:
                     transfer["skip_reason"] = "search_budget"
@@ -527,10 +578,12 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
         pinch,method = adapted,"grasp_transfer"
     else:
         pinch = _pinch_recovery(initial,grasp_cloud,staged=False) if replay_failed_lift and not initial.blind else None
-        retry = run(pinch,recovering=True,record_trial=record,watch_approach=True) if pinch and pinch!=adapted else None
+        retry = run(pinch,recovering=True,record_trial=record,watch_approach=True,
+                    attempt="depth_pinch") if pinch and pinch!=adapted else None
         if retry is not None and outcomes[tuple(pinch)][0].pop("_approach_lock_lost",False):
             staged = _depth_pinch_recovery(initial,grasp_cloud)
-            staged_retry = run(staged,recovering=True,record_trial=record,fresh_approach=True) if staged else None
+            staged_retry = run(staged,recovering=True,record_trial=record,fresh_approach=True,
+                               attempt="staged_depth_pinch") if staged else None
             if staged_retry is not None:
                 pinch,retry = staged,staged_retry
         method = "depth_pinch"
@@ -549,7 +602,7 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
         for method,candidate in alternatives:
             if candidate==adapted and transfer["executed"]:
                 continue
-            recovery = run(candidate,recovering=True)
+            recovery = run(candidate,recovering=True,attempt=method)
             if recovery is None or recovery.blind or not recovery.observation.depth.any():
                 break
             trace = [*trace,max(trace[-1],recovery.score)]
@@ -559,9 +612,11 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             result,views,_ = outcomes[tuple(plan)]
             recovered = method
             break
-    if record and not transfer_selected and plan!=pinch:
+    if sensor_failure is not None:
+        result,views = sensor_failure
+    elif record and not transfer_selected and plan!=pinch:
         if not plan or reserve(plan,trial_slot=False):
-            result,_,views = trial(plan,phase=phase,record=True)
+            result,_,views = trial(plan,phase=phase,record=True,attempt=recovered)
         else:
             result,views,_ = outcomes[()]
             plan = []
@@ -589,6 +644,11 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
 
 
 def preview(seed, *, layout, categories, prop_revision=None, revision_report=None):
+    return preview_with_provenance(seed,layout=layout,categories=categories,prop_revision=prop_revision,
+                                   revision_report=revision_report)[:3]
+
+
+def preview_with_provenance(seed, *, layout, categories, prop_revision=None, revision_report=None):
     diagnostics = {}
     objects = semantic_scene.scene(_seed(seed),layout=layout,categories=categories,
                                    **({"prop_revision":prop_revision,"revision_diagnostics":diagnostics}
@@ -600,7 +660,8 @@ def preview(seed, *, layout, categories, prop_revision=None, revision_report=Non
     bench = ManipulationBench(goals(""),dict(semantic_objects=objects,object={},hinge={}))
     data,_ = bench.reset()
     camera = HeadCamera(bench.model,kitchen=True,manipulating=True,visuals=bench.visuals,scale=4)
-    return preview_images(camera.capture(data,step=0,phase="preview"))
+    images,depth_range,depth_colors = preview_images(camera.capture(data,step=0,phase="preview"))
+    return images,depth_range,depth_colors,camera.backdrop_provenance()
 
 
 def discover(task, *, seed=0, check=None, layout="tabletop", categories=None, control_counter=None, **kwargs):
@@ -673,6 +734,11 @@ def evaluate_current(skill, *, seed, layout, categories, control_counter=None, p
     return dict(result,commanded_control_steps=counter.steps-start)
 
 
+def _sensor_failure(result):
+    perception = result.get("perception") or {}
+    return bool(perception.get("integrity_failed") or perception.get("depth_lost"))
+
+
 def nominal_lift(task, scene, skill, *, control_counter, new_discovery=False, **search):
     budget = {}
     nominal = None
@@ -702,10 +768,11 @@ def nominal_lift(task, scene, skill, *, control_counter, new_discovery=False, **
         return result
 
     if skill is not None:
-        options = {key:search[key] for key in ("check","clock") if key in search}
+        options = {key:search[key] for key in ("check","clock","frame_hook","camera_audit") if key in search}
         nominal = evaluate_current(skill,**scene,allow_replan=False,nominal_budget=budget,
                                    control_counter=control_counter,defer_identity=True,**options)
         visual_mismatch = (use_current_scene and not nominal["success"]
+                           and not _sensor_failure(nominal)
                            and nominal["commanded_control_steps"]==0
                            and (nominal.get("recognition") or {}).get("reference_mismatch") is True)
     transfer = nominal.get("grasp_transfer") if nominal is not None else None
@@ -722,6 +789,9 @@ def nominal_lift(task, scene, skill, *, control_counter, new_discovery=False, **
     if skill is not None and "prop_revisions" in skill:
         search_scene = dict(scene,prop_revision=skill["prop_revisions"])
     result = discover(task,**search_scene,control_counter=control_counter,nominal_budget=budget,**search)
+    backdrops = [r["camera_backdrop"] for r in (nominal,result) if r and r.get("camera_backdrop")]
+    if len(backdrops)>1:
+        result["camera_backdrop"] = merge_backdrops(backdrops)
     if transfer is not None:
         result["grasp_transfer"] = transfer
     return result,report(result),"rediscovery" if skill is not None and not visual_mismatch else "search"
@@ -733,6 +803,7 @@ def qualification_evidence(result, *, seed):
     evidence = reported_evidence(result.get("evidence")) or {}
     failure_code = "unverified_target" if evidence.get("association_unverified") else result.get("failure_code")
     return dict(seed=seed,success=verified_result(result),mode=result.get("mode"),failure_code=failure_code,
+                camera_backdrop=result.get("camera_backdrop"),registered_kitchen_success=registered_kitchen_success(result),
                 **({"grasp_recovery":result["grasp_recovery"]} if "grasp_recovery" in result else {}),
                 **({"grasp_transfer":result["grasp_transfer"]} if "grasp_transfer" in result else {}),
                 **({"prop_revisions":result["prop_revisions"]} if "prop_revisions" in result else {}),
@@ -766,9 +837,13 @@ def revalidate(skill, *, seed=None, scene=None, starts=3, control_counter=None, 
         count = counter.steps-before
         cases.append(dict(qualification_evidence(r,seed=nominal_seed),pose_seed=pose_seed,
                           commanded_control_steps=count,no_motion=count==0))
+        if _sensor_failure(r):
+            break
     frozen = sum(c["success"] and c["mode"]=="frozen" for c in cases)
     replanned = sum(c["success"] and c["mode"]=="replanned" for c in cases)
     return dict(passed=frozen+replanned,total=len(cases),as_is=frozen,replanned=replanned,cases=cases,
+                registered_kitchen_passed=sum(c["registered_kitchen_success"] and c["mode"] in ("frozen","replanned")
+                                              for c in cases),
                 commanded_control_steps=counter.steps-start,no_motion=counter.steps==start)
 
 
@@ -813,11 +888,13 @@ def _skill_references(path):
     return references
 
 
-def save_skill(path, skill, *, check=None, control_counter=None):
+def save_skill(path, skill, *, check=None, control_counter=None, require_registered_kitchen=False):
     replay = evaluate(skill,check=check,record=True,allow_replan=False,control_counter=control_counter,
                       skill_library=path)
     if not replay["success"]:
         raise ValueError("Language-selection skill failed re-simulation.")
+    if require_registered_kitchen and not registered_kitchen_success(replay):
+        raise UnregisteredBackdrop(replay.get("camera_backdrop"))
     path = Path(path)
     entries = _library(path)
     key = _skill_key(skill["task"])

@@ -8,7 +8,7 @@ test('replay uses the recorded wrist geometry orientation rather than a commande
 });
 import { test } from 'node:test';
 import { canReplay, customPropRevision, customScene, graspSourceSummary, stoppedExplanation, stoppedBeforeMotion, recognitionSummary, replayFrames, showDiscoveryScene, type Run } from './discovery-player.ts';
-import { cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
+import { cameraBackdrop, cameraBackdropSummary, cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
 
 test('custom requests opt into improved colors only when a local prop is selected',()=>{
   assert.deepEqual(customPropRevision(['fish','local-mug']),{prop_revision:'improved'});
@@ -464,6 +464,31 @@ test('visibility runs, summary and evidence rows count what the camera actually 
   assert.deepEqual(cameraRows({...trace,decisions:[]}),[]);
   assert.equal(cameraSummary([]).visibleFraction,0);
   assert.equal(visibilityLabel('blackout'),'Camera black');
+});
+
+test('camera backdrop summary and evidence distinguish recorded sources and legacy runs',()=>{
+  const labels={
+    registered_scan:'Registered Rustic kitchen scan',
+    missing_scan:'Kitchen scan missing',
+    mismatched_scan:'Kitchen scan does not match the registered sample',
+    corrupt_scan:'Kitchen scan corrupt or unreadable',
+    synthetic_override:'Sample-free camera test',
+    legacy_unrecorded:'Legacy run — camera backdrop not recorded',
+  };
+  for(const [status,label] of Object.entries(labels)){
+    const fallback=['missing_scan','corrupt_scan'].includes(status);
+    const b={status,registered_kitchen:status==='registered_scan',fallback,
+      sample_free:['missing_scan','synthetic_override'].includes(status)};
+    const run={...runOf([stored(0,0)]),room:'kitchen' as const,
+      ...(status==='legacy_unrecorded'?{}:status==='registered_scan'?{camera_backdrop:b}:{observation:{backdrop:b}})};
+    assert.equal(cameraBackdrop(run)?.status,status);
+    const summary=label+(fallback?' · simulated backdrop fallback':'');
+    assert.equal(cameraBackdropSummary(run),summary);
+    assert.deepEqual(cameraRows(cameraTrace(run)!).find(row=>row[0]==='Camera backdrop'),['Camera backdrop',summary]);
+  }
+  assert.equal(cameraBackdrop({room:'kitchen',status:'refine'}),undefined);
+  assert.equal(cameraBackdropSummary({room:'workshop'}),undefined);
+  assert.equal(cameraBackdropSummary({observation:{backdrop:{status:42}}}),undefined);
 });
 
 test('the status strip keeps its cells readable by taking the worst status in each group',()=>{
