@@ -1,0 +1,10 @@
+.git
+.venv
+node_modules
+.openai
+.morpheus
+dist
+output/visitors
+output/kitchen/mesh-grid.npz
+public/samples
+outputs

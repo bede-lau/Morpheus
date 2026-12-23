@@ -42,7 +42,7 @@ class Show {
   viewer:RoomViewer; data:Data|null=null; t=0; paused=false; morphing=false; disposed=false;
   private events:{at:number;fn:()=>void;done:boolean}[]=[]; private raf=0; private last=0; private publish=0; private logId=0;
   private home={pos:new THREE.Vector3(),target:new THREE.Vector3()}; private tween:{from:[THREE.Vector3,THREE.Vector3];to:[THREE.Vector3,THREE.Vector3];start:number;dur:number}|null=null;
-  private reveal:ReturnType<typeof createSphereReveal>|null=null; private revealStart=0; private revealRadius=1; private center=new THREE.Vector3();
+  private reveal:ReturnType<typeof createSphereReveal>|null=null; private revealStart=0; private revealRadius=1; private center=new THREE.Vector3(); private footprint:{min:THREE.Vector3;max:THREE.Vector3}|null=null;
   private scan:ReturnType<typeof createScanPlane>|null=null; private rings:ReturnType<typeof createRing>[]=[];
   private assets=new Map<string,Promise<THREE.Group>>(); private swaps:{flash:ReturnType<typeof createFlash>;item:Replacement}[]=[];
   private saved:SavedObjects|null=null; layer:SavedObjectLayer|null=null; private layerReady=false;
@@ -58,7 +58,7 @@ class Show {
     this.set(u=>({...u,stage:'loading',status:'GET /api/environments/kitchen'}));
     const [envRaw,views,detections,report,objects,tasks]=await Promise.all([getJson('/api/environments/kitchen'),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),getJson('/api/objects/scene'),fetchTasks()]);
     const env=parseEnvironment(envRaw);if(!env.visual.splatUrl)throw new Error('The kitchen has no visual scan.');
-    const chosen=tasks.find(t=>t.slug==='wipe-the-table-and-clean-the-sink')??tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
+    const chosen=tasks.find(t=>t.slug==='aisle-clearance')??tasks.find(t=>t.slug==='wipe-the-table-and-clean-the-sink')??tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
     const replay=parseTaskEnvelope(await getJson(taskUrl(chosen.slug,'stretch')),env,'stretch').replay;
     if(this.disposed)return;
     const v=this.viewer,axis=env.visual.sourceUpAxis==='Z-up'?'z-up':env.visual.sourceUpAxis==='Y-up'?'y-up':'y-down';
@@ -80,6 +80,7 @@ class Show {
     this.reveal=createSphereReveal(v.splat!,this.center);this.revealStart=performance.now();v.sourceRoot.visible=true;
     // Frame the cropped room footprint (not exterior samples) and keep it clear of the right-hand console.
     const fb=roomFootprintBounds(v.points,.008),shift=new THREE.Vector3((fb.min[0]+fb.max[0])/2,(fb.min[1]+fb.max[1])/2,v.orbit.target.z).sub(v.orbit.target);
+    this.footprint={min:new THREE.Vector3(...fb.min),max:new THREE.Vector3(...fb.max)};
     this.home.target.copy(v.orbit.target).add(shift);
     this.home.pos.copy(this.home.target).add(v.camera.position.clone().sub(v.orbit.target).multiplyScalar(.82));
     const offset=this.home.pos.clone().sub(this.home.target).applyAxisAngle(new THREE.Vector3(0,0,1),-.55).multiplyScalar(1.75);offset.z*=1.25;
@@ -96,6 +97,7 @@ class Show {
     v.setCrop(true);v.setCutaway(true);v.setLayers(true,false,false);
     // Frame the cropped room footprint, not the outer bounds: web splats carry floaters that blow up the full extent.
     const fb=roomFootprintBounds(v.points,.02),fc=new THREE.Vector3(...fb.center),fs=new THREE.Vector3(...fb.size),radius=Math.max(fs.x,fs.y,.5);
+    this.footprint={min:new THREE.Vector3(...fb.min),max:new THREE.Vector3(...fb.max)};
     this.center.set(fc.x,fc.y,fb.min[2]);this.revealRadius=Math.hypot(fs.x,fs.y,fs.z)*.62;
     this.reveal=createSphereReveal(v.splat!,this.center);this.revealStart=performance.now();v.sourceRoot.visible=true;
     const dir=v.camera.position.clone().sub(v.orbit.target).normalize();
@@ -120,7 +122,19 @@ class Show {
   }
   cameraTo(pos:THREE.Vector3,target:THREE.Vector3,dur:number,from?:[THREE.Vector3,THREE.Vector3]){const c=this.viewer.camera,o=this.viewer.orbit;if(from){c.position.copy(from[0]);o.target.copy(from[1])}
     this.tween={from:[c.position.clone(),o.target.clone()],to:[pos.clone(),target.clone()],start:performance.now(),dur:dur*1000}}
-  private lookAt(p:number[],dist:number,dur=1.1){const h=this.home.pos.clone().sub(this.home.target).normalize(),dir=new THREE.Vector3(h.x*.55,h.y*.55,1).normalize(),target=new THREE.Vector3(...p);this.cameraTo(target.clone().add(dir.multiplyScalar(dist)),target,dur)}
+  /** Frame an object from inside the room: approach from the object toward the room centre (blended with the home heading), raised about 50°
+   *  (near top-down against a wall), with the eye clamped inside the cropped footprint so wall splats never sit between the camera and the object. */
+  private lookAt(p:number[],dist:number,dur=1.1){
+    const target=new THREE.Vector3(...p),h=this.home.pos.clone().sub(this.home.target).setZ(0).normalize(),fp=this.footprint;
+    const inward=fp?new THREE.Vector3((fp.min.x+fp.max.x)/2-target.x,(fp.min.y+fp.max.y)/2-target.y,0):new THREE.Vector3();
+    const flat=inward.lengthSq()>.04?inward.normalize().multiplyScalar(.7).add(h.multiplyScalar(.3)).normalize():h;
+    // Objects against a wall get a steeper, more top-down pitch so the frame holds the surface rather than the blurred wall behind it.
+    const edge=fp?Math.min(target.x-fp.min.x,fp.max.x-target.x,target.y-fp.min.y,fp.max.y-target.y):Infinity,k=edge<.9?.38:.8;
+    const dir=new THREE.Vector3(flat.x*k,flat.y*k,1).normalize(),pos=target.clone().add(dir.multiplyScalar(dist));
+    // Keep the eye inside the cropped footprint (walls are cut away above ~65% height, so from inside-and-above nothing occludes the object).
+    const margin=.35;if(fp){pos.x=Math.min(fp.max.x-margin,Math.max(fp.min.x+margin,pos.x));pos.y=Math.min(fp.max.y-margin,Math.max(fp.min.y+margin,pos.y));}
+    this.cameraTo(pos,target,dur);
+  }
   startMorph(){if(!this.data||this.morphing)return;this.morphing=true;this.t=0;this.build();this.set(u=>({...u,stage:'morph',phase:0,logs:[]}))}
   togglePause(){this.paused=!this.paused;this.set(u=>({...u,paused:this.paused}))}
   next(){if(!this.morphing)return;const n=START.find(s=>s>this.t+.01);if(n!==undefined)this.t=n}
@@ -332,12 +346,12 @@ export default function Demo(){
       {phase===3&&<div className="d-swap glass">{d.replacements.map((r,i)=><div key={r.id} className={now>=SWAP_T+i*SWAP_DT?'on':''}><img src={`/api/objects/assets/${encodeURIComponent(r.assetId)}/preview.jpg`} alt=""/><span>{r.assetId}<small>×{r.scale.toFixed(2)} · [{r.position.map(n=>n.toFixed(2)).join(', ')}]</small></span></div>)}</div>}
       {phase===4&&val&&now>START[4]+3.3&&<div className="d-stamp"><b>{val.engine} {String(val.engineVersion).split('.').slice(0,2).join('.')}</b><span>compiled {val.compile==='passed'?'✓':'✗'}</span><span>floor-contact probe {val.dropProbe?.status==='passed'?'✓':'✗'}</span><small>{val.compiledGeomCount} geoms · rest z {Number(val.dropProbe?.actualRestZ).toFixed(3)} m</small></div>}
       {phase===5&&<>
-        {ui.robot&&<div className="d-task glass"><small>TASK · {ROBOT_NAME[ui.robot.id]}{ui.robot.replay.cleaningKit?' + simulated arm':''}</small><b>{ui.robot.replay.task??''}</b><div className="d-prog"><i style={{width:`${ui.robot.time/ui.robot.replay.duration*100}%`}}/></div></div>}
+        {ui.robot&&<div className="d-task glass"><small>TASK · {ROBOT_NAME[ui.robot.id]}{ui.robot.replay.cleaningKit?' + simulated arm':''}</small><b>{ui.robot.replay.task??''}</b><small>{ui.robot.replay.physics?'Recorded MuJoCo run':'Scripted simulation preview'}</small><div className="d-prog"><i style={{width:`${ui.robot.time/ui.robot.replay.duration*100}%`}}/></div></div>}
         {event&&ui.running&&<div className="d-caption" key={event.label+ui.robot?.id}>{event.label}</div>}
         {!ui.running&&Object.keys(ui.verdicts).length>0&&<div className="d-verdicts">{(['go2','g1','stretch'] as RobotId[]).filter(id=>ui.verdicts[id]).map(id=>{const r=ui.verdicts[id]!,v=r.verdict;return <div key={id} className={`d-verdict glass ${v!=='missing'?v.status:''}`}>
             <small>{ROBOT_NAME[id]} · {r.task}</small>{v!=='missing'?<><b>{v.status}</b><span>{v.steps.filter(s=>s.status==='done').length}/{v.steps.length} steps</span><ul>{v.steps.map(s=><li key={s.name} className={s.status}>{s.status==='done'?'✓':s.status==='failed'?'✗':'–'} {s.name}</li>)}</ul></>:<b>no rollout</b>}</div>})}</div>}
         {ui.panel&&!ui.running&&<div className="d-robots glass">
-          <div className="d-k">06 · SELECT ROBOT <a style={{float:'right',color:'inherit'}} href="/?view=robots" target="_blank" rel="noreferrer">3D library ↗</a></div>
+          <div className="d-k">06 · SELECT ROBOT</div>
           <div className="d-robot-row">{ROBOTS.map(r=><button key={r.id} className={`d-robot ${ui.pick.robot===r.id?'sel':''}`} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,robot:r.id}}))}><Glyph id={r.id}/><b>{r.name}</b><small>{r.id==='go2'&&['wipe-the-table-and-clean-the-sink','wipe-the-table','fill-a-glass-of-water','wipe-the-table-and-move-the-bowl-to-the-sink','move-the-bowl-to-the-sink','clean-the-sink','counter-reach','drawer-opening'].includes(ui.pick.slug)?'Simulated arm':r.type}</small>{ui.verdicts[r.id]&&ui.verdicts[r.id]!.verdict!=='missing'&&<i className={(ui.verdicts[r.id]!.verdict as Verdict).status}/>}</button>)}</div>
           <div className="d-k" style={{marginTop:12}}>TASK</div>
           <div className="d-task-list">{d.tasks.map(t=><button key={t.slug} className={ui.pick.slug===t.slug?'sel':''} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,slug:t.slug}}))}><span>{ui.pick.slug===t.slug?'◉':'○'}</span>{t.task}</button>)}</div>

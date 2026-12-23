@@ -9,7 +9,7 @@ import re
 import threading
 
 from .read_api import EnvironmentStore, validate_replay
-from .task_planner import ROBOT_IDS, ROLLOUTS, REPLAYS, plan_and_write
+from .task_planner import ROBOT_IDS, ROLLOUTS, REPLAYS, plan_and_write, slugify, write_json
 
 SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
 PLAN_LOCK = threading.Lock()
@@ -20,28 +20,38 @@ def _json(status, value):
 
 
 class TaskStore:
-    def __init__(self, rollouts=ROLLOUTS, replays=REPLAYS, environment=None):
+    def __init__(self, rollouts=ROLLOUTS, replays=REPLAYS, environment=None, builtin_rollouts=None):
         self.rollouts = rollouts
         self.replays = replays
         self.environment = environment or EnvironmentStore()
+        self.builtin_rollouts = builtin_rollouts
+
+    def rollout_file(self, slug, robot):
+        if self.builtin_rollouts is not None:
+            shipped = self.builtin_rollouts / slug / f"{robot}.json"
+            if shipped.is_file():
+                return shipped
+        return self.rollouts / slug / f"{robot}.json"
 
     def listing(self):
+        roots = [self.rollouts]
+        if self.builtin_rollouts is not None:
+            roots.append(self.builtin_rollouts)
+        slugs = {folder.name for root in roots if root.is_dir() for folder in root.iterdir()
+                 if folder.is_dir() and folder.name != "default" and SLUG.fullmatch(folder.name)}
         tasks = []
-        if self.rollouts.is_dir():
-            for folder in sorted(self.rollouts.iterdir()):
-                if not folder.is_dir() or folder.name == "default" or not SLUG.match(folder.name):
-                    continue
-                robots, text = {}, folder.name.replace("-", " ")
-                for robot in ROBOT_IDS:
-                    path = folder / f"{robot}.json"
-                    if path.is_file():
-                        robots[robot] = f"/api/tasks/{folder.name}/{robot}"
-                        try:
-                            text = json.loads(path.read_bytes()).get("task") or text
-                        except (ValueError, OSError):
-                            pass
-                if robots:
-                    tasks.append({"slug": folder.name, "task": text, "robots": robots})
+        for slug in sorted(slugs):
+            robots, text = {}, slug.replace("-", " ")
+            for robot in ROBOT_IDS:
+                path = self.rollout_file(slug, robot)
+                if path.is_file():
+                    robots[robot] = f"/api/tasks/{slug}/{robot}"
+                    try:
+                        text = json.loads(path.read_bytes()).get("task") or text
+                    except (ValueError, OSError):
+                        pass
+            if robots:
+                tasks.append({"slug": slug, "task": text, "robots": robots})
         return {"version": 1, "tasks": tasks}
 
     def read(self, path):
@@ -53,7 +63,7 @@ class TaskStore:
         parts = path.split("/")
         if len(parts) != 5 or not SLUG.match(parts[3]) or parts[4] not in ROBOT_IDS:
             return _json(404, {"error": "Unknown task route"})
-        file = self.rollouts / parts[3] / f"{parts[4]}.json"
+        file = self.rollout_file(parts[3], parts[4])
         if not file.is_file():
             return _json(404, {"error": "No rollout for this task and robot"})
         try:
@@ -73,5 +83,21 @@ class TaskStore:
         if robot is not None and robot not in ROBOT_IDS:
             return _json(400, {"error": "Unknown robot"})
         with PLAN_LOCK:
-            slug, results = plan_and_write(task, (robot,) if robot else ROBOT_IDS, rollouts=self.rollouts, replays=self.replays)
+            robots = (robot,) if robot else ROBOT_IDS
+            slug = slugify(task)
+            recorded = {}
+            if self.builtin_rollouts is not None and (self.builtin_rollouts / slug).is_dir():
+                for robot_id in robots:
+                    status, content, _ = self.read(f"/api/tasks/{slug}/{robot_id}")
+                    if status == 200:
+                        envelope = json.loads(content)
+                        if envelope["replay"].get("physics"):
+                            recorded[robot_id] = envelope
+            pending = tuple(robot_id for robot_id in robots if robot_id not in recorded)
+            results = {}
+            if pending:
+                slug, results = plan_and_write(task, pending, rollouts=self.rollouts, replays=self.replays)
+            for robot_id, envelope in recorded.items():
+                write_json(self.replays / f"{robot_id}.json", envelope)
+            results.update(recorded)
         return _json(200, {"version": 1, "slug": slug, "task": task.strip(), "results": results})

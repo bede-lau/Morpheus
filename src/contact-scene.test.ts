@@ -22,10 +22,19 @@ for(const id of ['g1','stretch','go2'] as const){
       if(slug==='clean-the-sink')assert.equal(replay.wipes?.[0].target,'sink');
       if(slug==='move-the-bowl-to-the-sink')assert.equal(replay.transfers?.[0].kind,'bowl');
       if(slug==='aisle-clearance'){
-        assert.match(replay.events!.at(-2)!.label,/minimum footprint clearance/);
+        assert.match(replay.events!.at(-1)!.label,/physics run complete/);
+        assert.ok(replay.physics?.minimumClearance && replay.physics.heldOutPassed===12);
         assert.ok(new T.Vector3(...replay.frames[0].position).distanceTo(new T.Vector3(...replay.frames.at(-1)!.position))>2);
       }
       if(!replay.contact)continue;
+      if(replay.physics){
+        const start=replay.frames[0];
+        const end=replay.frames.at(-1)!;
+        assert.equal(start.contactForce,0);
+        assert.equal(end.contactForce,0);
+        assert.ok(replay.frames.some(frame=>(frame.contactForce??0)>1));
+        continue; // Measured poses are checked in physics-replay.test.ts.
+      }
       const trial=replay.contact;
       const fixture=new ContactScene(trial);
       const rig=new Cleaning(replay);

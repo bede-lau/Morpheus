@@ -182,3 +182,90 @@ CLI: `pipeline/.venv/bin/python -m pipeline.task_planner "wipe the table" --all`
   the current task side by side.
 - Nothing in the UI may call a rollout "validated". Labels: "Planned rollout
   · reviewed against collision geometry".
+
+## Recorded MuJoCo trials
+
+**Aisle clearance** uses recorded MuJoCo state for all three robots in the
+published kitchen. Every sample comes from wheel or joint actuation and
+`mj_step`. The camera interpolates the measured state. The kitchen uses a
+level floor and collision boxes derived from the companion collider grid and
+the saved scene, with assumed metric scale. Other built-in tasks are labelled
+**Scripted simulation preview** until a recorded trial passes its held-out starts.
+
+- Stretch 3 uses a differential-drive controller tuned in MuJoCo by cross-entropy search.
+- G1 uses the pinned Unitree 12-DoF PPO/LSTM walking checkpoint.
+- Go2 uses the pinned ASIG-X Go2 walking checkpoint. Both legged policies are
+  frozen during the aisle trials.
+- The published nominal runs and 12 separate perturbed starts per robot
+  reached the checkpoint without obstacle contact.
+
+To regenerate the records, obtain the models at the revision recorded in
+each replay, the kitchen companion collider described in [ASSETS.md](ASSETS.md),
+and the policy assets referenced by the runners. The G1 adapter is available in
+the policy workspace at commit `f4f61b1da8a0fec4c3c9148ae3ef80df448fc025`.
+Set `MORPHEUS_COLLIDER_PATH` to the local collider and put that policy
+workspace's `src` on `PYTHONPATH` for the G1 command. Go2 needs ONNX Runtime
+for CPU inference. Each runner writes the recording only when all its
+acceptance trials pass.
+
+```sh
+python -m scripts.train_stretch_aisle --robot-xml /path/to/hello_robot_stretch_3/stretch.xml --output /tmp/stretch-aisle
+python -m scripts.run_legged_aisle g1 --asset-root /path/to/g1-assets --output /tmp/g1-aisle
+python -m scripts.run_legged_aisle go2 --robot-xml /path/to/unitree_go2/go2.xml --checkpoint /path/to/policy_deploy.onnx --output /tmp/go2-aisle
+```
+
+
+**Counter reach** has recordings for all three robots. Each controller
+approaches a staged marker, makes contact through MuJoCo dynamics, and
+withdraws. The marker lights from sampled normal force, and the viewer uses
+the recorded base and joint poses. G1 uses the Menagerie hand model and
+target tracking. Go2 uses a simulated telescoping arm with two powered jaws.
+The legged runs reuse frozen walking policies and tune the arm controllers.
+
+| Robot | Longest continuous nominal contact | Peak nominal force | Held-out starts passed |
+| --- | ---: | ---: | ---: |
+| Stretch 3 | 3.47 s | 21.1 N | 12/12 |
+| Unitree G1 | 0.80 s | 28.7 N | 12/12 |
+| Go2 with simulated arm | 2.17 s | 19.6 N | 12/12 |
+
+These trials validate contact with the fixture in the sample kitchen proxy.
+The held-out starts vary spawn position, heading, and, for G1 and Go2, height.
+
+```sh
+python -m scripts.train_stretch_counter --robot-xml /path/to/hello_robot_stretch_3/stretch.xml --output /tmp/stretch-counter
+python -m scripts.train_legged_counter g1 --robot-xml /path/to/unitree_g1/g1_with_hands.xml --asset-root /path/to/g1-assets --output /tmp/g1-counter
+python -m scripts.train_legged_counter go2 --robot-xml /path/to/unitree_go2/go2.xml --checkpoint /path/to/policy_deploy.onnx --output /tmp/go2-counter
+```
+
+The legged runner writes the matching robot-only MJCF alongside each
+qualified replay. Use `scripts/export-robot-models.py` to regenerate the GLB
+and joint metadata from that MJCF (`g1-hands` or `go2-arm` as the model ID).
+
+**Drawer opening** has recordings for all three robots. It uses a passive
+rail, a collidable handle, and measured gripper and drawer motion. The runner
+requires at least 12 cm of travel after release, at least 10 cm pulled under
+finger contact, and a continuous grasp lasting at least 0.25 s. Stretch and
+Go2 use two-sided contact. G1 pulls using its articulated fingers, then lifts
+its hand clear of the handle before opening the fingers. The runner exports
+a replay only after the nominal trial and 12 held-out approaches complete.
+The fixture is staged at the practice table in the kitchen proxy.
+
+```sh
+python -m scripts.train_kitchen_drawer --robot-xml /path/to/hello_robot_stretch_3/stretch.xml --output /tmp/stretch-drawer-report.json
+python -m scripts.train_kitchen_drawer --robot-xml /path/to/unitree_go2/go2.xml --go2-checkpoint /path/to/policy_deploy.onnx --output /tmp/go2-drawer-report.json
+python -m scripts.train_kitchen_drawer --robot-xml /path/to/unitree_g1/g1_with_hands.xml --g1-assets /path/to/g1-assets --output /tmp/g1-drawer-report.json
+```
+
+**Wipe the table** has a Stretch recording. Stretch drives to the practice
+table, grasps the stitched pickup tab on a deformable cloth, lifts the cloth
+completely clear, and then wipes a marked patch on the table. A mark clears
+after measured cloth contact with the table while the cloth slides. The
+release gate requires at least eight cleared cells, 0.20 s with the entire
+cloth held above the surface, and zero direct robot contact with the table or
+other obstacles. The nominal run cleared 19 of 24 marks and passed all 12
+held-out starts. The viewer interpolates the recorded cloth vertices, tab
+pose, and robot joint poses.
+
+```sh
+python -m scripts.train_stretch_wipe --robot-xml /path/to/hello_robot_stretch_3/stretch.xml --output /tmp/stretch-wipe
+```

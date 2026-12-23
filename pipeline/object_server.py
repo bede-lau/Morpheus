@@ -1,6 +1,7 @@
 """Local SimReady catalogue, Decisions matching and mesh bundle API (port 8001)."""
 from __future__ import annotations
 import base64
+import gzip
 import io
 import json
 import math
@@ -56,20 +57,22 @@ def normalize_object_scene(body):
     return {'version':1,'kind':'simready-replacements','units':'m','upAxis':'Z',
             'source':source,'replacements':replacements,'interactionValidated':False}
 
-def saved_scene():
-    path=CACHE/'scene.json'
+def saved_scene(path=None, fallback=None):
+    path=Path(path) if path else CACHE/'scene.json'
+    if not path.exists() and fallback: path=Path(fallback)
     return json.loads(path.read_text()) if path.exists() else {'version':1,'kind':'simready-replacements','units':'m','upAxis':'Z','revision':0,'source':None,'replacements':[],'interactionValidated':False}
 
-def save_scene(body):
+def save_scene(body, path=None, fallback=None):
     normalized=normalize_object_scene(body)
     with SCENE_LOCK:
-        current=saved_scene()
+        current=saved_scene(path, fallback)
         if body.get('baseRevision')!=current['revision']: raise ValueError('Scene changed in another editor. Reload before saving.')
         normalized['revision']=current['revision']+1
-        CACHE.mkdir(parents=True,exist_ok=True)
-        temporary=CACHE/'scene.json.tmp'
+        destination=Path(path) if path else CACHE/'scene.json'
+        destination.parent.mkdir(parents=True,exist_ok=True)
+        temporary=destination.with_suffix('.json.tmp')
         temporary.write_text(json.dumps(normalized,indent=2,allow_nan=False))
-        temporary.replace(CACHE/'scene.json')
+        temporary.replace(destination)
     return normalized
 
 def load_local_key():
@@ -187,7 +190,8 @@ def replacement_bundle(body):
         ident = f'object_{i}'
         folder = CACHE/'prepared'/entry['id']
         mesh_path = f'assets/{ident}.obj'
-        files[mesh_path] = (folder/'visual.obj').read_bytes()
+        mesh = folder/'visual.obj'
+        files[mesh_path] = mesh.read_bytes() if mesh.is_file() else gzip.decompress(mesh.with_suffix('.obj.gz').read_bytes())
         files[f'assets/{ident}.glb'] = (folder/'model.glb').read_bytes()
         ET.SubElement(asset_xml,'mesh',name=ident,file=mesh_path,scale=' '.join([str(scale)]*3))
         node = ET.SubElement(world,'body',name=ident,pos=' '.join(map(str,pos)),quat=' '.join(map(str,q)))
@@ -195,7 +199,14 @@ def replacement_bundle(body):
         # or articulation: real robot interaction requires engine-specific assets.
         ET.SubElement(node,'geom',type='mesh',mesh=ident,rgba='.82 .82 .78 1')
         source = CACHE/'source'/entry['id']
-        for license_file in (source/'.metadata').glob('*LICENSE*'):
+        license_files = list((source/'.metadata').glob('*LICENSE*'))
+        if not license_files:
+            license_files = [ROOT/'licenses'/'NVIDIA-SimReady-LICENSE.txt']
+        for license_file in license_files:
+            if not license_file.is_file(): raise ValueError('Asset license file is missing')
+            if license_file.name == 'NVIDIA-SimReady-LICENSE.txt':
+                files[f'credits/{entry["id"]}/LICENSE.txt'] = license_file.read_bytes()
+                continue
             files[f'credits/{entry["id"]}/{license_file.name}'] = license_file.read_bytes()
         manifest.append({**item,'quaternion':q,'asset':entry,'collision':'MuJoCo convex hull; static',
                          'interactionValidated':False})
@@ -237,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         if path=='/api/objects/status':
             return self.send(200,{'decisionsConfigured':bool(load_local_key()),'preparedCount':len(prepared_assets())})
-        if path=='/api/objects/scene': return self.send(200,saved_scene())
+        if path=='/api/objects/scene': return self.send(200,saved_scene(getattr(self,'scene_path',None),getattr(self,'scene_fallback',None)))
         if path=='/api/objects/catalogue':
             try: return self.send(200,{'dataset':'nvidia/simready-assets','catalogueCount':len(catalogue()['assets']),'assets':prepared_assets()})
             except ValueError as exc: return self.send(503,{'error':str(exc)})
@@ -257,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type()!='application/json': raise ValueError('Expected application/json')
             body=json.loads(self.rfile.read(size))
             if self.path.endswith('/match'): self.send(200,match_objects(body))
-            elif self.path.endswith('/scene'): self.send(200,save_scene(body))
+            elif self.path.endswith('/scene'): self.send(200,save_scene(body,getattr(self,'scene_path',None),getattr(self,'scene_fallback',None)))
             else: self.send(200,replacement_bundle(body),'application/zip')
         except (ValueError,KeyError,TypeError) as exc: self.send(400,{'error':str(exc)})
         except Exception:

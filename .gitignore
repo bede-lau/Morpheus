@@ -41,3 +41,10 @@ COORDINATION.md
 .venv-training/
 
 .hypothesis/
+.vercel
+
+# Local scan imports, simulation logs and generated previews
+.morpheus/inputs/
+MUJOCO_LOG.TXT
+outputs/
+public/policies/
