@@ -6,12 +6,15 @@ Branch from `codex/g1-camera-skills-handoff` and target it with a focused PR. Fo
 
 ## Reproduce in simulation
 
-Use Python 3.12, uv and Node 24. From the repository root, install MuJoCo 4.1.0, robot assets and roughly 2 GB of vision assets. No private scan, API key or GPU rental is required.
+Use Python 3.12, uv, curl and Node 24. From the repository root, install MuJoCo 4.1.0, robot assets and roughly 2 GB of vision assets. No private scan, API key or GPU rental is required.
 
 ```sh
 uv venv --python 3.12 .venv-training
 source .venv-training/bin/activate
-uv pip install -r requirements-vision.txt sentencepiece==0.2.1
+uv pip install -r requirements-vision.txt sentencepiece==0.2.1 scipy==1.18.1
+npm ci
+npm run fetch-sample
+python -m pipeline.room_mesh
 python -m pipeline.training.prepare
 python pipeline/training/prepare_vision.py
 python scripts/qualify-semantic-lift.py --props fish apple "water bottle" \
@@ -19,9 +22,11 @@ python scripts/qualify-semantic-lift.py --props fish apple "water bottle" \
   --grayscale --absent --json /tmp/g1-absent.json
 ```
 
-Both cases selected the fish and returned `lift_short` on the Mac. The clean checkout issued 7,316 and 6,868 commands respectively. Counts vary. Use the full command above because `--reject` checks recognition alone. A missing model or configuration error invalidates the result.
+The grid command creates `output/kitchen/mesh-grid.npz` locally. Without it, the kitchen replay can show only simulated geometry. Check that the command reports the kitchen’s interior area.
 
-For the UI, run `npm ci`, `npm run fetch-sample` and `npm run dev -- --port 5197`. In another activated terminal run `python -m pipeline.training.server`. Open [Kitchen discovery](http://127.0.0.1:5197/?view=discover&room=kitchen) and choose mixed props. This is a simulated G1 with a supported manipulation rig and a sample kitchen backdrop. Hardware performance is unverified.
+**Expected failure before the fix.** The qualification command exits 1 and writes `/tmp/g1-absent.json`. Both cases selected the fish and returned `lift_short` on the Mac. A clean run on the integrated branch issued 7,316 commands per request. Counts vary. Use the full command above because `--reject` checks recognition alone. A missing model or configuration error invalidates the result.
+
+For the UI, run `python -m pipeline.training.server` in the activated environment. In a second terminal at the repo root, run `npm run dev -- --port 5197`. Open [Kitchen discovery](http://127.0.0.1:5197/?view=discover&room=kitchen) and choose mixed props. This is a simulated G1 with a supported manipulation rig and a sample kitchen backdrop. Hardware performance is unverified.
 
 ## Code path and ownership
 
