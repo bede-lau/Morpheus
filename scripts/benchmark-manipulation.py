@@ -83,6 +83,7 @@ def run(job):
     start = time.time()
     try:
         if job["controller"]=="search":
+            L.SEARCH_SECONDS = 600     # its trial and step budgets still apply, on any machine and under any load
             result = L.discover(task,record=True,**scene)
             replay = lambda seed: L.evaluate(result,pose_seed=seed,record=True,allow_replan=False)
         else:
