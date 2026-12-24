@@ -24,7 +24,7 @@ MASK = .020
 HOLD_FRAMES = 16
 SET_DOWN = .008
 DIRECTIONS = {"left":(0.,1.),"right":(0.,-1.),"forward":(1.,0.),"back":(-1.,0.)}
-PLACE_MIN,PLACE_MAX = .10,.34
+PLACE_MIN,PLACE_GOOD,PLACE_MAX = .10,.12,.34
 
 
 def _axis(points):
@@ -62,6 +62,7 @@ class GraspPolicy:
         self.still = 0
         self.plan = None
         self.goal_spot = None
+        self.aside = False
         self.pending = None
         self.verdict = self._replan()
 
@@ -369,7 +370,7 @@ class GraspPolicy:
                     continue
                 if not grasp_model.clear(tool[None],self.target,self.rig,margin=.016)[0]:
                     continue
-                cost = step+.6*abs(side)
+                cost = step+.6*abs(side)+4*max(0.,PLACE_GOOD-step)     # a little further is safer than just enough
                 if best is None or cost<best[0]:
                     best = cost,tool
         return None if best is None else best[1]
@@ -417,4 +418,22 @@ class GraspPolicy:
             return Stop("No clear space was visible on that side, so the object was put back.","no_space")
         if any(np.linalg.norm(np.median(points[:,:2],axis=0)-expected)<.045 for _,_,points in self._find(seen.detail,now)):
             return Done()
+        if not self.aside:
+            self.aside = True
+            self._enter("step_aside")
+            return self._step_aside(seen,now)
         return Stop("The camera did not find the object where it was placed.","placement_unverified")
+
+    def _step_aside(self, seen, now):
+        """The hand can hide what it just put down. Go back the way it came, open, then look once more."""
+        x,y,_,yaw = self.plan
+        height = max(self.travel+.02,self.plan[2]+RISE)
+        if not self._there(now,x,y,height):
+            goal = (x,y,height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
+            delta = np.subtract(goal,now.tool)
+            delta *= min(1.,.02/max(np.linalg.norm(delta),1e-9))
+            return self._to(*np.add(now.tool,delta),yaw,0.,"retreat")
+        return self._look("step_aside")
+
+    def _after_step_aside(self, seen, now):
+        return self._after_retreat(seen,now)

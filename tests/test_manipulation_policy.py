@@ -233,6 +233,31 @@ class EpisodeTests(unittest.TestCase):
         self.assertFalse(V.placement_verdict(result,"left",.005)[0])
         self.assertFalse(V.placement_verdict(dict(result,evidence=dict(result["evidence"],distractor_contact=True)),"right",.005)[0])
 
+    def test_a_placed_object_hidden_by_the_hand_gets_a_second_look(self):
+        class Hidden(GraspPolicy):
+            hidden_looks,looks,jaws = 1,0,()
+
+            def _after_retreat(self, seen, now):
+                self.looks += 1
+                self.blocked = self.looks<=self.hidden_looks
+                return super()._after_retreat(seen,now)
+
+            def _find(self, *args, **kwargs):
+                return [] if getattr(self,"blocked",False) else super()._find(*args,**kwargs)
+
+            def _step_aside(self, seen, now):
+                self.jaws += (now.jaw,)
+                return super()._step_aside(seen,now)
+
+        for hidden,code in ((1,None),(2,"placement_unverified")):
+            with self.subTest(hidden=hidden):
+                policy = Hidden(Centered(),place="right")
+                policy.hidden_looks = hidden
+                result,_ = episode(policy=policy)
+                self.assertEqual(result["stop"].code if result["stop"] else None,code)
+                self.assertEqual(policy.looks,2)
+                self.assertLess(max(policy.jaws),.002)       # never closes on the way out
+
 
 class TaskTests(unittest.TestCase):
     def test_requests(self):
