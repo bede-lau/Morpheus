@@ -159,16 +159,16 @@ def _load(filename, stamp):
     return GraspModel(saved["members"],sha256(data).hexdigest())
 
 
-def load():
-    file = path()
+def load(file=None):
+    file = Path(file or path())
     if not file.is_file():
         raise ModelMissing("Missing grasp model. Run python -m pipeline.training.train_grasp first.")
     return _load(str(file),file.stat().st_mtime_ns)
 
 
-def save(states, report):
+def save(states, report, file=None):
     import torch
-    file = path()
+    file = Path(file or path())
     file.parent.mkdir(parents=True,exist_ok=True)
     temp = file.with_suffix(".tmp")
     torch.save(dict(version=VERSION,members=states),temp)

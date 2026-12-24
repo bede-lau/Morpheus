@@ -16,14 +16,18 @@ import numpy as np
 from . import grasp_model
 
 SEEDS = 40_000_000      # training scenes only; evaluation never draws from this range
+ROUNDED = .35
+STEP = 1.2/127
 PER_OBJECT = 14
 
 
-def shape(rng):
-    """One free-standing composite of primitives, 3-14 cm across."""
+def shape(rng, rounded=0.):
+    """One free-standing composite of primitives, 3-14 cm across. ``rounded`` is the extra share of ellipsoids."""
     from .semantic_scene import _piece,_flat_rest,_ring
 
     kind = rng.choice(("box","cylinder","ellipsoid","stack","ring","handle","cross"))
+    if rounded and rng.random()<rounded:
+        kind = "ellipsoid"
     a,b,h = rng.uniform(.018,.070),rng.uniform(.014,.050),rng.uniform(.013,.060)
     if kind=="box":
         parts = [_piece("box",(a,b,h),(0,0,h))]
@@ -49,13 +53,13 @@ def shape(rng):
     return kind,parts
 
 
-def scene(seed):
+def scene(seed, rounded=0.):
     from .semantic_scene import _footprints,_fits,_place
 
     rng = np.random.default_rng(seed)
     items = []
     for i in range(int(rng.integers(1,5))):
-        kind,parts = shape(rng)
+        kind,parts = shape(rng,rounded)
         items.append(dict(category=f"shape {i}",kind=str(kind),xy=(float(rng.uniform(1.0,1.3)),float(rng.uniform(.6,1.06))),
                           yaw=float(rng.uniform(-math.pi,math.pi)),scale=float(rng.uniform(.9,1.1)),
                           mass=float(rng.uniform(.05,.18)),friction=float(rng.uniform(.7,1.4)),
@@ -135,6 +139,17 @@ def rollout(bench, grasp, target, rng):
                 and (not len(others) or np.linalg.norm(others,axis=1).max()<.012))
 
 
+_miner = None
+
+
+def _load_miner(path):
+    global _miner
+    if path:
+        import torch
+        torch.set_num_threads(1)
+        _miner = grasp_model.load(path)
+
+
 def examples(seed):
     from .kitchen_manipulation_physics import BASE, ManipulationBench
     from .policy_perception import make_target
@@ -144,7 +159,7 @@ def examples(seed):
     from .vision_perception import WORK_VOLUMES
 
     try:
-        items = scene(seed)
+        items = scene(seed,ROUNDED if _miner is not None else 0.)
     except ValueError:
         return None
     rng = np.random.default_rng(seed+7)
@@ -169,6 +184,11 @@ def examples(seed):
             continue
         usable = grasps[grasp_model.clear(grasps,target,G1)]
         pick = usable[rng.permutation(len(usable))[:PER_OBJECT-2]]
+        if _miner is not None and len(usable):
+            # Label what the previous scorer likes best: its mistakes there are the ones that reach the robot.
+            best = np.argsort(-_miner.score(target,usable))[:24]
+            pick = usable[np.unique(np.concatenate((rng.permutation(best)[:PER_OBJECT//2],
+                                                    rng.permutation(len(usable))[:PER_OBJECT//2-2])))]
         blocked = grasps[rng.permutation(len(grasps))[:2]]
         chosen = np.concatenate((pick,blocked))
         for grasp in chosen:
@@ -188,16 +208,16 @@ def recipe():
     from .policy_rig import G1
 
     parts = (grasp_model.frame,grasp_model.candidates,grasp_model.clear,grasp_model._maps,grasp_model.features,
-             make_target,without_hand,scene,_touch,rollout,examples)
+             make_target,without_hand,_touch,rollout)
     constants = (grasp_model.SHAPE,float(grasp_model.ALONG[0]),float(grasp_model.ACROSS[0]),grasp_model.YAWS,
                  PER_OBJECT,G1.boxes,G1.opening,G1.jaw_max)
     return sha256("".join(map(getsource,parts)).encode()+repr(constants).encode()).hexdigest()
 
 
-def generate(count, workers, out, first=SEEDS):
+def generate(count, workers, out, first=SEEDS, miner=None):
     parts = []
     start = time.time()
-    with ProcessPoolExecutor(workers) as pool:
+    with ProcessPoolExecutor(workers,initializer=_load_miner,initargs=(miner and str(miner),)) as pool:
         for k,row in enumerate(pool.map(examples,range(first,first+count),chunksize=8)):
             if row is not None:
                 parts.append(row)
@@ -217,7 +237,8 @@ def fit(data, *, members=3, epochs=14, seed=0):
     scenes = objects//10
     holdout = scenes%10==0
     device = "mps" if torch.backends.mps.is_available() else "cpu"
-    M,S,Y = (torch.from_numpy(np.asarray(v,np.float32)) for v in (maps,scalars,labels))
+    scale = STEP
+    M,S,Y = torch.from_numpy(maps),*(torch.from_numpy(np.asarray(v,np.float32)) for v in (scalars,labels))
     train,test = np.flatnonzero(~holdout),np.flatnonzero(holdout)
     states,scores = [],[]
     for member in range(members):
@@ -231,7 +252,7 @@ def fit(data, *, members=3, epochs=14, seed=0):
             order = rng.permutation(train)
             for k in range(0,len(order),256):
                 at = order[k:k+256]
-                m,s,y = M[at].to(device),S[at].to(device),Y[at].to(device)
+                m,s,y = M[at].to(device).float()*scale,S[at].to(device),Y[at].to(device)
                 if rng.random()<.5:
                     m = m.flip(3)      # the jaws are symmetric
                 loss = F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02)
@@ -240,9 +261,10 @@ def fit(data, *, members=3, epochs=14, seed=0):
                 optimizer.step()
                 schedule.step()
         net = net.eval().cpu()
+        print(f"member {member+1}/{members} trained",flush=True)
         states.append(net.state_dict())
         with torch.inference_mode():
-            scores.append(torch.cat([torch.sigmoid(net(M[test[k:k+1024]],S[test[k:k+1024]])) for k in range(0,len(test),1024)]).numpy())
+            scores.append(torch.cat([torch.sigmoid(net(M[test[k:k+1024]].float()*scale,S[test[k:k+1024]])) for k in range(0,len(test),1024)]).numpy())
     p = np.mean(scores,axis=0)-np.std(scores,axis=0)
     truth = labels[test].astype(bool)
     best = {}
@@ -259,25 +281,42 @@ def fit(data, *, members=3, epochs=14, seed=0):
     return states,report
 
 
+def _pack(maps):
+    """Heights as int8 keep the set in memory. The rounding is under a millimetre, below the sensor noise."""
+    packed = np.empty(maps.shape,np.int8)
+    for k in range(0,len(maps),8192):
+        packed[k:k+8192] = np.rint(np.clip(maps[k:k+8192].astype(np.float32),-1.2,1.2)/STEP)
+    return packed
+
+
+def _round(out, count, workers, first, miner):
+    if not out.is_file():
+        generate(count,workers,out,first,miner)
+    saved = np.load(out)
+    if "recipe" not in saved or str(saved["recipe"])!=recipe():
+        raise SystemExit(f"{out} was generated by a different recipe. Move it away to generate a new one.")
+    return [_pack(saved["maps"]),*(saved[k] for k in ("scalars","labels","kinds","objects"))]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenes",type=int,default=3000)
+    parser.add_argument("--scenes",type=int,default=6000,help="Scenes with random grasps")
+    parser.add_argument("--mined",type=int,default=3000,help="Scenes that also label the first scorer's favourite grasps")
     parser.add_argument("--workers",type=int,default=6)
-    parser.add_argument("--data",type=Path,help="Reuse or write this dataset file")
+    parser.add_argument("--data",type=Path,default=grasp_model.ROOT,help="Folder for the reusable datasets")
     args = parser.parse_args()
-    out = args.data or grasp_model.ROOT/"grasp-data.npz"
-    out.parent.mkdir(parents=True,exist_ok=True)
-    if out.is_file():
-        saved = np.load(out)
-        if "recipe" not in saved or str(saved["recipe"])!=recipe():
-            raise SystemExit(f"{out} was generated by a different recipe. Move it away to generate a new one.")
-        args.scenes = int(saved["scenes"])
-        data = [saved[k] for k in ("maps","scalars","labels","kinds","objects")]
-    else:
-        data = generate(args.scenes,args.workers,out)
+    args.data.mkdir(parents=True,exist_ok=True)
+    first,final = args.data/"round-1.pt",grasp_model.path()
+    data = _round(args.data/"grasp-data-1.npz",args.scenes,args.workers,SEEDS,None)
+    if not first.is_file():
+        grasp_model.save(*fit(data),first)
+    if args.mined:
+        more = _round(args.data/"grasp-data-2.npz",args.mined,args.workers,SEEDS+args.scenes,first)
+        data = [np.concatenate(pair) for pair in zip(data,more)]
+        del more
     states,report = fit(data)
-    report.update(scenes=args.scenes,first_seed=SEEDS)
-    grasp_model.save(states,report)
+    report.update(scenes=args.scenes,mined=args.mined,first_seed=SEEDS)
+    grasp_model.save(states,report,final)
     print(json.dumps(report,indent=2))
 
 

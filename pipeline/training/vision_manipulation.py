@@ -134,6 +134,9 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     reference,prior,verified_reference = None,None,False
     if skill is not None:
         reference,prior,verified_reference = _check_skill(skill,task,query,provenance_now)
+        if not verified_reference:
+            # A weakly evidenced view must not steer recognition. The request goes through the normal gate instead.
+            reference = None
     model,confirmer = semantic_model.load(),semantic_owl.load()
     options = {} if prop_revision is None else dict(prop_revision=prop_revision)
     try:
