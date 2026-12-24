@@ -135,6 +135,9 @@ class GraspModel:
             net.load_state_dict(state)
             self.members.append(net.eval())
 
+    def states(self):
+        return [net.state_dict() for net in self.members]
+
     def score(self, target, grasps):
         """Mean lift probability over the ensemble, less one standard deviation."""
         if not len(grasps):

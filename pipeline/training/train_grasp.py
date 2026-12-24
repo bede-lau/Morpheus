@@ -315,7 +315,9 @@ def main():
         data = [np.concatenate(pair) for pair in zip(data,more)]
         del more
     states,report = fit(data)
-    report.update(scenes=args.scenes,mined=args.mined,first_seed=SEEDS)
+    # Networks from both rounds disagree in useful ways, so the final scorer keeps them all.
+    states = grasp_model.load(first).states()+states
+    report.update(members=len(states),scenes=args.scenes,mined=args.mined,first_seed=SEEDS)
     grasp_model.save(states,report,final)
     print(json.dumps(report,indent=2))
 

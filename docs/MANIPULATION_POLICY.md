@@ -55,3 +55,38 @@ Neither was changed.
 - Both controllers run on the same scenes. A request that perception refuses counts as a failure in the main result.
 - A second track supplies the correct visible surface to both controllers. It isolates manipulation and exists only in
   the benchmark script.
+
+## How the policy works
+
+1. **Choose a grasp.** Candidates cover 12 wrist angles, 9 offsets and 3 heights around the visible surface. Any that
+   would touch another visible object are dropped. Six small networks score the rest from height maps in the grasp
+   frame. The score is their mean minus their spread.
+2. **Move and keep watching.** Each frame is compared with the remembered surface along the camera's own rays. Seeing
+   past the surface means the target moved, so the arm waits, looks again and picks a new grasp. A target covered by
+   something other than the hand makes the arm wait, then stop after three seconds.
+3. **Lift and check.** After a short lift the policy looks for an object left behind. If it finds one, it opens the
+   hand, avoids the grasp that failed and tries again, up to four attempts.
+4. **Hold or place.** A placement goes to the nearest clear patch that was visible. With no clear patch, the object
+   goes back where it was.
+
+The whole request is one episode. The scene is never reset and the physics score is never used to choose an action.
+The older search resets the simulator for up to 48 trials and ranks them by that score.
+
+**Training.** `pipeline.training.train_grasp` lifts procedural shapes in MuJoCo and labels each grasp by whether the
+object stays still in the hand through a carry and a hold. A second round labels the first scorer's favourite grasps,
+because its mistakes there are the ones that reach the robot.
+
+**Saved skills.** A skill stores the request, the scene it was learned in, the weights' digest and where on the object
+the grasp worked. It replays with the same policy and no search. New weights make old skills invalid. The library is
+`vision-manipulation-skills.json`, separate from the search controller's.
+
+## Reproduce
+
+Weights, datasets and run files stay under `.morpheus`, outside Git.
+
+```bash
+python -m pipeline.training.train_grasp
+python scripts/benchmark-manipulation.py --split held_out --out .morpheus/manipulation-held-out.jsonl
+python scripts/stress-manipulation.py --out .morpheus/manipulation-stress.jsonl
+python -m pytest -q tests/test_manipulation_policy.py tests/test_manipulation_service.py
+```

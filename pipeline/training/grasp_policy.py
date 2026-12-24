@@ -14,7 +14,7 @@ from .semantic_perception import point_image
 
 VERSION = 1
 ATTEMPTS = 4
-MIN_SCORE = .25
+MIN_SCORE = .08
 GONE = .22              # share of the remembered surface the camera now sees past
 OWN_MARGIN = .04        # tracking error allowed when recognizing the robot's own hand
 COVERED_FRAMES = 60
@@ -73,7 +73,10 @@ class GraspPolicy:
         scores = self.model.score(self.target,rows)
         # Unseen backs of neighbours can stick out past what the camera shows, so prefer room to spare.
         room = sum(.05*grasp_model.clear(rows,self.target,self.rig,margin=m) for m in (.016,.030))
-        ranked = scores+room+self._familiarity(rows)-.3*self._touches_palm(rows)
+        # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
+        top = np.quantile(self.target.points[:,2],.97)
+        high = np.maximum(0.,(rows[:,2]-self.target.support)/max(top-self.target.support,.01)-.45)
+        ranked = scores+room+self._familiarity(rows)-.3*self._touches_palm(rows)-.2*high
         centroid = np.median(self.target.points[:,:2],axis=0)
         radius = MASK
         while self.failed:
