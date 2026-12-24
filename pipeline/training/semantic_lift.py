@@ -26,7 +26,8 @@ from .vision_verifier import CameraRun, manipulation_verdict, preview_images, ve
 
 SCHEMA = 8
 BUDGET = 48
-SEARCH_SECONDS = 14
+# CPU-time safety net; BUDGET and MAX_STEPS bound the search on any machine.
+SEARCH_SECONDS = 30
 LIBRARY_NAME = "semantic-camera-skills.json"
 PROMPT = re.compile(r"(?:pick up|lift) (?:the |an? )?(.+)")
 PROVENANCE = dict(schema=SCHEMA,mode="semantic-camera",model=semantic_model.MODEL,revision=semantic_model.REVISION,
