@@ -12,14 +12,21 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, kitchen_manipulation as manipulation
-from . import local_props, semantic_lift, semantic_scene
+from . import local_props, semantic_lift, semantic_scene, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
 from .discovery_rooms import get_room
+from .grasp_model import ModelMissing
+from .grasp_policy import ATTEMPTS
+from .kitchen_manipulation_physics import STATIONS
 from .vision_camera import calibration
 from .vision_perception import MAX_COAST
 from .vision_verifier import MAX_BYTES, MAX_FRAMES
+
+
+CONTROLLERS = ("search","vision")
+RETRY_WITHOUT_SKILL = {"slipped","missed","slip","lift_short","grasp_miss","no_grasp"}
 
 
 def _read_lift_evidence(record):
@@ -135,10 +142,21 @@ class DiscoveryJobs:
             self.current["paused"] = paused
             return True
 
-    def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None):
+    def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
+               controller="search", station=None):
         scene = get_room(room)
         seed = manipulation._seed(seed)
-        query = semantic_lift.parse(text)
+        if controller not in CONTROLLERS:
+            raise ValueError("Controller must be search or vision.")
+        if controller=="vision":
+            parsed = vision_manipulation.parse(text)
+            if parsed is None:
+                raise ValueError("The vision policy needs a request to pick up or move one described object.")
+            query,place = parsed
+        else:
+            query,place = semantic_lift.parse(text),None
+        if station is not None and (controller!="vision" or station not in STATIONS):
+            raise ValueError("Stations are supported only by the vision policy.")
         if props is not None:
             if scene.name!="kitchen" or not query:
                 raise ValueError("Custom props require a language-selected kitchen lift.")
@@ -150,7 +168,7 @@ class DiscoveryJobs:
         if query:
             if scene.name!="kitchen" or variation is not None:
                 raise ValueError("Language-selected lifts require a seeded kitchen scene without variation overrides.")
-            goals = semantic_lift.goals(query)
+            goals = vision_manipulation.goals(query,place)
         elif spec is not None:
             if scene.name!="kitchen":
                 raise ValueError("Cupboard and lift tasks are supported only in the kitchen.")
@@ -164,7 +182,7 @@ class DiscoveryJobs:
             raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
         run = dict(id=secrets.token_hex(12),room=room,task=text,goals=goals,status="refine",
                    kind="semantic-lift" if query else "manipulation" if spec else "push",
-                   progress=dict(stage="search",trial=0,budget=semantic_lift.BUDGET if query else discovery.DEFAULT_BUDGET,
+                   progress=dict(stage="search",trial=0,budget=ATTEMPTS if controller=="vision" else semantic_lift.BUDGET if query else discovery.DEFAULT_BUDGET,
                                  best=None,segments=None),
                    frames=[],revalidation=dict(passed=0,total=3,as_is=0,replanned=0),paused=False)
         run.update(observation=dict(mode="camera",camera=calibration()),
@@ -175,6 +193,9 @@ class DiscoveryJobs:
                        revalidation=dict(run["revalidation"],cases=[]))
         if query:
             run["layout"] = layout or "tabletop"
+            run["controller"] = controller
+        if controller=="vision":
+            run["station"] = station or "kitchen"
         if props is not None:
             run["props"] = list(props)
         if prop_revision is not None:
@@ -246,13 +267,16 @@ class DiscoveryJobs:
         control_counter = semantic_lift.ControlCounter() if run["kind"]=="semantic-lift" else None
         try:
             if run["kind"]=="semantic-lift":
-                self._semantic(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
-                               control_counter=control_counter)
+                if run["controller"]=="vision":
+                    self._vision(run,result,check=check,set_progress=set_progress,control_counter=control_counter)
+                else:
+                    self._semantic(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
+                                   control_counter=control_counter)
             elif run["kind"]=="manipulation":
                 self._manipulation(run,result,check=check,active_clock=active_clock,set_progress=set_progress)
             else:
                 self._push(run,result,seed,library,check,active_clock,set_progress)
-        except ModelUnavailable as exc:
+        except (ModelUnavailable,ModelMissing) as exc:
             result["error"] = str(exc)
         except semantic_scene.PropRevisionError as exc:
             result.update(failure_code="prop_revision_mismatch",error=str(exc))
@@ -340,6 +364,45 @@ class DiscoveryJobs:
             semantic_lift.save_skill(library,skill,check=check,control_counter=control_counter)
         result.update(status="passed",error=None)
 
+    def _vision(self, run, result, *, check, set_progress, control_counter):
+        """One closed-loop episode, three unseen starts, then a saved skill. Physics grades each of them."""
+        task,library = run["task"],self.storage/vision_manipulation.LIBRARY_NAME
+        scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],
+                     prop_revision=run.get("prop_revision"),check=check,control_counter=control_counter)
+        skill = vision_manipulation.load_skill(library,task)
+        source = "vision_policy" if skill is None else "saved_policy"
+
+        def attempt(saved):
+            origin = dict(source="reuse" if saved is not None else "policy")
+            return vision_manipulation.run(task,skill=saved,progress=lambda p:set_progress(dict(p,**origin)),**scene)
+
+        nominal = attempt(skill)
+        # A camera or perception stop is final. Only a failed grasp may be retried without the saved skill.
+        if skill is not None and nominal["failure_code"] in RETRY_WITHOUT_SKILL:
+            result["reuse_skip_reason"] = nominal["failure_code"]
+            skill,source,nominal = None,"vision_policy",attempt(None)
+        result.update({k:nominal[k] for k in ("frames","failure_code","mode","attempts","recoveries")},source=source,
+                      evidence=semantic_lift.reported_evidence(nominal["evidence"]),recognition=nominal.get("recognition"))
+        if "prop_revisions" in nominal:
+            result["prop_revisions"] = nominal["prop_revisions"]
+        if self._camera_result(result,nominal):
+            return
+        if not nominal["success"]:
+            result["error"] = nominal["reason"] or "Could not verify the requested manipulation."
+            return
+        set_progress(dict(run["progress"],stage="revalidate"))
+        if nominal.get("prop_revisions"):
+            scene["prop_revision"] = nominal["prop_revisions"]
+        frozen = skill or nominal
+        held = vision_manipulation.revalidate(frozen,**scene)
+        result["revalidation"] = held
+        if held["passed"]!=3 or held["total"]!=3 or not check():
+            result.update(failure_code="held_starts_failed",error="The policy did not pass all unseen starts.")
+            return
+        if skill is None:
+            vision_manipulation.save_skill(library,nominal,held,check=check,control_counter=control_counter)
+        result.update(status="passed",error=None)
+
     @staticmethod
     def _push(run,result,seed,library,check,active_clock,set_progress):
         room,goals = run["room"],run["goals"]
@@ -386,6 +449,9 @@ def public_room(room):
         result["experimental_examples"] = [manipulation.TASKS[2]]
         result["language_examples"] = ["Pick up the avocado","Pick up the water bottle"]
         result["language_layouts"] = list(semantic_lift.LAYOUTS)
+        result["controllers"] = list(CONTROLLERS)
+        result["stations"] = list(STATIONS)
+        result["policy_examples"] = ["Move the avocado to the left"]
         result["prop_catalogue"] = semantic_scene.catalogue()
         result["prop_labels"] = local_props.listing()
         result["max_props"] = semantic_scene.MAX_PROPS
@@ -410,7 +476,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
 
     async def create(req):
         data = await req.json()
-        if not isinstance(data,dict) or not {"room","task"}<=set(data)<={"room","task","seed","variation","observation","layout","props","prop_revision"}:
+        if not isinstance(data,dict) or not {"room","task"}<=set(data)<={"room","task","seed","variation","observation","layout","props","prop_revision","controller","station"}:
             raise ValueError("Expected a discovery room and task.")
         props = semantic_scene.validate_categories(data["props"]) if "props" in data else None
         options = revision_options(data,props)
@@ -422,12 +488,14 @@ def register_discovery(service, prefix, discovery, creation, busy):
             if busy():
                 raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
             if props and (len(props)>3 or any(name.startswith("local-") for name in props)):
-                if data["room"]!="kitchen" or not semantic_lift.parse(data["task"]):
+                if data["room"]!="kitchen" or not (
+                        vision_manipulation.parse if data.get("controller")=="vision" else semantic_lift.parse)(data["task"]):
                     raise ValueError("Custom props require a language-selected kitchen lift.")
                 await asyncio.to_thread(semantic_scene.scene,manipulation._seed(data.get("seed",0)),
                                         categories=props,layout=data.get("layout") or "tabletop",**options)
             run = discovery.launch(data["room"],data["task"],seed=data.get("seed",0),variation=data.get("variation"),
-                                   layout=data.get("layout"),props=props,**options)
+                                   layout=data.get("layout"),props=props,
+                                   controller=data.get("controller","search"),station=data.get("station"),**options)
         return web.json_response(run,status=202)
 
     async def preview(req):

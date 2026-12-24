@@ -30,10 +30,19 @@ _BASE_RAYS = _PIXEL_RAYS @ _MOUNT[:3,:3].T
 _ROOM_SHELL = frozenset(("floor","room_floor","room_wall","room_shell"))
 
 
-def calibration(scale=1):
+def mount(forward, up, pitch_deg):
+    """Pelvis-to-camera transform for a head camera pitched down by ``pitch_deg``."""
+    pitch = math.radians(pitch_deg)
+    result = np.array([[0.,-math.sin(pitch),math.cos(pitch),forward],[-1.,0.,0.,0.],
+                       [0.,-math.cos(pitch),-math.sin(pitch),up],[0.,0.,0.,1.]])
+    result.setflags(write=False)
+    return result
+
+
+def calibration(scale=1, pose=None):
     return dict(mount="pelvis", width=WIDTH*scale, height=HEIGHT*scale, fovy_deg=FOVY,
                 fx=FX*scale, fy=FY*scale, cx=(WIDTH*scale-1)/2, cy=(HEIGHT*scale-1)/2, depth_min=NEAR, depth_max=FAR,
-                rate_hz=RATE, T_mount_camera=_MOUNT.ravel().tolist())
+                rate_hz=RATE, T_mount_camera=(_MOUNT if pose is None else pose).ravel().tolist())
 
 
 @dataclass(frozen=True)
@@ -131,7 +140,8 @@ _Y = np.arange(HEIGHT)[:, None]
 
 
 class HeadCamera:
-    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1):
+    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None):
+        self.pose = _MOUNT if pose is None else pose
         self.mount = model.body("pelvis").id
         self.kitchen, self.manipulating = kitchen, manipulating
         self.meshes = tuple((i, _mesh(int(model.geom_type[i]), tuple(model.geom_size[i])),
@@ -142,14 +152,14 @@ class HeadCamera:
                                or model.geom_type[i]==mj.mjtGeom.mjGEOM_PLANE)
         self._scan_key = self._scan = None
         self.visuals = visuals
-        self.calibration = cal = calibration(scale)
+        self.calibration = cal = calibration(scale,self.pose)
         self.pixel_scale = scale
         self.width,self.height = cal["width"],cal["height"]
         fx,fy,cx,cy = (cal[k] for k in ("fx","fy","cx","cy"))
         gx,gy = (_X,_Y) if scale==1 else (np.arange(self.width)[None,:],np.arange(self.height)[:,None])
         self.projection = fx,fy,cx,cy,gx,gy
-        self.rays = _BASE_RAYS if scale==1 else np.stack(np.broadcast_arrays(
-            (gx-cx)/fx,(gy-cy)/fy,np.ones((self.height,self.width))),axis=-1) @ _MOUNT[:3,:3].T
+        self.rays = _BASE_RAYS if scale==1 and pose is None else np.stack(np.broadcast_arrays(
+            (gx-cx)/fx,(gy-cy)/fy,np.ones((self.height,self.width))),axis=-1) @ self.pose[:3,:3].T
 
     def _background(self, helper, origin, axes):
         eye = np.round(origin,3)
@@ -169,8 +179,8 @@ class HeadCamera:
 
     def capture(self, data, *, step, phase):
         mount_rotation = data.xmat[self.mount].reshape(3, 3)
-        origin = data.xpos[self.mount] + mount_rotation @ _MOUNT[:3, 3]
-        to_camera = mount_rotation @ _MOUNT[:3, :3]
+        origin = data.xpos[self.mount] + mount_rotation @ self.pose[:3, 3]
+        to_camera = mount_rotation @ self.pose[:3, :3]
         rgb = np.zeros((self.height,self.width,3),np.uint8)
         inverse = np.full((self.height,self.width),1/FAR,np.float32)
         def draw(i, triangles, color):
@@ -197,7 +207,7 @@ class HeadCamera:
                 scan_rgb, scan_depth = background
                 valid = np.isfinite(scan_depth) & (scan_depth>=NEAR) & (scan_depth<=FAR)
                 y,x = np.nonzero(valid & ~active & ((scan_depth<depth) | (depth==0.)))
-                points = self.rays[y,x]*scan_depth[y,x,None]+_MOUNT[:3,3]
+                points = self.rays[y,x]*scan_depth[y,x,None]+self.pose[:3,3]
                 lo,hi = WORK_VOLUMES["manipulation" if self.manipulating else "kitchen"]
                 outside = ~np.all((points>=lo) & (points<=hi),axis=1)
                 y,x = y[outside],x[outside]

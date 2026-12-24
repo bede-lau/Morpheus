@@ -1,0 +1,285 @@
+"""Train the grasp scorer on procedural shapes and measured lifts. No catalogue prop is used."""
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
+import json
+import math
+import os
+from pathlib import Path
+import time
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
+os.environ.setdefault("OMP_NUM_THREADS","1")
+
+import numpy as np
+
+from . import grasp_model
+
+SEEDS = 40_000_000      # training scenes only; evaluation never draws from this range
+PER_OBJECT = 14
+
+
+def shape(rng):
+    """One free-standing composite of primitives, 3-14 cm across."""
+    from .semantic_scene import _piece,_flat_rest,_ring
+
+    kind = rng.choice(("box","cylinder","ellipsoid","stack","ring","handle","cross"))
+    a,b,h = rng.uniform(.018,.070),rng.uniform(.014,.050),rng.uniform(.013,.060)
+    if kind=="box":
+        parts = [_piece("box",(a,b,h),(0,0,h))]
+    elif kind=="cylinder":
+        parts = [_piece("cylinder",(b,h),(0,0,h))]
+    elif kind=="ellipsoid":
+        parts = _flat_rest([_piece("ellipsoid",(a,b,h),(0,0,h))])
+    elif kind=="stack":
+        top = rng.uniform(.010,.035)
+        r = rng.uniform(.35,.95)
+        parts = [_piece(rng.choice(("box",)),(a,b,h*.6),(0,0,h*.6)),
+                 _piece("box",(a*r,b*r,top),(rng.uniform(-.3,.3)*a,0,h*1.2+top),.8)]
+    elif kind=="ring":
+        r = rng.uniform(.020,.042)
+        t = rng.uniform(.004,.011)
+        z = rng.uniform(.010,.034)
+        parts = _ring(r,(t,z),z)
+    elif kind=="handle":
+        parts = [_piece("cylinder",(b,h),(0,0,h)),
+                 _piece("box",(rng.uniform(.010,.022),.006,h*.6),(b+.010,0,h),.8)]
+    else:
+        parts = [_piece("box",(a,.4*b,h),(0,0,h)),_piece("box",(.4*b,a*.8,h*.8),(rng.uniform(-.4,.4)*a,0,h*.8),.8)]
+    return kind,parts
+
+
+def scene(seed):
+    from .semantic_scene import _footprints,_fits,_place
+
+    rng = np.random.default_rng(seed)
+    items = []
+    for i in range(int(rng.integers(1,5))):
+        kind,parts = shape(rng)
+        items.append(dict(category=f"shape {i}",kind=str(kind),xy=(float(rng.uniform(1.0,1.3)),float(rng.uniform(.6,1.06))),
+                          yaw=float(rng.uniform(-math.pi,math.pi)),scale=float(rng.uniform(.9,1.1)),
+                          mass=float(rng.uniform(.05,.18)),friction=float(rng.uniform(.7,1.4)),
+                          rgba=(*map(float,rng.uniform(.2,.9,3)),1.),parts=parts))
+    boxes = _footprints(items)
+    if not _fits(items,boxes):
+        _place(items,boxes,rng)
+    return items
+
+
+def _touch(bench, data, target, wrench):
+    """Finger forces on the target, whether anything else supports it, and whether the hand hit a neighbour."""
+    import mujoco as mj
+
+    parts = {geom:i for i,body in enumerate(bench.props) for geom in bench.parts[body]}
+    force,supported,hit = [0.,0.],False,False
+    for k,(a,b) in enumerate(data.contact.geom):
+        for geom,other in ((a,b),(b,a)):
+            prop = parts.get(geom)
+            if prop is None:
+                continue
+            if prop!=target:
+                hit |= other in bench.jaws or other==bench.palm
+            elif other in bench.jaws:
+                mj.mj_contactForce(bench.model,data,k,wrench)
+                force[bench.jaws.index(other)] += max(0.,float(wrench[0]))
+            else:
+                supported = True
+    return force,supported,hit
+
+
+def rollout(bench, grasp, target, rng):
+    """Label one grasp: a clean lift that keeps the object still in the hand through a carry and a hold.
+
+    A small pose error stands in for camera and tracking error. Creep in the hand counts as failure because
+    it becomes a drop over a longer hold.
+    """
+    import mujoco as mj
+    from .kitchen_manipulation_physics import PAD_FORCE
+    from .policy_interface import Setpoint
+    from .policy_rig import command
+
+    x,y,z,yaw = map(float,np.asarray(grasp)+rng.normal(0,(.0025,.0025,.0015,.02)))
+    data,_ = bench.reset()
+    now = command(Setpoint((x,y,z+.10),yaw,0.))
+    data.qpos[bench.q] = bench.signals(now)
+    data.ctrl[bench.ctrl] = bench.signals(now)
+    mj.mj_forward(bench.model,data)
+    body = bench.props[target]
+    start = data.xpos[list(bench.props)].copy()
+    wrench = np.empty(6)
+    gripped = None
+    chunk = 5
+    for goal,ticks in ((Setpoint((x,y,z),yaw,0.),60),(Setpoint((x,y,z),yaw,.053),85),
+                       (Setpoint((x,y,z+.13),yaw,.053),110),(Setpoint((x,y+.05,z+.13),yaw,.053),50),
+                       (Setpoint((x,y+.05,z+.13),yaw,.053),190)):
+        finish = command(goal)
+        for i in range(chunk,ticks+1,chunk):
+            data.ctrl[bench.ctrl] = bench.signals(now+(finish-now)*i/ticks)
+            mj.mj_step(bench.model,data,chunk)
+            _,_,hit = _touch(bench,data,target,wrench)
+            if hit or data.warning.number.any():
+                return False
+        now = finish
+        mj.mj_forward(bench.model,data)
+        rise = data.xpos[body][2]-start[target][2]
+        relative = data.xpos[body]-data.xpos[bench.hand]
+        if goal.jaw and gripped is None:
+            gripped = relative.copy()
+        elif goal.jaw and (rise<.08 or np.linalg.norm(relative-gripped)>.025):
+            return False
+        if ticks==50:
+            gripped = relative.copy()
+    force,supported,_ = _touch(bench,data,target,wrench)
+    others = np.delete(data.xpos[list(bench.props)]-start,target,axis=0)
+    return bool(min(force)>=PAD_FORCE and not supported and np.linalg.norm(relative-gripped)<.010
+                and (not len(others) or np.linalg.norm(others,axis=1).max()<.012))
+
+
+def examples(seed):
+    from .kitchen_manipulation_physics import BASE, ManipulationBench
+    from .policy_perception import make_target
+    from .policy_rig import G1
+    from .semantic_perception import discover_candidates
+    from .vision_camera import HeadCamera
+    from .vision_perception import WORK_VOLUMES
+
+    try:
+        items = scene(seed)
+    except ValueError:
+        return None
+    rng = np.random.default_rng(seed+7)
+    bench = ManipulationBench([dict(type="lift")],dict(semantic_objects=items,object={},hinge={}),wrist_yaw=True)
+    data,_ = bench.reset()
+    camera = HeadCamera(bench.model,kitchen=False,manipulating=True,scale=4)
+    frame = camera.capture(data,step=0,phase="train")
+    calibration = dict(camera.calibration,pixel_scale=4,work_volume=WORK_VOLUMES["manipulation"])
+    found = discover_candidates(frame.rgb,frame.depth,calibration)
+    maps,scalars,labels,kinds,objects = [],[],[],[],[]
+    for i,item in enumerate(items):
+        near = [(math.hypot(BASE[0]-c.estimate.pos_base[0]-item["xy"][0],BASE[1]-c.estimate.pos_base[1]-item["xy"][1]),c)
+                for c in found]
+        if not near or min(near,key=lambda n:n[0])[0]>.035:
+            continue
+        c = min(near,key=lambda n:n[0])[1]
+        points = c.grasp_cloud[0]+rng.normal(0,rng.uniform(0,.0015),c.grasp_cloud[0].shape)
+        target = make_target((c.grasp_cloud[0],c.grasp_cloud[1]),c.estimate.pos_base,frame.depth,calibration,G1,G1.home)
+        target = replace(target,points=points)
+        grasps = grasp_model.candidates(target,G1)
+        if not len(grasps):
+            continue
+        usable = grasps[grasp_model.clear(grasps,target,G1)]
+        pick = usable[rng.permutation(len(usable))[:PER_OBJECT-2]]
+        blocked = grasps[rng.permutation(len(grasps))[:2]]
+        chosen = np.concatenate((pick,blocked))
+        for grasp in chosen:
+            outcome = rollout(bench,grasp,i,rng)
+            m,s = grasp_model.features(target,[grasp])
+            maps.append(m[0]); scalars.append(s[0]); labels.append(outcome); kinds.append(item["kind"]); objects.append(seed*10+i)
+    if not labels:
+        return None
+    return (np.array(maps,np.float16),np.array(scalars,np.float32),np.array(labels),np.array(kinds),np.array(objects))
+
+
+def recipe():
+    """Digest of everything that changes the meaning of a stored example, so an old dataset is never reused."""
+    from hashlib import sha256
+    from inspect import getsource
+    from .policy_perception import make_target, without_hand
+    from .policy_rig import G1
+
+    parts = (grasp_model.frame,grasp_model.candidates,grasp_model.clear,grasp_model._maps,grasp_model.features,
+             make_target,without_hand,scene,_touch,rollout,examples)
+    constants = (grasp_model.SHAPE,float(grasp_model.ALONG[0]),float(grasp_model.ACROSS[0]),grasp_model.YAWS,
+                 PER_OBJECT,G1.boxes,G1.opening,G1.jaw_max)
+    return sha256("".join(map(getsource,parts)).encode()+repr(constants).encode()).hexdigest()
+
+
+def generate(count, workers, out, first=SEEDS):
+    parts = []
+    start = time.time()
+    with ProcessPoolExecutor(workers) as pool:
+        for k,row in enumerate(pool.map(examples,range(first,first+count),chunksize=8)):
+            if row is not None:
+                parts.append(row)
+            if k%200==199:
+                print(f"{k+1}/{count} scenes, {sum(len(p[2]) for p in parts)} grasps, {time.time()-start:.0f} s",flush=True)
+    data = [np.concatenate(column) for column in zip(*parts)]
+    np.savez_compressed(out,maps=data[0],scalars=data[1],labels=data[2],kinds=data[3],objects=data[4],
+                        recipe=recipe(),scenes=count)
+    return data
+
+
+def fit(data, *, members=3, epochs=14, seed=0):
+    import torch
+    from torch.nn import functional as F
+
+    maps,scalars,labels,_,objects = data
+    scenes = objects//10
+    holdout = scenes%10==0
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    M,S,Y = (torch.from_numpy(np.asarray(v,np.float32)) for v in (maps,scalars,labels))
+    train,test = np.flatnonzero(~holdout),np.flatnonzero(holdout)
+    states,scores = [],[]
+    for member in range(members):
+        torch.manual_seed(seed+member)
+        rng = np.random.default_rng(seed+member)
+        net = grasp_model.network().to(device)
+        steps = epochs*math.ceil(len(train)/256)
+        optimizer = torch.optim.AdamW(net.parameters(),1e-3,weight_decay=1e-2)
+        schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer,3e-3,total_steps=steps)
+        for _ in range(epochs):
+            order = rng.permutation(train)
+            for k in range(0,len(order),256):
+                at = order[k:k+256]
+                m,s,y = M[at].to(device),S[at].to(device),Y[at].to(device)
+                if rng.random()<.5:
+                    m = m.flip(3)      # the jaws are symmetric
+                loss = F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02)
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+                schedule.step()
+        net = net.eval().cpu()
+        states.append(net.state_dict())
+        with torch.inference_mode():
+            scores.append(torch.cat([torch.sigmoid(net(M[test[k:k+1024]],S[test[k:k+1024]])) for k in range(0,len(test),1024)]).numpy())
+    p = np.mean(scores,axis=0)-np.std(scores,axis=0)
+    truth = labels[test].astype(bool)
+    best = {}
+    for value,ok,ident in zip(p,truth,objects[test]):
+        if ident not in best or value>best[ident][0]:
+            best[ident] = value,ok
+    liftable = {i for i,ok in zip(objects[test],truth) if ok}
+    order = np.argsort(p)
+    ranks = np.empty(len(p)); ranks[order] = np.arange(len(p))
+    auc = (ranks[truth].mean()-(truth.sum()-1)/2)/max(1,(~truth).sum())
+    report = dict(train=len(train),test=len(test),positive=float(labels.mean()),auc=float(auc),
+                  test_objects=len(best),top_choice=float(np.mean([ok for _,ok in best.values()])),
+                  top_choice_when_possible=float(np.mean([best[i][1] for i in liftable])))
+    return states,report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenes",type=int,default=3000)
+    parser.add_argument("--workers",type=int,default=6)
+    parser.add_argument("--data",type=Path,help="Reuse or write this dataset file")
+    args = parser.parse_args()
+    out = args.data or grasp_model.ROOT/"grasp-data.npz"
+    out.parent.mkdir(parents=True,exist_ok=True)
+    if out.is_file():
+        saved = np.load(out)
+        if "recipe" not in saved or str(saved["recipe"])!=recipe():
+            raise SystemExit(f"{out} was generated by a different recipe. Move it away to generate a new one.")
+        args.scenes = int(saved["scenes"])
+        data = [saved[k] for k in ("maps","scalars","labels","kinds","objects")]
+    else:
+        data = generate(args.scenes,args.workers,out)
+    states,report = fit(data)
+    report.update(scenes=args.scenes,first_seed=SEEDS)
+    grasp_model.save(states,report)
+    print(json.dumps(report,indent=2))
+
+
+if __name__=="__main__":
+    main()

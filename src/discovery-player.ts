@@ -14,9 +14,10 @@ export function discoveryPose(p:Pose):[number,number,number,number]{
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
   obstacles:[Rect,number][];regions:[string,Rect][];
   objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[]}[]};
-export type Goal={kind?:string;type?:'open'|'lift';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
-  xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number};
-export type Evidence={door_angle_max_deg?:number;door_angle_final_deg?:number;handle_contact_s?:number;lift_height_max?:number|null;
+export type Goal={kind?:string;type?:'open'|'lift'|'place';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
+  xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number;description?:string;direction?:string;min_distance?:number};
+export type Evidence={placed?:boolean;place_distance_m?:number;place_height_error_m?:number;released?:boolean;
+  door_angle_max_deg?:number;door_angle_final_deg?:number;handle_contact_s?:number;lift_height_max?:number|null;
   partial?:boolean;
   association_unverified?:boolean;
   selected_object?:string;selected_fixture_category?:string;identity_verified?:boolean;
@@ -26,10 +27,12 @@ export type Evidence={door_angle_max_deg?:number;door_angle_final_deg?:number;ha
   hinge?:{side?:string;damping?:number;friction?:number;handle_height?:number}|null};
 export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refine';frames:DiscoveryFrame[];
   paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift';evidence?:Evidence|null;
+  controller?:'search'|'vision';station?:string;reuse_skip_reason?:string;
+  attempts?:{outcome?:string}[];recoveries?:{kind:string}[];
   layout?:string;seed?:number;props?:string[];failure_code?:string|null;wrist_attempts?:{frames:DiscoveryFrame[]}[];
   /** Control steps the policy actually commanded. Absent in archives that never recorded it. */
   commanded_control_steps?:number;
-  source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search';
+  source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search'|'vision_policy'|'saved_policy';
   grasp_transfer?:{executed?:boolean;success?:boolean}|null;
   recognition?:{query?:string;model?:string;status?:string;
     confidence?:number;margin?:number;candidates?:number;resolution?:number[];
@@ -42,7 +45,7 @@ export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refin
   variation?:{hinge?:{side?:string}};
   /** First-person camera record of a run. Opaque here so older archives still type-check; read with cameraTrace. */
   camera?:unknown;perception?:unknown;observation?:unknown;
-  progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer';segments?:number|null};
+  progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer'|'policy';segments?:number|null;phase?:string};
   revalidation:{passed:number;total:number;as_is?:number;replanned?:number;
     cases?:{variation?:unknown;pose_seed?:number;success:boolean;mode:'frozen'|'replanned'|null;
       failure_code?:string|null;reason?:string|null}[]};error?:string};
@@ -66,7 +69,13 @@ export function graspSourceSummary(run:Run){
       return "The saved grasp didn't work. Searched for a new grasp";
     case 'search':
       return 'Searched for a new grasp';
+    case 'vision_policy':
+      return run.reuse_skip_reason?"The saved skill didn't work. Chose a new grasp from the camera":'Chose a grasp from the camera, without trial runs';
+    case 'saved_policy':
+      return run.status==='passed'||run.failure_code==='held_starts_failed'
+        ?'Reused the saved skill, without trial runs':'Tried the saved skill, without trial runs';
     default:
+      if(run.progress.source==='policy')return 'Choosing a grasp from the camera';
       return run.progress.source&&(run.progress.source==='reuse'?'From the skill library':run.status==='passed'?'Discovered fresh':'Fresh search');
   }
 }
@@ -197,12 +206,39 @@ export function evidenceRows(e:Evidence,goals:Goal[]=[]):[string,string][]{
       rows.push(['Bilateral / unsupported',`${e.bilateral_contact_s.toFixed(2)} s / ${e.unsupported_s.toFixed(2)} s`]);
     const left=force('left'),right=force('right');
     if(left&&right)rows.push(['Finger forces (min / mean)',`Left ${left} · right ${right}`]);
+    if(measured(e.place_distance_m))
+      rows.push(['Placed',`${(e.place_distance_m*100).toFixed(1)} cm that way · ${e.released?'released':'still held'}`]);
     if(e.selected_object&&measured(e.distractor_max_motion_m))
       rows.push(['Maximum distractor motion',`${(e.distractor_max_motion_m*1000).toFixed(1)} mm`]);
     else if(!e.selected_object&&Array.isArray(object?.size)&&object.size.length&&object.size.every(measured))
       rows.push(['Object size parameters',`${object.size.map(m=>(m*100).toFixed(1)).join(' × ')} cm`]);
   }
   return rows;
+}
+
+const phases:Record<string,string>={raise:'Raising the hand',travel:'Moving to the object',wait:'Waiting for the object to settle',
+  descend:'Lowering onto the object',grasp:'Closing the hand',lift:'Lifting',hold:'Checking the hold',release:'Letting go to try again',
+  carry:'Carrying',place:'Setting down',retreat:'Moving clear'};
+/** What the vision policy is doing now, or how the finished episode went. Null for the search controller. */
+export function policySummary(run:Run){
+  if(run.controller!=='vision')return null;
+  if(run.status==='refine'){
+    if(run.progress.stage==='revalidate')return 'Checking the skill from unseen starts';
+    const phase=run.progress.phase&&phases[run.progress.phase];
+    return phase?`${phase}${run.progress.trial>1?` · attempt ${run.progress.trial}`:''}`:'Looking for the object';
+  }
+  const attempts=run.attempts?.length??0;
+  if(!attempts)return 'No grasp attempted';
+  const kinds=(run.recoveries??[]).map(r=>r.kind);
+  const count=(kind:string)=>kinds.filter(k=>k===kind).length;
+  const events=[[count('missed'),'missed'],[count('slipped'),'slipped'],[count('target_moved'),'target moved']] as const;
+  return [`${attempts} grasp ${attempts===1?'attempt':'attempts'}`,...events.filter(([n])=>n).map(([n,name])=>`${n} ${name}`)].join(' · ');
+}
+
+const directions='left|right|forward|back';
+/** Requests only the vision policy can run. */
+export function isPlacementTask(text:string){
+  return new RegExp(`^\\s*(?:(?:move|put|shift|carry)\\s+.+|(?:pick up|lift)\\s+.+\\s+and\\s+(?:put|place|set|move)\\s+it)\\s+(?:.*\\s)?(?:${directions})(?:\\s+side)?\\.?\\s*$`,'i').test(text);
 }
 
 export function isManipulationTask(text:string){

@@ -46,10 +46,10 @@ def preview_images(frame):
 
 class CameraRun:
     def __init__(self, model, labels, phase, hook, *, scene, publish=False, tracker=None, visuals=(),
-                 recognition_sensor=None, initial_recognition=None):
-        self.sensor = HeadCamera(model,kitchen=scene in ("kitchen","manipulation"),
-                                 manipulating=scene=="manipulation",visuals=visuals)
-        self.calibration = dict(calibration(),work_volume=WORK_VOLUMES[scene])
+                 recognition_sensor=None, initial_recognition=None, pose=None, backdrop=True):
+        self.sensor = HeadCamera(model,kitchen=backdrop and scene in ("kitchen","manipulation"),
+                                 manipulating=scene=="manipulation",visuals=visuals,pose=pose)
+        self.calibration = dict(calibration(pose=pose),work_volume=WORK_VOLUMES[scene])
         self.tracker = Tracker(labels,self.calibration) if tracker is None else tracker(self.calibration)
         self.recognition_sensor = recognition_sensor
         self.initial_recognition = initial_recognition
@@ -153,7 +153,7 @@ class CameraRun:
         self.bytes += size
 
     def payload(self):
-        return dict(observation=dict(mode="camera",camera=calibration()),
+        return dict(observation=dict(mode="camera",camera={k:v for k,v in self.calibration.items() if k!="work_volume"}),
                     camera=dict(frames=self.frames,stride=self.stride,stored=len(self.frames)),
                     perception=dict(blind=self.blind is not None,blind_reason=self.blind,
                                     max_coast_frames=MAX_COAST,first_seen_s=self.tracker.first_seen),

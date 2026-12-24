@@ -1,0 +1,293 @@
+"""Properties of the robot-neutral manipulation policy that need no model weights."""
+import ast
+from dataclasses import fields, replace
+from functools import partial
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from pipeline.training import grasp_model, policy_runner, semantic_scene, train_grasp, vision_manipulation as V
+from pipeline.training.grasp_policy import GraspPolicy
+from pipeline.training.kitchen_manipulation_physics import BASE, STATIONS, ManipulationBench
+from pipeline.training.policy_interface import InvalidObservation, PolicyInput, Setpoint, Target, check_frame, limit
+from pipeline.training.policy_perception import visibility
+from pipeline.training.policy_rig import G1, command, to_base
+from pipeline.training.semantic_perception import LABEL, SelectionError, SemanticTracker, discover_candidates
+from pipeline.training.semantic_request import UnsupportedRequest
+from pipeline.training.vision_camera import HeadCamera, calibration, mount
+from pipeline.training.vision_verifier import CameraRun
+
+ROOT = Path(__file__).resolve().parents[1]
+SHAPE = (120,160)
+
+
+class Centered:
+    """Stand-in scorer: prefer a grasp over the middle of the visible surface with the wrist pointing forward."""
+    digest = "test"
+
+    def score(self, target, grasps):
+        middle = np.median(target.points[:,:2],axis=0)
+        along = np.stack((np.cos(grasps[:,3]),np.sin(grasps[:,3])),axis=1)
+        gap = np.linalg.norm(grasps[:,:2]-.011*along-middle,axis=1)
+        return .95-6*gap-.05*np.abs(grasps[:,3])
+
+
+def episode(*, hook=None, disturb=None, place=None, station="kitchen", policy=None, on_step=None):
+    """Pick a cup beside a lemon with a real camera, real physics and a given target surface."""
+    items = semantic_scene.scene(82000000,categories=("cup","lemon","avocado"))
+    at = next(i["xy"] for i in items if i["category"]=="cup")
+
+    class Given(SemanticTracker):
+        def recognize(self, rgb, depth, t, camera):
+            if self.selection is None and self.error is None:
+                found = discover_candidates(rgb,depth,camera)
+                pick = min(found,key=lambda c:math.dist(to_base((*at,0))[:2],c.estimate.pos_base[:2]))
+                self.selection,self.grasp_cloud = dict(status="selected",query="cup"),pick.grasp_cloud
+                self.selected_views,self.estimates[LABEL] = (pick.crop,),pick.estimate
+
+    info = STATIONS[station]
+    pose = None if info.camera is None else mount(*info.camera)
+    bench = ManipulationBench([dict(type="lift")],dict(semantic_objects=items,object={},hinge={},station=station),wrist_yaw=True)
+    sensor = HeadCamera(bench.model,kitchen=info.kitchen,manipulating=True,visuals=bench.visuals,scale=4,pose=pose)
+    tracker = partial(Given,query="cup",score=None,cache={},confirm=None,embed=None,reference=None)
+    camera = CameraRun(bench.model,(LABEL,),"policy",hook,scene="manipulation",tracker=tracker,visuals=bench.visuals,
+                       recognition_sensor=sensor,pose=pose,backdrop=info.kitchen)
+    policy = policy or GraspPolicy(Centered(),place=place)
+    return policy_runner.run_episode(bench,policy,camera,G1,disturb=disturb,on_control_step=on_step),policy
+
+
+class RigTests(unittest.TestCase):
+    def test_rig_boxes_match_the_physical_hand_at_every_wrist_angle(self):
+        import mujoco as mj
+        from pipeline.training.kitchen_manipulation_physics import ManipulationBench
+
+        bench = ManipulationBench([dict(type="lift")],dict(semantic_objects=train_grasp.scene(train_grasp.SEEDS),
+                                                           object={},hinge={}),wrist_yaw=True)
+        data,_ = bench.reset()
+        for yaw in (0.,.6,1.9,-2.6):
+            tool = Setpoint((.6,.05,.1),yaw,0.)
+            data.qpos[bench.q] = bench.signals(command(tool))
+            mj.mj_forward(bench.model,data)
+            c,s = np.cos(yaw),np.sin(yaw)
+            for name,(center,half) in zip(("palm","left_pad","right_pad"),G1.boxes,strict=True):
+                geom = bench.model.geom(name)
+                dx,dy,dz = np.subtract(to_base(data.geom_xpos[geom.id]),tool.tool)
+                np.testing.assert_allclose((c*dx+s*dy,-s*dx+c*dy,dz),center,atol=1e-6,err_msg=name)
+                np.testing.assert_allclose(geom.size,half,atol=1e-6,err_msg=name)
+
+
+class ContractTests(unittest.TestCase):
+    def test_interface_names_no_simulator_object_or_robot(self):
+        tree = ast.parse((ROOT/"pipeline/training/policy_interface.py").read_text())
+        names = {n.name.split(".")[0] for node in ast.walk(tree) if isinstance(node,ast.Import) for n in node.names}
+        names |= {node.module for node in ast.walk(tree) if isinstance(node,ast.ImportFrom)}
+        self.assertEqual(names,{"dataclasses","math","typing","numpy"})
+        self.assertEqual({f.name for f in fields(PolicyInput)},
+                         {"t","rgb","depth","calibration","commands","position","detail"})
+        self.assertEqual({f.name for f in fields(Target)},{"points","support","position","clutter","surface"})
+
+    def test_the_policy_reads_no_simulator_module(self):
+        for name in ("grasp_policy","grasp_model","policy_perception"):
+            source = (ROOT/f"pipeline/training/{name}.py").read_text()
+            for banned in ("mujoco","kitchen_manipulation","semantic_scene","semantic_evaluator","vision_verifier"):
+                self.assertNotIn(banned,source,name)
+
+    def test_untrusted_frames_raise(self):
+        rgb,depth = np.zeros((*SHAPE,3),np.uint8),np.ones(SHAPE,np.float32)
+        check_frame(rgb,depth,.1,shape=SHAPE,previous_t=.05)
+        bad = depth.copy(); bad[3,4] = np.nan
+        negative = depth.copy(); negative[0,0] = -1
+        for args,previous in (((rgb,bad,.1),None),((rgb,negative,.1),None),((rgb,depth*0,.1),None),
+                              ((rgb[:60],depth,.1),None),((rgb.astype(float),depth,.1),None),((None,depth,.1),None),
+                              ((rgb,depth,.1),.1),((rgb,depth,.1),.2),((rgb,depth,math.nan),None)):
+            with self.assertRaises(InvalidObservation):
+                check_frame(*args,shape=SHAPE,previous_t=previous)
+
+    def test_any_requested_motion_is_clamped_to_reach_and_speed(self):
+        rng = np.random.default_rng(0)
+        now = Setpoint(G1.home,0.,0.)
+        for _ in range(300):
+            goal = Setpoint(tuple(rng.uniform(-3,3,3)),rng.uniform(-9,9),rng.uniform(-1,1))
+            after = limit(G1,now,goal,.05)
+            self.assertLessEqual(math.dist(after.tool,now.tool),G1.speed*.05+1e-9)
+            self.assertLessEqual(abs(after.yaw-now.yaw),G1.yaw_speed*.05+1e-9)
+            self.assertLessEqual(abs(after.jaw-now.jaw),G1.jaw_speed*.05+1e-9)
+            self.assertTrue(np.all(np.asarray(after.tool)>=np.asarray(G1.low)-1e-9))
+            self.assertTrue(np.all(np.asarray(after.tool)<=np.asarray(G1.high)+1e-9))
+            now = after
+        with self.assertRaises(InvalidObservation):
+            limit(G1,now,Setpoint((math.nan,0,0),0,0),.05)
+
+    def test_only_seeing_past_a_surface_counts_as_moved(self):
+        camera = calibration()
+        t = np.asarray(camera["T_mount_camera"]).reshape(4,4)
+        z = 1.
+        points = np.array([[(u-camera["cx"])/camera["fx"]*z,(v-camera["cy"])/camera["fy"]*z,z]
+                           for u in range(60,80) for v in range(50,60)])@t[:3,:3].T+t[:3,3]
+        for depth,expected in ((1.,(1.,0.,0)),(1.3,(0.,1.,0)),(.5,(0.,0.,200)),(0.,(0.,0.,0))):
+            present,gone,cover = visibility(points,np.full(SHAPE,depth),camera)
+            self.assertEqual((present,gone,len(cover)),expected)
+
+    def test_clearance_covers_the_palm_side(self):
+        target = Target(np.zeros((30,3)),0.,(0,0,0),np.array([[-.067,.05,.05]]),np.empty((0,3)))
+        self.assertFalse(grasp_model.clear(np.array([[0.,0.,0.,0.]]),target,G1)[0])
+        self.assertTrue(grasp_model.clear(np.array([[0.,0.,0.,math.pi]]),target,G1)[0])
+
+
+class EpisodeTests(unittest.TestCase):
+    def test_lift_passes_the_unchanged_physical_check_on_both_stations(self):
+        for station in STATIONS:
+            with self.subTest(station):
+                result,policy = episode(station=station)
+                self.assertTrue(result["success"],(result["stop"],result["evidence"]))
+                self.assertGreaterEqual(result["evidence"]["lift_height_max"],.08)
+                self.assertFalse(result["evidence"]["distractor_contact"])
+
+    def test_no_command_follows_an_invalid_frame(self):
+        for phase in ("travel","descend","grasp","lift"):
+            for fault in ("dark","nan"):
+                with self.subTest(phase=phase,fault=fault):
+                    seen = dict(phase="start",steps=0,at=None)
+
+                    def disturb(bench, data, now):
+                        seen["phase"] = now
+
+                    def step():
+                        seen["steps"] += 1
+
+                    def hook(frame):
+                        if seen["phase"]!=phase and seen["at"] is None:
+                            return frame
+                        if seen["at"] is None:
+                            seen["at"] = seen["steps"]
+                        value = 0. if fault=="dark" else np.nan
+                        return replace(frame,depth=np.full_like(frame.depth,value))
+
+                    result,_ = episode(hook=hook,disturb=disturb,on_step=step)
+                    self.assertFalse(result["success"])
+                    self.assertEqual(result["stop"].code,"blind")
+                    self.assertEqual(seen["steps"],seen["at"])
+
+    def test_dark_start_waits_without_commanding(self):
+        count = dict(frames=0,steps=0,first=None)
+
+        def hook(frame):
+            count["frames"] += 1
+            if count["frames"]<=4:
+                self.assertEqual(count["steps"],0)
+                return None
+            return frame
+
+        def step():
+            count["steps"] += 1
+
+        self.assertTrue(episode(hook=hook,on_step=step)[0]["success"])
+
+    def test_a_frozen_picture_with_a_running_clock_stops_the_arm(self):
+        first = {}
+
+        def hook(frame):
+            kept = first.setdefault(frame.depth.shape,frame)
+            return replace(frame,rgb=kept.rgb,depth=kept.depth)
+
+        result,_ = episode(hook=hook)
+        self.assertEqual(result["stop"].code,"stale_observation")
+        self.assertFalse(result["success"])
+
+    def test_policy_receives_only_the_contract(self):
+        seen = []
+
+        class Watched(GraspPolicy):
+            def act(self, observation):
+                seen.append(observation)
+                return super().act(observation)
+
+        episode(policy=Watched(Centered()))
+        self.assertTrue(all(type(o) is PolicyInput and all(type(c) is Setpoint for c in o.commands) for o in seen))
+        self.assertTrue(any(o.detail is not None for o in seen))
+        self.assertTrue(all(b.t>a.t or b.detail is not None for a,b in zip(seen,seen[1:])))
+
+    def test_a_pulled_object_is_noticed_and_picked_again(self):
+        pulled = dict(steps=0)
+
+        def disturb(bench, data, phase):
+            data.xfrc_applied[bench.props[0]] = 0.
+            if phase=="lift" and pulled["steps"]<60:
+                pulled["steps"] += 1
+                data.xfrc_applied[bench.props[0],2] = -60.
+
+        result,policy = episode(disturb=disturb)
+        self.assertTrue(result["success"],result["stop"])
+        self.assertGreater(len(policy.episode.attempts),1)
+        self.assertIn(policy.episode.recoveries[0]["kind"],("slipped","missed"))
+
+    def test_placement_is_graded_by_physics(self):
+        result,_ = episode(place="right")
+        passed,evidence = V.placement_verdict(result,"right",.005)
+        self.assertTrue(passed,(result["stop"],evidence))
+        self.assertFalse(V.placement_verdict(result,"left",.005)[0])
+        self.assertFalse(V.placement_verdict(dict(result,evidence=dict(result["evidence"],distractor_contact=True)),"right",.005)[0])
+
+
+class TaskTests(unittest.TestCase):
+    def test_requests(self):
+        for text,expected in (("Pick up the red cup",("red cup",None)),("Move the cup to the left",("cup","left")),
+                              ("Put the avocado on the right side.",("avocado","right")),
+                              ("Move the lemon forward",("lemon","forward")),
+                              ("Pick up the cup and put it to the left",("cup","left")),("Open the cupboard",None),(3,None)):
+            self.assertEqual(V.parse(text),expected,text)
+        for text in ("Move the cup and the lemon to the left","Move anything but the cup to the left"):
+            with self.assertRaises((UnsupportedRequest,ValueError)):
+                V.parse(text)
+
+    def test_only_fully_verified_skills_are_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/V.LIBRARY_NAME
+            for skill,held in ((dict(success=False),dict(passed=3,total=3)),(dict(success=True),dict(passed=2,total=3)),
+                               (dict(success=True),dict(passed=0,total=0))):
+                with self.assertRaises(ValueError):
+                    V.save_skill(path,skill,held)
+            self.assertFalse(path.exists())
+
+    def test_a_skill_must_still_pass_when_run_from_its_saved_form(self):
+        skill = dict(success=True,task="Pick up the cup",seed=1,layout="tabletop",categories=None,station="kitchen",
+                     provenance={},grasp_memory={},visual_reference=[])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+                V,"run",return_value=dict(success=False,failure_code="slip")):
+            path = Path(folder)/V.LIBRARY_NAME
+            with self.assertRaises(ValueError):
+                V.save_skill(path,skill,dict(passed=3,total=3))
+            self.assertFalse(path.exists())
+
+    def test_altered_or_outdated_skills_are_refused(self):
+        current = dict(schema=1)
+        reference = [1.]+[0.]*(V.semantic_model.EMBEDDING_SIZE-1)
+        good = dict(task="Pick up the cup",provenance=current,grasp_memory=dict(rise=.5,yaw=0.,elongation=2.),
+                    visual_reference=reference)
+        self.assertEqual(V._check_skill(good,"Lift the cup","cup",current)[1],good["grasp_memory"])
+        for change in (dict(provenance=dict(schema=0)),dict(task="Pick up the lemon"),dict(visual_reference=[2.]+reference[1:]),
+                       dict(grasp_memory=dict(rise=math.nan,yaw=0.,elongation=2.)),dict(grasp_memory=dict(rise=.5,yaw=9.,elongation=2.)),
+                       dict(grasp_memory=dict(rise=.5)),dict(task="Move the cup to the left")):
+            with self.assertRaises(ValueError,msg=change):
+                V._check_skill(dict(good,**change),"Pick up the cup","cup",current)
+
+
+class SplitTests(unittest.TestCase):
+    def test_held_out_objects_and_seeds_are_separate(self):
+        split = json.loads((ROOT/"scripts/manipulation-split.json").read_text())
+        dev = {n for g in split["development"]["objects"] for n in g}
+        held = {n for g in split["held_out"]["objects"] for n in g}
+        self.assertFalse(dev&held)
+        self.assertGreater(split["held_out"]["first_seed"],split["development"]["first_seed"]+1000)
+        source = (ROOT/"pipeline/training/train_grasp.py").read_text()
+        for name in dev|held:
+            self.assertNotIn(f'"{name}"',source)
+
+
+if __name__=="__main__":
+    unittest.main()
