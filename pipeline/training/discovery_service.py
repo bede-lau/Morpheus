@@ -26,6 +26,8 @@ from .vision_verifier import MAX_BYTES, MAX_FRAMES
 
 
 CONTROLLERS = ("search","vision")
+# Four whole camera episodes, each with several recognition passes, plus loading the models once.
+VISION_SECONDS = 240.
 RETRY_WITHOUT_SKILL = {"slipped","missed","slip","lift_short","grasp_miss","no_grasp"}
 
 
@@ -251,7 +253,8 @@ class DiscoveryJobs:
             with self.lock:
                 return (time.monotonic() if self.paused_at is None else self.paused_at)-self.paused_for
 
-        deadline = active_clock()+(65. if run["kind"]=="semantic-lift" else 28.)
+        limit = 28. if run["kind"]!="semantic-lift" else VISION_SECONDS if run["controller"]=="vision" else 65.
+        deadline = active_clock()+limit
         library = self.storage / "camera-skills.json"
 
         def check():

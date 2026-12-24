@@ -66,6 +66,19 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
         search.assert_called_once()
         vision.assert_not_called()
 
+    async def test_four_camera_episodes_fit_the_time_limit(self):
+        clock,allowed = [0.],[]
+
+        def slow(run, result, *, check, **_):
+            clock[0] = 200.          # past the search limit, on a busy machine
+            allowed.append(check())
+            result.update(status="passed",error=None)
+
+        with patch("pipeline.training.discovery_service.time.monotonic",lambda:clock[0]), \
+                patch.object(self.jobs,"_vision",side_effect=slow):
+            self.assertEqual((await self.job())["status"],"passed")
+        self.assertEqual(allowed,[True])
+
     async def test_a_skill_is_saved_only_after_three_unseen_starts(self):
         for failures,status in ((0,"passed"),(1,"failed")):
             with self.subTest(failures=failures):
