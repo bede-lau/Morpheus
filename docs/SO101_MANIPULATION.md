@@ -64,7 +64,7 @@ arm is retrained with the same budget and the held-out split in `scripts/robots-
 scenes have not been run.
 
 Scenes and requests are the same for every row. The pilot scenes (62500000 to 62500023) were reserved before any weights were compared on
-them. The first three were then used to find a stall, which was fixed, and the whole set was run again. Ranges are 95% Wilson intervals.
+them. The first two were then used to find a stall, which was fixed, and the whole set was run again. Ranges are 95% Wilson intervals.
 
 **Correct target supplied**, one lift per request, 72 requests:
 
