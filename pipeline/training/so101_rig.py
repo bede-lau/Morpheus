@@ -1,0 +1,227 @@
+"""The SO-101 arm expressed in the robot-neutral interface: five joints and a one-sided rotating jaw.
+
+Everything here uses only what a real arm has: its own geometry, its calibration and its joint encoders. The numbers
+come from the pinned Menagerie model. ``tests/test_so101_rig.py`` checks them against that model.
+
+Frames. The base frame has x forward, y left and z up, with its origin at the bottom of the arm's base. The tool point
+is midway between the finger pads. In the tool frame x runs along the pads, y across the jaw and z up.
+"""
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from .policy_interface import Rig, Setpoint
+
+JOINTS = ("shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper")
+LOW = np.array((-1.91986,-1.74533,-1.69,-1.65806,-2.74385,-.17453))
+HIGH = np.array((1.91986,1.74533,1.69,1.65806,2.84121,1.74533))
+JOINT_SPEED = 3.        # rad/s, about two thirds of the servo's no-load speed
+MARGIN = .02            # rad kept free at every arm joint limit
+
+PAN_X = .0388353        # pan axis, in front of the base origin
+SHOULDER = (.0303992,.1166)     # shoulder lift axis: out from the pan axis, up from the base
+UPPER,FORE,WRIST = .1160001,.1350001,.0611     # link lengths, and wrist flex axis to the gripper body
+UPPER_ZERO = math.atan2(.11257,.028)        # direction of each link in the arm's plane at zero
+FORE_ZERO = math.atan2(.0052,.1349)
+ROLL_ZERO = .0486795     # the model's roll at which the jaw axis lies in the arm's plane
+PAD = .093              # gripper body to the tool point, along the fingers
+FIXED = -.0076          # inner face of the fixed pad, across the gripper body
+PIVOT = (.0202,-.0234)  # jaw axis: across and along the gripper body
+JAW_ARM = math.hypot(.012,.078)
+JAW_ZERO = math.atan2(-.012,.078)
+TIP = .00075            # radius of the contact beads on both tips
+
+JAW_MAX = .042          # half of the open gap: each pad appears to travel this far to the middle
+MOUNT = .10             # height of the block the arm stands on, above the work surface
+REACH = (.12,.33)       # tool distance from the pan axis
+EASY = .20              # the distance at which every wrist angle has room
+PAN_REACH = 1.75        # rad to either side
+FLOOR,CEILING = -MOUNT+.012,.088
+# Outward lean of the fingers (degrees) by distance from the pan axis: the least that lets the arm lift straight up from
+# the surface to the ceiling. It depends on distance alone, so a straight lift never tilts what is held.
+LEAN = ((.12,.20,.26,.30,.33),(4.,4.,11.,21.,31.))
+
+# The hand in the tool frame with the jaw open and the fingers straight down: (center, half extents).
+PALM = ((0.,-.0374,.0905),(.028,.033,.0425))
+FIXED_FINGER = (((0.,-.0507,.0055),(.009,.0087,.0175)),((0.,-.056,.0355),(.017,.014,.0125)))
+# The open jaw leans inward toward its hinge, so the space between the fingers narrows upward.
+MOVING_FINGER = (((0.,.0395,.0215),(.0095,.0100,.0100)),((0.,.0270,.0470),(.024,.0185,.0155)))
+
+
+def lean(radius):
+    return math.radians(np.interp(radius,*LEAN))
+
+
+def gap(angle):
+    """Clear width between the pads at a jaw angle."""
+    return PIVOT[0]+JAW_ARM*math.sin(angle+JAW_ZERO)-TIP-FIXED
+
+
+def jaw_angle(width):
+    s = (width+FIXED+TIP-PIVOT[0])/JAW_ARM
+    return float(np.clip(math.asin(np.clip(s,-1.,1.))-JAW_ZERO,LOW[5],HIGH[5]))
+
+
+def _axes(pan, tilt, yaw):
+    """Finger direction and jaw axis (fixed pad toward moving pad) for a pan, outward lean and tool yaw."""
+    out = np.array((math.cos(pan),math.sin(pan),0.))
+    down = np.array((0.,0.,-1.))
+    finger = math.sin(tilt)*out+math.cos(tilt)*down
+    level = np.array((-math.sin(yaw),math.cos(yaw),0.))
+    across = level-(level@finger)*finger
+    return finger,across/np.linalg.norm(across)
+
+
+def solve(tool, yaw, width):
+    """Joint angles that put the tool point at ``tool`` with the pads ``width`` apart, and how far they miss the limits.
+
+    The hand is offset by half the gap, so the point between the pads stays put while the one moving jaw closes.
+    """
+    x,y,z = tool[0]-PAN_X,tool[1],tool[2]
+    tilt = lean(math.hypot(x,y))
+    pan = math.atan2(y,x)
+    offset = FIXED+width/2
+    for _ in range(12):
+        finger,across = _axes(pan,tilt,yaw)
+        hand = np.array((x,y,z))-PAD*finger-offset*across
+        turn = math.remainder(math.atan2(hand[1],hand[0])-pan,2*math.pi)
+        pan += turn
+        if abs(turn)<1e-9:
+            break
+    finger,across = _axes(pan,tilt,yaw)
+    hand = np.array((x,y,z))-PAD*finger-offset*across
+    joint = hand-WRIST*finger
+    r,h = math.hypot(joint[0],joint[1])-SHOULDER[0],joint[2]-SHOULDER[1]
+    reach = math.hypot(r,h)
+    c = (UPPER**2+reach**2-FORE**2)/(2*UPPER*max(reach,1e-9))
+    upper = math.atan2(h,r)+math.acos(np.clip(c,-1.,1.))
+    fore = math.atan2(h-UPPER*math.sin(upper),r-UPPER*math.cos(upper))
+    lift = UPPER_ZERO-upper
+    elbow = FORE_ZERO-fore-lift
+    flex = math.pi/2-tilt-lift-elbow
+    # At zero roll the jaw opens away from the arm, in the arm's own plane.
+    ahead = np.array((math.cos(tilt)*math.cos(pan),math.cos(tilt)*math.sin(pan),math.sin(tilt)))
+    roll = math.atan2(float(np.cross(across,ahead)@finger),float(ahead@across))+ROLL_ZERO
+    return np.array((-pan,lift,elbow,flex,roll)),abs(c)-1.
+
+
+def within(joints):
+    return bool(np.all(joints>=LOW[:5]+MARGIN) and np.all(joints<=HIGH[:5]-MARGIN))
+
+
+def width(jaw):
+    """Gap between the pads for a jaw closure in the interface's terms."""
+    return 2*(JAW_MAX-jaw)
+
+
+@dataclass(frozen=True)
+class So101Rig(Rig):
+    geometry: tuple = ()        # every number above that changes what the hand does, so datasets can be told apart
+
+    mirrored = False
+    depth = .044
+    rise = .105
+
+    def hand(self, tool, yaw):
+        x,y = tool[0]-PAN_X,tool[1]
+        tilt = lean(math.hypot(x,y))
+        heading = math.atan2(y,x)-yaw
+        ox,oy = math.cos(heading),math.sin(heading)
+        c,s = math.cos(tilt),math.sin(tilt)
+        # The fingers' tips swing outward and the housing swings back.
+        turn = np.array(((1+(c-1)*ox*ox,(c-1)*ox*oy,-s*ox),((c-1)*ox*oy,1+(c-1)*oy*oy,-s*oy),(s*ox,s*oy,c)))
+        return tuple((tuple(turn@center),tuple(np.abs(turn)@half)) for center,half in self.boxes)
+
+    def arm(self, tool, yaw):
+        """The links behind the hand, from the commanded pose and the arm's own geometry."""
+        joints,_ = solve(tool,yaw,2*JAW_MAX)
+        pan,upper = -joints[0],UPPER_ZERO-joints[1]
+        fore = FORE_ZERO-joints[1]-joints[2]
+        at = np.array((SHOULDER[0],SHOULDER[1]))
+        points = [np.array((SHOULDER[0]-.03,0.)),at,at+UPPER*np.array((math.cos(upper),math.sin(upper)))]
+        points.append(points[-1]+FORE*np.array((math.cos(fore),math.sin(fore))))
+        tilt = lean(math.hypot(tool[0]-PAN_X,tool[1]))
+        points.append(points[-1]+(WRIST+.02)*np.array((math.sin(tilt),-math.cos(tilt))))
+        out = np.array((math.cos(pan),math.sin(pan),0.))
+        side = np.array((-out[1],out[0],0.))
+        solids = []
+        for a,b in zip(points,points[1:]):
+            way = (b-a)/np.linalg.norm(b-a)
+            along = way[0]*out+np.array((0.,0.,way[1]))
+            middle = (a+b)/2
+            center = np.array((PAN_X,0.,0.))+middle[0]*out+np.array((0.,0.,middle[1]))
+            solids.append((center,np.stack((along,side,np.cross(along,side)),axis=1),
+                           np.array((np.linalg.norm(b-a)/2+.025,.038,.034))))
+        return tuple(solids)
+
+    def reaches(self, grasps):
+        grasps = np.asarray(grasps,dtype=float).reshape(-1,4)
+        x,y = grasps[:,0]-PAN_X,grasps[:,1]
+        radius,z = np.hypot(x,y),grasps[:,2]
+        ok = ((radius>=REACH[0]-1e-9)&(radius<=REACH[1]+1e-9)&(np.abs(np.arctan2(y,x))<=PAN_REACH)
+              &(z>=self.low[2]-1e-9)&(z<=self.high[2]+1e-9))
+        # The hand shifts while the jaw closes, and a grasp is only useful if the arm can lift from it.
+        for i in np.flatnonzero(ok):
+            (x,y,z,yaw),lifted = grasps[i],min(grasps[i,2]+self.rise,self.high[2])
+            ok[i] = all(miss<=0. and within(joints) for joints,miss in
+                        (solve((x,y,h),yaw,w) for h,w in ((z,2*JAW_MAX),(z,.01),(lifted,2*JAW_MAX),(lifted,.01))))
+        return ok
+
+    def nearest(self, tool):
+        x,y = tool[0]-PAN_X,tool[1]
+        radius = float(np.clip(math.hypot(x,y),*REACH))
+        angle = float(np.clip(math.atan2(y,x),-PAN_REACH,PAN_REACH))
+        return np.array((PAN_X+radius*math.cos(angle),radius*math.sin(angle),np.clip(tool[2],self.low[2],self.high[2])))
+
+    def aside(self, tool):
+        angle = math.atan2(tool[1],tool[0]-PAN_X)
+        return PAN_X+REACH[0]*math.cos(angle),REACH[0]*math.sin(angle)
+
+    def wind(self, grasp):
+        """The same grasp with its yaw written as the turn that the wrist roll can reach without crossing its end stop."""
+        x,y,_,yaw = grasp
+        middle = math.atan2(y,x-PAN_X)+math.pi/2-math.pi
+        return middle+math.remainder(yaw-middle,2*math.pi)
+
+    def pace(self, current, following, dt):
+        """Keep to the annulus the arm can reach, away from the roll end stop, and to what its slowest joint can follow."""
+        start = pose(current)
+
+        heading = math.atan2(current.tool[1],current.tool[0]-PAN_X)
+        easy = np.array((PAN_X+EASY*math.cos(heading),EASY*math.sin(heading),current.tool[2]))-current.tool
+        easy *= min(1.,self.speed*dt/max(np.linalg.norm(easy),1e-9))
+
+        def between(part, move, turn):
+            way = easy if move is None else move*np.subtract(following.tool,current.tool)
+            tool = self.nearest(np.add(current.tool,part*way))
+            return Setpoint(tuple(map(float,tool)),current.yaw+part*turn*(following.yaw-current.yaw),
+                            current.jaw+part*(following.jaw-current.jaw),following.phase)
+
+        # Moving and turning together can meet a joint limit even when both ends are clear of it. Then do one at a time,
+        # or turn while heading for the middle of the reach.
+        for move,turn in ((1.,1.),(1.,0.),(0.,1.),(None,1.),(None,0.)):
+            part = 1.
+            for _ in range(8):
+                step = between(part,move,turn)
+                there = pose(step)
+                worst = float(np.max(np.abs(there-start)))/(JOINT_SPEED*dt)
+                if worst<=1.:
+                    if within(there[:5]):
+                        return step
+                    break
+                part *= .97/worst
+        return Setpoint(current.tool,current.yaw,current.jaw,following.phase)
+
+
+def pose(setpoint):
+    """All six joint angles for a setpoint, before any clamping."""
+    gap_now = width(setpoint.jaw)
+    return np.array((*solve(setpoint.tool,setpoint.yaw,gap_now)[0],jaw_angle(gap_now)))
+
+
+SO101 = So101Rig(
+    name="so101",low=(PAN_X-.06,-REACH[1],FLOOR),high=(PAN_X+REACH[1],REACH[1],CEILING),
+    jaw_max=JAW_MAX,speed=.30,yaw_speed=2.5,jaw_speed=.08,opening=2*JAW_MAX,
+    boxes=(PALM,*FIXED_FINGER,*MOVING_FINGER),home=(PAN_X+REACH[0],0.,CEILING-.003),
+    geometry=(REACH,PAN_REACH,LEAN,MOUNT,PAD,PIVOT,JAW_ARM,JOINT_SPEED))
