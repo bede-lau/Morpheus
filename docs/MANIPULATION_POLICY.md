@@ -44,9 +44,8 @@ A camera that is dark at the start may recover while the arm stays still. Two de
 stuck when the episode starts allows one 0.1 second interval. A picture that freezes while the hand is still or out of
 view is caught at the next movement in view.
 
-**Another robot** needs a `Rig` and one function that turns a `Setpoint` into its own command.
-`pipeline/training/policy_rig.py` is the G1 version. The trained scorer assumes a parallel jaw of similar size, so a
-different hand also needs new training data.
+**Another robot** needs a `Rig`, a bench and its own trained scorer. The SO-101 runs through this same interface:
+[results and differences](SO101_MANIPULATION.md), [how to add a robot](ADDING_A_ROBOT.md).
 
 **Verification is separate.** `LiftTelemetry` and `vision_verifier.manipulation_verdict` grade the finished episode.
 Neither was changed. `CameraRun`, the recorder in the same file, gained optional camera pose and backdrop arguments for
@@ -248,7 +247,7 @@ reported a success. It now issues none. The workshop went from 560 to none.
 - The policy cannot tell when recognition chose the wrong object. The verifier catches that afterwards.
 - A placement with full recognition passed its physics check in the app but only 1/3 unseen starts, so it was not saved.
 - The app preview does not draw the workshop. Its runs are listed, but the 3D view shows the kitchen.
-- The scorer fits this parallel jaw. Another hand needs its own `Rig` and new training data.
+- The scorer fits this parallel jaw. Unchanged, it lifted 71% on the SO-101. Trained on that arm's own grasps, 89%.
 - Everything here is simulation. Nothing has run on a real robot.
 
 ## Reproduce

@@ -96,3 +96,59 @@ budget, so the useful part is the arm's own practice.
 | Sponge | 8/8 | 8/8 | 7/8 |
 | Water bottle | 16/16 | 5/16 | 11/16 |
 | Tabletop / pantry | 34/36, 34/36 | 26/36, 25/36 | 34/36, 30/36 |
+
+**Full requests, from the text**, first 12 pilot scenes, adapted weights on the arm. Every request is counted:
+
+| | G1 | SO-101 |
+|---|---|---|
+| Requests for an object that is there | 36 | 36 |
+| Refused by recognition (ambiguous, absent) | 18 (12, 6) | 20 (10, 10) |
+| Wrong object chosen | 0 | 0 |
+| **Verified lift** | **18 (50%, 34–66%)** | **13 (36%, 22–52%)** |
+| Lift when recognition accepted | 18 of 18 | 13 of 16 |
+| Lift, then 3/3 unseen starts | 3 | 3 |
+| Tabletop / pantry | 10/18, 8/18 | 8/18, 5/18 |
+| Neighbour touched or moved | 0 | 0 |
+
+- **Recognition limits both robots.** It turns down about half of all requests, and most failed unseen starts are refusals too.
+- **Missing objects.** All 16 requests for something that was not there (6 toy car and 2 bottle per robot) were refused, and nothing moved.
+- **A flaw in this pilot split.** "Bottle" was also meant to be missing in 4 scenes that hold a water bottle. In all 4 such requests per robot,
+  recognition chose the water bottle. The verifier rejected any lift as the wrong identity. The held-out split has no such pair.
+
+## Failure cases
+
+| Seed | Request | Robot | What happened |
+|---|---|---|---|
+| 62500009 | fish, pantry | SO-101 | Slipped, then the fish was no longer found (`target_lost`) |
+| 62500009 | sponge, pantry | SO-101 | Slipped once near the edge of the reach, then no good grasp was left (`no_grasp`) |
+| 62500002 | water bottle, tabletop | SO-101 | No grasp: 12 cm tall, see below |
+| 62500005 | water bottle, pantry | SO-101 | Lifted, then 0/3 unseen starts: two `no_grasp`, one refusal |
+| 62500010 | apple, tabletop | both | Lifted, then 0/3 unseen starts, all refused by recognition |
+
+- **Tall objects are the arm's weak spot.** The water bottle accounts for 5 of its 8 failures with the correct target, and 4 of those are the same
+  near miss: the lowest grip that the palm allows is 2 to 10 mm above the highest one that leaves room for a 10.5 cm lift. Lifting 1 cm less
+  would allow them, but four bottles that do pass sag to 8.8–9.0 cm of lift, and the verifier needs 8. Nothing was changed.
+- Objects more than 31 cm from the pan axis are refused. 4 of the 72 pilot requests were centred out of reach.
+- An object that slips from the arm can roll out of view or out of reach.
+
+## The G1 is unchanged
+
+Every actuator command, body pose, phase and piece of evidence was hashed on `85ab628` and on this branch. **12 of 12 match byte for byte**:
+lifts on seeds 62000100 to 62000103, moves and lifts at both stations on 62000110 to 62000113, and the training examples of seeds 40000200
+to 40000203. `vision_verifier.py` and `semantic_evaluator.py` have no changes at all.
+
+## Bugs that only a second robot exposed
+
+Each has a regression test that fails on the old code.
+
+- **The hand moved sideways when it should go straight up** after a slip. On the G1 the two happened to be the same.
+- **Grasps were accepted that the arm could not leave.** It ran into its wrist's end stop and waited until time ran out.
+- **Every training grasp was labelled a failure.** Training sent a command once per five physics steps, so the arm's joint speed limit
+  slowed it to a fifth.
+
+## Limitations
+
+- Pilot size only: 72 requests with the target supplied and 48 full requests per robot, on development objects.
+- The gripper's friction and torque are assumed, not measured. Its torque is set to half of the servo's stall torque.
+- The app's viewer does not draw the arm yet. It shows the counter, the block and the objects.
+- Placing an object uses the same code but was not evaluated on the arm.
