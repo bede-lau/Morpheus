@@ -77,11 +77,17 @@ def test_two_objects_that_both_match_are_not_guessed_between(second):
 
 
 def test_a_copy_that_looks_the_same_counts_even_with_a_low_score_but_a_speck_does_not():
-    pixels = np.array([400,300,300])
+    pixels,sure = np.array([400,300,300]),np.ones(3)
     scores = np.array([8.,1.,1.])
-    assert ranking.copies(0,scores,np.array([1.,.9,.1]),pixels).tolist()==[1]
-    assert ranking.copies(0,scores,np.array([1.,.4,.1]),pixels).tolist()==[]
-    assert ranking.copies(0,np.array([8.,9.,1.]),np.array([1.,.9,.1]),np.array([400,20,300])).tolist()==[]
+    assert ranking.copies(0,scores,np.array([1.,.9,.1]),pixels,sure).tolist()==[1]
+    assert ranking.copies(0,scores,np.array([1.,.4,.1]),pixels,sure).tolist()==[]
+    assert ranking.copies(0,np.array([8.,9.,1.]),np.array([1.,.9,.1]),np.array([400,20,300]),sure).tolist()==[]
+
+
+def test_a_neighbour_that_another_name_explains_better_is_not_a_second_copy():
+    """A plain lemon also resembles an avocado a little. It must not block a clear avocado."""
+    index,evidence = choose("avocado",[{"request":9.},{"request":5.5,"lemon":10.}])
+    assert index==0 and evidence["copies"]==0
 
 
 def test_a_request_does_not_compete_with_its_own_name():

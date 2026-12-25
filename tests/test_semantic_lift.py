@@ -760,10 +760,10 @@ def test_real_cup_beside_a_plain_lemon_is_recognized(real_model,no_motion):
 
 
 def test_pantry_lift_uses_real_physics(real_model):
-    result = semantic_lift.discover("Pick up the cup",seed=60001002,layout="pantry",categories=("cup","lemon","avocado"))
-    assert result["success"], semantic_lift.qualification_evidence(result,seed=60001002)
+    result = semantic_lift.discover("Pick up the avocado",seed=60001010,layout="pantry",categories=("avocado","cup","fish"))
+    assert result["success"], semantic_lift.qualification_evidence(result,seed=60001010)
     evidence = result["evidence"]
-    assert evidence["identity_verified"] and evidence["selected_fixture_category"]=="cup"
+    assert evidence["identity_verified"] and evidence["selected_fixture_category"]=="avocado"
     assert evidence["lift_terminal_hold_s"]>=.56 and lift_replay_span(result["frames"])>=.5
     assert not evidence["distractor_contact"] and evidence["distractor_max_motion_m"]<.015
     held = semantic_lift.revalidate(result)

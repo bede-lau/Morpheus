@@ -28,6 +28,7 @@ COPY_PIXELS = 60
 COPY_SCORE = 5.                         # it matches the request by itself
 COPY_LIKENESS = (.60,.20)               # it looks like the chosen object and has this share of its pixels
 COPY_PARTIAL = (3.5,.35)                # it does both, less clearly
+COPY_CONFIDENCE = .30                   # unless it looks the same, no rival name may explain it much better
 ALONE_BONUS = 1.5                       # crops on plain grey score this much lower than crops in context
 # A saved skill's own picture may stand in for a weaker name match, but never for a missing one.
 REMEMBERED = (.90,.025)                 # similarity, and lead over every other proposal
@@ -118,12 +119,12 @@ def features(similarity, rival_similarity):
     return np.stack((similarity,similarity-rival_similarity.max(axis=1)),axis=1)
 
 
-def copies(best, scores, likeness, pixels):
+def copies(best, scores, likeness, pixels, confidence):
     """Other proposals that could also be the requested object."""
     large = pixels>=COPY_PIXELS
     alike = (likeness>=COPY_LIKENESS[0])&(pixels>=COPY_LIKENESS[1]*pixels[best])
     partial = (scores>=COPY_PARTIAL[0])&(likeness>=COPY_PARTIAL[1])
-    found = large&(alike|(scores>=COPY_SCORE)|partial)
+    found = large&(alike|((scores>=COPY_SCORE)|partial)&(confidence>=COPY_CONFIDENCE))
     found[best] = False
     return np.flatnonzero(found)
 
@@ -166,7 +167,7 @@ def decide(query, request, context, alone, pixels, fitted, *, modifier=None, mem
     unit = alone/np.maximum(np.linalg.norm(alone,axis=1,keepdims=True),1e-9)
     # The parked gripper's crop can contain the object, so a copy must also match on its own.
     own = np.minimum(similarity,100.*alone@request+ALONE_BONUS)
-    rest = copies(best,own,unit@unit[best],pixels)
+    rest = copies(best,own,unit@unit[best],pixels,confidence)
     evidence["copies"] = len(rest)
     return (None,"ambiguous",evidence) if len(rest) else (best,"selected",evidence)
 
