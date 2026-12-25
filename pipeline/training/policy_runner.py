@@ -28,12 +28,26 @@ def _issued(setpoint):
     return Command(tuple(setpoint.tool),setpoint.jaw,wrist_yaw=setpoint.yaw)
 
 
+def _in_view(setpoint, rig, calibration, margin=4):
+    """Whether part of the hand should show in the picture, from the command and the camera's calibration alone."""
+    grid = np.stack(np.meshgrid(*[(-1.,0.,1.)]*3),axis=-1).reshape(-1,3)
+    points = np.concatenate([np.add(center,grid*half) for center,half in rig.boxes])
+    c,s = np.cos(setpoint.yaw),np.sin(setpoint.yaw)
+    points = points@np.array(((c,s,0.),(-s,c,0.),(0.,0.,1.)))+setpoint.tool
+    pose = np.asarray(calibration["T_mount_camera"]).reshape(4,4)
+    x,y,z = ((points-pose[:3,3])@pose[:3,:3]).T
+    front = z>calibration["depth_min"]
+    z = np.where(front,z,1.)
+    u,v = x*calibration["fx"]/z+calibration["cx"],y*calibration["fy"]/z+calibration["cy"]
+    return bool(np.any(front&(u>=margin)&(u<calibration["width"]-margin)&(v>=margin)&(v<calibration["height"]-margin)))
+
+
 class _Eyes:
     """Camera access that validates every source frame, on both streams, before the policy could act on it."""
-    def __init__(self, camera):
-        self.camera = camera
+    def __init__(self, camera, rig):
+        self.camera,self.rig = camera,rig
         self.live = False       # a camera may only be dark before control starts
-        self.moves = 0          # commands so far that moved the hand
+        self.moves = 0          # commands so far that moved the hand where the camera should see it
         self.grips = False
         self.streams = {}       # last frame of each stream: source time, executor time, moves, change and pixels
         self.t = None
@@ -50,7 +64,7 @@ class _Eyes:
         if np.any(frame.depth) and np.all(frame.rgb==frame.rgb[0,0]):
             raise InvalidObservation("Camera color is blank.")
         change = 0. if last is None else float(np.max(np.abs(last[5]-frame.depth)))
-        # A stream can freeze while its clock runs. A moving hand always changes the picture. What a still hand
+        # A stream can freeze while its clock runs. A moving hand changes any picture it is in. What a still hand
         # holds creeps and comes to rest gradually.
         if (last is not None and change==0. and np.array_equal(last[4],frame.rgb)
                 and (self.moves>last[2] or self.grips and last[3]>SETTLED)):
@@ -59,7 +73,8 @@ class _Eyes:
 
     def frame(self, data, commands, step):
         before,now = commands[-2:]
-        self.moves += (now.tool,now.yaw,now.jaw)!=(before.tool,before.yaw,before.jaw)
+        self.moves += ((now.tool,now.yaw,now.jaw)!=(before.tool,before.yaw,before.jaw)
+                       and any(_in_view(at,self.rig,self.camera.calibration) for at in (before,now)))
         self.grips = now.jaw>0.
         self.camera.capture(data,[_issued(c) for c in commands[-6:]],step)
         return self._current()
@@ -93,7 +108,7 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
     data,_ = bench.reset()
     current = Setpoint(tuple(rig.home),0.,0.,"start")
     commands = [current]
-    eyes = _Eyes(camera)
+    eyes = _Eyes(camera,rig)
     frames,frame_steps = [],[]
     step = 0
     commanded = 0

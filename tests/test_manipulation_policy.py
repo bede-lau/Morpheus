@@ -141,10 +141,22 @@ class CameraFaultTests(unittest.TestCase):
                     self.assertEqual(len(steps),0)
                     self.assertFalse(result["success"])
 
+    def test_a_hand_out_of_view_does_not_make_the_picture_frozen(self):
+        """After a slip the hand draws back below the picture. It still counts as soon as it should show again."""
+        for info in STATIONS.values():
+            cal = calibration(pose=None if info.camera is None else mount(*info.camera))
+            seen = lambda x,z:policy_runner._in_view(Setpoint((x,0.,z),0.,0.),G1,cal)
+            self.assertTrue(all(seen(x,z) for x in (.45,.6,.7) for z in (-.1,0.,.1)))
+            self.assertTrue(seen(G1.home[0],G1.home[2]))
+        self.assertFalse(policy_runner._in_view(Setpoint((.14,.24,-.005),0.,0.),G1,calibration()))
+
     def test_a_view_that_comes_to_rest_is_not_called_frozen(self):
         home = Setpoint(G1.home,0.,0.)
         held,raised = replace(home,jaw=.05),replace(home,tool=(.4,.1,.2),jaw=.05)
+        below,lower = (replace(home,tool=(x,.24,-.005)) for x in (.158,.14))
         for before,now,changes,frozen in (
+                (below,lower,(.7,0.),False),            # the hand moves below the picture
+                (home,below,(.7,0.),True),              # the hand leaves the picture and nothing changes
                 (held,held,(1e-4,1e-6,0.,0.),False),    # an object settling in a still hand
                 (home,home,(.4,0.,0.),False),           # something covers the open, waiting hand
                 (held,held,(1e-4,0.),True),             # the creep of a held object ends at once
@@ -155,7 +167,7 @@ class CameraFaultTests(unittest.TestCase):
                 rgb = np.zeros((*SHAPE,3),np.uint8)
                 rgb[0] = 90
                 camera = SimpleNamespace(calibration=calibration(),capture=lambda *_:eyes.check(frame,frame))
-                eyes = policy_runner._Eyes(camera)
+                eyes = policy_runner._Eyes(camera,G1)
                 frame = Frame(rgb,depth,t,0,"policy")
                 eyes.check(frame,frame)
                 eyes.live = True
