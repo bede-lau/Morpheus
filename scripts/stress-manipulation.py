@@ -33,6 +33,21 @@ CASES = {
     "missing_object":"no_motion",
     "duplicate_object":"no_motion",
 }
+# Case: fault from vision_hooks, the phase it starts in and the stream it breaks. It then lasts to the end.
+CAMERA_FAULTS = {
+    "black_rgb_travel":("black_rgb","travel","both"),
+    "frozen_clock_travel":("zero_time","travel","both"),
+    "half_nan_depth_travel":("half_nan_depth","travel","both"),
+    "half_black_rgb_descend":("half_black_rgb","descend","tracking"),
+    "frozen_pixels_grasp":("frozen_pixels","grasp","both"),
+    "far_depth_lift":("far_depth","lift","tracking"),
+    "late_time_hold":("late_time","hold","tracking"),
+    "wrong_shape_hold":("wrong_shape","hold","both"),
+    "detail_black_rgb":("black_rgb","lift","detail"),
+    "detail_nan_depth":("half_nan_depth","hold","detail"),
+    "detail_repeated_time":("repeated_time","hold","detail"),
+}
+CASES.update(dict.fromkeys(CAMERA_FAULTS,"stop_at_once"))
 SCENES = [(82000000+i,("cup","lemon","avocado"),target) for i,target in enumerate(("cup","lemon","avocado","cup"))]
 
 
@@ -102,6 +117,10 @@ def run(job):
         return rgb,depth
 
     def hook(frame):
+        if broken is not None:
+            result = broken(frame)
+            state["fault_step"] = broken.at
+            return result
         rgb,depth = fault(frame.rgb,frame.depth)
         return replace(frame,rgb=rgb,depth=depth.astype(np.float32))
 
@@ -132,10 +151,15 @@ def run(job):
     from pipeline.training import semantic_lift as L
     from pipeline.training.kitchen_manipulation_physics import STATIONS, COUNTER
     from pipeline.training.vision_camera import calibration, mount
+    from pipeline.training.vision_hooks import CameraFault
     place = STATIONS[station]
     state["calibration"] = calibration(pose=None if place.camera is None else mount(*place.camera))
     state["surface"] = place.counter-.848
     state["counter"] = L.ControlCounter()
+    broken = None
+    if case in CAMERA_FAULTS:
+        kind,start,stream = CAMERA_FAULTS[case]
+        broken = CameraFault(kind,lambda:state.get("phase")==start,lambda:state["counter"].steps,stream=stream)
     S.scene = scene
     try:
         asked = "bottle opener" if case=="missing_object" else name
