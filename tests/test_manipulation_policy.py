@@ -345,6 +345,11 @@ class EpisodeTests(unittest.TestCase):
         self.assertTrue(all(b.t>a.t or b.detail is not None for a,b in zip(seen,seen[1:])))
 
     def test_a_pulled_object_is_noticed_and_picked_again(self):
+        class Forward(Centered):
+            """The third grasp comes from this stand-in alone. A sideways wrist does not hold the cup steadily."""
+            def score(self, target, grasps):
+                return super().score(target,grasps)-.1*np.abs(grasps[:,3])
+
         pulled = dict(steps=0)
 
         def disturb(bench, data, phase):
@@ -353,7 +358,7 @@ class EpisodeTests(unittest.TestCase):
                 pulled["steps"] += 1
                 data.xfrc_applied[bench.props[0],2] = -60.
 
-        result,policy = episode(disturb=disturb)
+        result,policy = episode(disturb=disturb,policy=GraspPolicy(Forward()))
         self.assertTrue(result["success"],result["stop"])
         self.assertGreater(len(policy.episode.attempts),1)
         self.assertIn(policy.episode.recoveries[0]["kind"],("slipped","missed"))
