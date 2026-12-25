@@ -8,6 +8,14 @@
   "missing": ["toy car", "bottle"],
   "held_starts": 0
  },
+ "pilot": {
+  "note": "Development objects in scenes that were not looked at before the pilot weights were compared.",
+  "first_seed": 62500000,
+  "repeats": 4,
+  "scenes": [["avocado", "lemon", "cup"], ["fish", "water bottle", "sponge"], ["apple", "water bottle", "lemon"]],
+  "missing": ["toy car", "bottle"],
+  "held_starts": 62900000
+ },
  "held_out": {
   "first_seed": 97000000,
   "repeats": 4,

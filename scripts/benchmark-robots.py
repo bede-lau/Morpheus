@@ -155,17 +155,20 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","held_out"),default="development")
+    parser.add_argument("--split",choices=("development","pilot","held_out"),default="development")
     parser.add_argument("--robots",nargs="+",default=["g1","so101"])
     parser.add_argument("--weights",nargs="+",default=["g1"],help="g1, own, or a weights file")
     parser.add_argument("--tracks",nargs="+",default=["given"])
     parser.add_argument("--workers",type=int,default=1)
     parser.add_argument("--limit",type=int)
+    parser.add_argument("--no-starts",action="store_true",help="Skip the three unseen starts after each lift")
     parser.add_argument("--out",type=Path,required=True)
     args = parser.parse_args()
     done = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     seen = {tuple(r[k] for k in KEY) for r in done}
-    todo = [j for j in jobs(args.split,args.robots,args.weights,args.tracks)][:args.limit]
+    todo = jobs(args.split,args.robots,args.weights,args.tracks)[:args.limit]
+    if args.no_starts:
+        todo = [dict(j,held=0) for j in todo]
     todo = [j for j in todo if tuple(j[k] for k in KEY) not in seen]
     with ProcessPoolExecutor(args.workers) as pool, args.out.open("a") as handle:
         for row in pool.map(run,todo):
