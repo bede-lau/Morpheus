@@ -469,6 +469,17 @@ class NeighbourTests(unittest.TestCase):
         self.assertLess(evidence["distractor_max_motion_m"],.002)
         self.assertTrue(result["success"],result["stop"])
 
+    def test_a_slightly_better_score_does_not_justify_a_high_grip(self):
+        """A grip near the narrow top of an avocado scored .05 more than one at its middle, and slid off in the hold."""
+        class High(Centered):
+            def score(self, target, grasps):
+                return super().score(target,grasps)+.05*(grasps[:,2]>grasps[:,2].max()-.001)
+
+        result,policy = episode(policy=GraspPolicy(High()))
+        self.assertTrue(result["success"],result["stop"])
+        levels = np.unique(np.round(grasp_model.candidates(policy.target,G1)[:,2],4))
+        self.assertLess(policy.plan[2],levels[-1]-.001)
+
     def test_a_neighbour_that_moved_stops_the_policy(self):
         """The object is pulled from the hand and a neighbour is pushed aside with it."""
         seen = dict(lifts=0,moved=False)

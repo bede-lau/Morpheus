@@ -83,7 +83,7 @@ class GraspPolicy:
         # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
         top = np.quantile(self.target.points[:,2],.97)
         high = np.maximum(0.,(rows[:,2]-self.target.support)/max(top-self.target.support,.01)-.45)
-        ranked = scores+room+self._familiarity(rows)-.2*high
+        ranked = scores+room+self._familiarity(rows)-.4*high
         # A finger that comes down on the object tips it. It then hangs loosely and can fall far from here.
         ranked -= .3*self._touches_palm(rows)+.3*(grasp_model.lands(rows,self.target,self.rig)>LANDS)
         centroid = np.median(self.target.points[:,:2],axis=0)
