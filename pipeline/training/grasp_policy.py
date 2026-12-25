@@ -465,7 +465,7 @@ class GraspPolicy:
                 if np.mean([(base[0]+i,base[1]+j) in seen for i,j in offsets])<.85:
                     continue
                 tool = np.array((*(self.plan[:2]+move),self.plan[2],self.plan[3]))
-                if np.any(tool[:3]<self.rig.low) or np.any(tool[:3]>self.rig.high):
+                if not self.rig.reaches(tool[None])[0]:
                     continue
                 if not grasp_model.clear(tool[None],self.target,self.rig,margin=BACK)[0]:
                     continue
