@@ -98,6 +98,25 @@ class RigContract:
             # The tool point lies between the two fingers.
             self.assertLess(np.mean(across[0])*np.mean(across[1]),0.)
 
+    def test_after_a_slip_the_hand_goes_straight_up_and_then_back(self):
+        from types import SimpleNamespace
+        from pipeline.training.grasp_policy import GraspPolicy
+
+        rig = self.robot.rig
+        for row in poses(rig,np.random.default_rng(5),25):
+            now = Setpoint(tuple(map(float,row[:3])),float(rig.wind(row)),0.)
+            clear = float(min(rig.high[2],row[2]+.10))
+            policy = SimpleNamespace(rig=rig,clear_height=clear,purpose="release",_look=lambda purpose:None,
+                                     _there=lambda *at:GraspPolicy._there(None,*at),_to=lambda *to:GraspPolicy._to(None,*to))
+            for _ in range(200):
+                goal = GraspPolicy._withdraw(policy,None,now)
+                if goal is None:
+                    break
+                if now.tool[2]<clear-.004:
+                    np.testing.assert_allclose(goal.tool[:2],now.tool[:2],atol=1e-9)
+                now = limit(rig,now,goal,DT)
+            self.assertIsNone(goal,"the hand never got back")
+
     def test_the_trainer_can_label_a_good_grasp(self):
         # The arm once moved at a fifth of its speed in training only, so every grasp was labelled a failure.
         from pipeline.training import train_grasp
