@@ -36,9 +36,11 @@ class Geometry(unittest.TestCase):
             middles = []
             for jaw in (0.,.02,.035):
                 self.put(tool,yaw,jaw)
-                a,b = self.tip(0),self.tip(1)
                 pan = -R.solve(tool,yaw,R.width(jaw))[0][0]
-                across = R._axes(pan,R.lean(math.hypot(tool[0]-R.PAN_X,tool[1])),yaw)[1]     # the jaw's own axis
+                tilt = R.lean(math.hypot(tool[0]-R.PAN_X,tool[1]))
+                level = -math.sin(yaw),math.cos(yaw)
+                across = np.array(R._hand(0.,0.,0.,pan,math.sin(tilt),math.cos(tilt),level,0.)[1])     # the jaw's own axis
+                a,b = self.tip(0),self.tip(1)
                 middles.append((a+b)@across/2)
                 self.assertLess(abs((b-a)@across-R.width(jaw)),.0025)
                 self.assertGreater((b-a)@across,0.)

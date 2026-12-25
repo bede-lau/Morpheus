@@ -52,7 +52,13 @@ MOVING_FINGER = (((0.,.0395,.0215),(.0095,.0100,.0100)),((0.,.0270,.0470),(.024,
 
 
 def lean(radius):
-    return math.radians(np.interp(radius,*LEAN))
+    if radius<=LEAN[0][0]:
+        return math.radians(LEAN[1][0])
+    for i in range(1,len(LEAN[0])):
+        if radius<=LEAN[0][i]:
+            part = (radius-LEAN[0][i-1])/(LEAN[0][i]-LEAN[0][i-1])
+            return math.radians(LEAN[1][i-1]+part*(LEAN[1][i]-LEAN[1][i-1]))
+    return math.radians(LEAN[1][-1])
 
 
 def gap(angle):
@@ -65,48 +71,50 @@ def jaw_angle(width):
     return float(np.clip(math.asin(np.clip(s,-1.,1.))-JAW_ZERO,LOW[5],HIGH[5]))
 
 
-def _axes(pan, tilt, yaw):
-    """Finger direction and jaw axis (fixed pad toward moving pad) for a pan, outward lean and tool yaw."""
-    out = np.array((math.cos(pan),math.sin(pan),0.))
-    down = np.array((0.,0.,-1.))
-    finger = math.sin(tilt)*out+math.cos(tilt)*down
-    level = np.array((-math.sin(yaw),math.cos(yaw),0.))
-    across = level-(level@finger)*finger
-    return finger,across/np.linalg.norm(across)
+def _hand(x, y, z, pan, sin_tilt, cos_tilt, level, offset):
+    """Finger direction, jaw axis and the position of the gripper body, all as plain numbers for speed."""
+    fx,fy,fz = sin_tilt*math.cos(pan),sin_tilt*math.sin(pan),-cos_tilt
+    along = level[0]*fx+level[1]*fy
+    ax,ay,az = level[0]-along*fx,level[1]-along*fy,-along*fz
+    size = math.sqrt(ax*ax+ay*ay+az*az)
+    ax,ay,az = ax/size,ay/size,az/size
+    return (fx,fy,fz),(ax,ay,az),(x-PAD*fx-offset*ax,y-PAD*fy-offset*ay,z-PAD*fz-offset*az)
 
 
 def solve(tool, yaw, width):
     """Joint angles that put the tool point at ``tool`` with the pads ``width`` apart, and how far they miss the limits.
 
     The hand is offset by half the gap, so the point between the pads stays put while the one moving jaw closes.
+    This runs on every physics step, so it uses no arrays until the end.
     """
-    x,y,z = tool[0]-PAN_X,tool[1],tool[2]
+    x,y,z,yaw = float(tool[0])-PAN_X,float(tool[1]),float(tool[2]),float(yaw)
     tilt = lean(math.hypot(x,y))
-    x,y = x-AHEAD*math.cos(yaw),y-AHEAD*math.sin(yaw)
+    s,c = math.sin(tilt),math.cos(tilt)
+    level = -math.sin(yaw),math.cos(yaw)
+    x,y = x-AHEAD*level[1],y+AHEAD*level[0]
     pan = math.atan2(y,x)
-    offset = FIXED+width/2
+    offset = FIXED+float(width)/2
     for _ in range(12):
-        finger,across = _axes(pan,tilt,yaw)
-        hand = np.array((x,y,z))-PAD*finger-offset*across
+        _,_,hand = _hand(x,y,z,pan,s,c,level,offset)
         turn = math.remainder(math.atan2(hand[1],hand[0])-pan,2*math.pi)
         pan += turn
         if abs(turn)<1e-9:
             break
-    finger,across = _axes(pan,tilt,yaw)
-    hand = np.array((x,y,z))-PAD*finger-offset*across
-    joint = hand-WRIST*finger
-    r,h = math.hypot(joint[0],joint[1])-SHOULDER[0],joint[2]-SHOULDER[1]
+    (fx,fy,fz),(ax,ay,az),hand = _hand(x,y,z,pan,s,c,level,offset)
+    r = math.hypot(hand[0]-WRIST*fx,hand[1]-WRIST*fy)-SHOULDER[0]
+    h = hand[2]-WRIST*fz-SHOULDER[1]
     reach = math.hypot(r,h)
-    c = (UPPER**2+reach**2-FORE**2)/(2*UPPER*max(reach,1e-9))
-    upper = math.atan2(h,r)+math.acos(np.clip(c,-1.,1.))
+    bend = (UPPER**2+reach**2-FORE**2)/(2*UPPER*max(reach,1e-9))
+    upper = math.atan2(h,r)+math.acos(min(1.,max(-1.,bend)))
     fore = math.atan2(h-UPPER*math.sin(upper),r-UPPER*math.cos(upper))
     lift = UPPER_ZERO-upper
     elbow = FORE_ZERO-fore-lift
     flex = math.pi/2-tilt-lift-elbow
     # At zero roll the jaw opens away from the arm, in the arm's own plane.
-    ahead = np.array((math.cos(tilt)*math.cos(pan),math.cos(tilt)*math.sin(pan),math.sin(tilt)))
-    roll = math.atan2(float(np.cross(across,ahead)@finger),float(ahead@across))+ROLL_ZERO
-    return np.array((-pan,lift,elbow,flex,roll)),abs(c)-1.
+    bx,by,bz = c*math.cos(pan),c*math.sin(pan),s
+    turned = (ay*bz-az*by)*fx+(az*bx-ax*bz)*fy+(ax*by-ay*bx)*fz
+    roll = math.atan2(turned,bx*ax+by*ay+bz*az)+ROLL_ZERO
+    return np.array((-pan,lift,elbow,flex,roll)),abs(bend)-1.
 
 
 def within(joints):

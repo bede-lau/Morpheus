@@ -237,10 +237,9 @@ class So101Bench:
 
         The hand is centred with the measured jaw angle. When an object stops the jaw, the hand stops shifting too.
         """
-        goal = self.signals(target)
         measured = gap(float(data.qpos[self.q[5]]))
-        joints,_ = solve(target[:3],target[4],float(np.clip(measured,0.,2*JAW_MAX)))
-        goal[:5] = np.clip(joints,LOW[:5],HIGH[:5])
+        joints,_ = solve(target[:3],target[4],min(2*JAW_MAX,max(0.,measured)))
+        goal = np.clip((*joints,jaw_angle(width(target[3]))),LOW,HIGH)
         now = data.ctrl[self.ctrl]
         data.ctrl[self.ctrl] = now+np.clip(goal-now,-JOINT_SPEED*self.dt,JOINT_SPEED*self.dt)
 
