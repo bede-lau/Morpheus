@@ -53,6 +53,8 @@ def candidates(target, rig):
     lower,upper = np.quantile(points[:,:2],(.03,.97),axis=0)
     center = (lower+upper)/2
     levels = {round(max(target.support+.017*k,min(top-.004*k,target.support+f*height)),4) for f in (.33,.5,.68)}
+    if math.isfinite(rig.depth):        # a hand that reaches down over an object is stopped by its own palm
+        levels = {round(max(z,top-rig.depth),4) for z in levels}
     rows = []
     for yaw in YAWS:
         along = np.array((math.cos(yaw),math.sin(yaw)))
@@ -62,7 +64,7 @@ def candidates(target, rig):
                 xy = center+k*u*along+k*v*across
                 rows.extend((*xy,z,yaw) for z in levels)
     rows = np.array(rows)
-    return rows[np.all((rows[:,:3]>=rig.low)&(rows[:,:3]<=rig.high),axis=1)]
+    return rows[rig.reaches(rows)]
 
 
 def clear(grasps, target, rig, *, margin=.006, climb=.16):
@@ -72,7 +74,7 @@ def clear(grasps, target, rig, *, margin=.006, climb=.16):
         return ok
     for i,g in enumerate(grasps):
         p = frame(target.clutter,g)
-        for center,half in rig.boxes:
+        for center,half in rig.hand(g[:3],g[3]):
             low,high = np.subtract(center,half)-margin,np.add(center,half)+margin
             if np.any((p[:,0]>low[0])&(p[:,0]<high[0])&(p[:,1]>low[1])&(p[:,1]<high[1])
                       &(p[:,2]>low[2])&(p[:,2]<high[2]+climb)):
@@ -87,7 +89,7 @@ def lands(grasps, target, rig):
     result = np.zeros(len(grasps))
     for i,g in enumerate(grasps):
         p = frame(points,g)
-        for center,half in rig.boxes[1:]:
+        for center,half in rig.hand(g[:3],g[3])[1:]:
             result[i] += np.mean(np.all(np.abs(p[:,:2]-center[:2])<half[:2],axis=1)&(p[:,2]>center[2]-half[2]))
     return result
 

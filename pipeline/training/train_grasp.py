@@ -39,6 +39,7 @@ class Robot:
     arrange: Callable
     volume: str = "manipulation"
     size: float = 1.
+    carry: Callable = lambda x,y: (x,y+.05)     # where a held object is carried to in a labelled grasp
 
 
 def g1():
@@ -57,7 +58,18 @@ def g1():
                  lambda bench:HeadCamera(bench.model,kitchen=False,manipulating=True,scale=4),command,to_base,arrange)
 
 
-ROBOTS = {"g1":g1}
+def so101():
+    from . import so101_bench as arm
+    from .so101_rig import SO101
+    from .vision_camera import HeadCamera
+
+    return Robot(SO101,lambda items:arm.So101Bench(dict(semantic_objects=items)),
+                 lambda bench:HeadCamera(bench.model,manipulating=True,visuals=bench.skin_visuals,scale=4,
+                                         pose=arm.camera_pose(bench.place)),
+                 arm.So101Bench.command,arm.to_base,arm.arrange,"so101",SO101.opening/grasp_model.OPENING,arm.carry)
+
+
+ROBOTS = {"g1":g1,"so101":so101}
 
 
 def shape(rng, rounded=0.):
@@ -118,10 +130,10 @@ def _touch(bench, data, target, wrench):
             if prop is None:
                 continue
             if prop!=target:
-                hit |= other in bench.jaws or other==bench.palm
-            elif other in bench.jaws:
+                hit |= other in bench.sides or other in bench.body_geoms
+            elif other in bench.sides:
                 mj.mj_contactForce(bench.model,data,k,wrench)
-                force[bench.jaws.index(other)] += max(0.,float(wrench[0]))
+                force[bench.sides[other]] += max(0.,float(wrench[0]))
             else:
                 supported = True
     return force,supported,hit
@@ -140,6 +152,9 @@ def rollout(bench, grasp, target, rng, robot):
     x,y,z,yaw = map(float,np.asarray(grasp)+rng.normal(0,(.0025*k,.0025*k,.0015*k,.02)))
     data,_ = bench.reset()
     now = command(Setpoint((x,y,z+.10),yaw,0.))
+    if not robot.rig.mirrored:
+        yaw = robot.rig.wind((x,y,z,yaw))
+        now = command(Setpoint((x,y,z+.10),yaw,0.))
     data.qpos[bench.q] = bench.signals(now)
     data.ctrl[bench.ctrl] = bench.signals(now)
     mj.mj_forward(bench.model,data)
@@ -148,12 +163,13 @@ def rollout(bench, grasp, target, rng, robot):
     wrench = np.empty(6)
     gripped = None
     chunk = 5
+    lift,aside = .13 if robot.rig.mirrored else robot.rig.rise,robot.carry(x,y)
     for goal,ticks in ((Setpoint((x,y,z),yaw,0.),60),(Setpoint((x,y,z),yaw,shut),85),
-                       (Setpoint((x,y,z+.13),yaw,shut),110),(Setpoint((x,y+.05,z+.13),yaw,shut),50),
-                       (Setpoint((x,y+.05,z+.13),yaw,shut),190)):
+                       (Setpoint((x,y,z+lift),yaw,shut),110),(Setpoint((*aside,z+lift),yaw,shut),50),
+                       (Setpoint((*aside,z+lift),yaw,shut),190)):
         finish = command(goal)
         for i in range(chunk,ticks+1,chunk):
-            data.ctrl[bench.ctrl] = bench.signals(now+(finish-now)*i/ticks)
+            bench.drive(data,now+(finish-now)*i/ticks)
             mj.mj_step(bench.model,data,chunk)
             _,_,hit = _touch(bench,data,target,wrench)
             if hit or data.warning.number.any():
@@ -263,7 +279,7 @@ def generate(count, workers, out, first=SEEDS, miner=None, robot="g1"):
     return data
 
 
-def fit(data, *, members=3, epochs=14, seed=0):
+def fit(data, *, members=3, epochs=14, seed=0, mirrored=True):
     import torch
     from torch.nn import functional as F
 
@@ -287,7 +303,7 @@ def fit(data, *, members=3, epochs=14, seed=0):
             for k in range(0,len(order),256):
                 at = order[k:k+256]
                 m,s,y = M[at].to(device).float()*scale,S[at].to(device),Y[at].to(device)
-                if rng.random()<.5:
+                if mirrored and rng.random()<.5:
                     m = m.flip(3)      # the jaws are symmetric
                 loss = F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02)
                 optimizer.zero_grad()
@@ -345,12 +361,12 @@ def main():
     first,final = args.data/"round-1.pt",grasp_model.path(rig)
     data = _round(args.data/"grasp-data-1.npz",args.scenes,args.workers,SEEDS,None,args.robot)
     if not first.is_file():
-        grasp_model.save(*fit(data),first,rig)
+        grasp_model.save(*fit(data,mirrored=rig.mirrored),first,rig)
     if args.mined:
         more = _round(args.data/"grasp-data-2.npz",args.mined,args.workers,SEEDS+args.scenes,first,args.robot)
         data = [np.concatenate(pair) for pair in zip(data,more)]
         del more
-    states,report = fit(data)
+    states,report = fit(data,mirrored=rig.mirrored)
     # Networks from both rounds disagree in useful ways, so the final scorer keeps them all.
     states = grasp_model.load(first).states()+states
     report.update(members=len(states),scenes=args.scenes,mined=args.mined,first_seed=SEEDS)
