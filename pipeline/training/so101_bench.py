@@ -11,6 +11,7 @@ import mujoco as mj
 import numpy as np
 
 from .kitchen_manipulation_physics import BASE as FACING_BASE, STATIONS, _geom, add_props, prop_visuals
+from .grasp_model import ModelMissing
 from .prepare import ASSETS
 from .semantic_evaluator import LiftTelemetry
 from .so101_rig import (
@@ -28,8 +29,8 @@ HOUSING = {"fixed_jaw_box1","fixed_jaw_box2","moving_jaw_box1"}     # solids on 
 CELL = .006                 # m, detail kept in the meshes that the camera sees
 
 
-class MissingArm(ValueError):
-    pass
+class MissingArm(ModelMissing):
+    """The arm's pinned model is not installed."""
 
 
 def to_base(xyz, surface=STATIONS["kitchen"].counter):

@@ -105,9 +105,14 @@ def run(job):
         traceback.print_exc()
         return dict(job,success=False,failure_code="error",reason=repr(exc),seconds=round(time.time()-start,1))
     evidence = result.get("evidence") or {}
+    # For the report only: whether the requested object's body origin lies within the rig's reach.
+    from pipeline.training import semantic_scene
+    items = getattr(semantic_scene,"_plain_scene",semantic_scene.scene)(job["seed"],categories=job["categories"],layout=job["layout"])
+    at = next((robot.to_base((*i["xy"],0.)) for i in items if i["category"]==job["request"]),None)
+    in_reach = at is not None and bool(math.dist(robot.rig.nearest((*at[:2],robot.rig.low[2]))[:2],at[:2])<.001)
     selected = evidence.get("selected_fixture_category")
     path = json.dumps([result["attempts"],result["recoveries"],evidence],sort_keys=True,default=float)
-    return dict(job,success=bool(result["success"]),failure_code=result["failure_code"],reason=result["reason"],
+    return dict(job,in_reach=in_reach,success=bool(result["success"]),failure_code=result["failure_code"],reason=result["reason"],
                 steps=result["commanded_control_steps"],seconds=round(time.time()-start,1),selected=selected,
                 wrong_object=bool(selected is not None and selected!=job["request"]),
                 touched=bool(evidence.get("distractor_contact")),moved=evidence.get("distractor_max_motion_m"),
@@ -136,6 +141,7 @@ def summarize(rows):
         out["/".join(key)] = dict(
             requests=len(real),refused_by_recognition=len(real)-len(chosen),selected_correctly=len(right),
             wrong_object=len(chosen)-len(right),lifted=len(ok),interval=wilson(len(ok),len(real)),
+            lifted_when_in_reach=[sum(r["success"] for r in real if r.get("in_reach")),sum(bool(r.get("in_reach")) for r in real)],
             lifted_when_selected=[len(ok),len(right)],
             three_of_three=sum(r.get("starts")==[3,3] for r in ok),
             missing_requests=len(missing),missing_refused_without_motion=sum(r["failure_code"] in REFUSALS and not r["steps"] for r in missing),
