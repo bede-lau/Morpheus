@@ -12,7 +12,7 @@ from .policy_interface import Done, Episode, Look, Setpoint, Stop
 from .policy_perception import clusters, make_target, seen_past, visibility, without_hand
 from .semantic_perception import discover_candidates, point_image
 
-VERSION = 1
+VERSION = 2
 ATTEMPTS = 4
 MIN_SCORE = .08
 GONE = .22              # share of the remembered surface the camera now sees past
