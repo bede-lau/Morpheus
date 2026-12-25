@@ -406,9 +406,10 @@ class DiscoveryJobs:
     def _vision(self, run, result, *, check, set_progress, control_counter):
         """One closed-loop episode, three unseen starts, then a saved skill. Physics grades each of them."""
         task,library = run["task"],self.storage/vision_manipulation.LIBRARY_NAME
-        scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],robot=run["robot"],
+        robot = run.get("robot","g1")
+        scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],robot=robot,
                      prop_revision=run.get("prop_revision"),check=check,control_counter=control_counter)
-        skill = vision_manipulation.load_skill(library,task,run["robot"])
+        skill = vision_manipulation.load_skill(library,task,robot)
         source = "vision_policy" if skill is None else "saved_policy"
 
         def attempt(saved):

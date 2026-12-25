@@ -314,7 +314,7 @@ def _key(task, robot="g1"):
     return json.dumps(parsed if robot=="g1" else (*parsed,robot),separators=(",",":"))
 
 
-SAVED = ("task","seed","layout","categories","station","robot","provenance","grasp_memory","visual_reference")
+SAVED = ("task","seed","layout","categories","station","provenance","grasp_memory","visual_reference")
 
 
 def load_skill(path, task, robot="g1"):
@@ -334,18 +334,19 @@ def save_skill(path, skill, held, *, check=None, control_counter=None):
     """Save only a verified lift or carry that passed every held start and passes once more from its saved form."""
     if not skill.get("success") or held["total"]<3 or held["passed"]!=held["total"]:
         raise ValueError("Only skills that pass every held start can be saved.")
-    entry = {k:skill[k] for k in SAVED}
+    robot = skill.get("robot","g1")     # results from before there was a choice are the G1's
+    entry = dict({k:skill[k] for k in SAVED},robot=robot)
     for key in ("visual_reference_evidence","prop_revisions"):
         if key in skill:
             entry[key] = skill[key]
     entry = json.loads(json.dumps(entry,allow_nan=False))
     replay = run(entry["task"],seed=entry["seed"],layout=entry["layout"],categories=entry["categories"],station=entry["station"],
-                 robot=entry["robot"],prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter)
+                 robot=robot,prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter)
     if not replay["success"]:
         raise ReplayFailed(_case(replay,None))
     path = Path(path)
     entries = _library(path)
-    key = _key(skill["task"],skill["robot"])
+    key = _key(skill["task"],robot)
     entries.pop(key,None)
     entries[key] = entry
     while len(entries)>64:
