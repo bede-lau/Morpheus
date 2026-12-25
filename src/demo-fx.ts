@@ -9,7 +9,7 @@ export const easeOutCubic=(t:number)=>1-Math.pow(1-clamp01(t),3);
 export const easeInOutCubic=(t:number)=>{t=clamp01(t);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2};
 export const backOut=(t:number)=>{t=clamp01(t);const c1=1.9,c3=c1+1;return 1+c3*Math.pow(t-1,3)+c1*Math.pow(t-1,2)};
 export const progress=(t:number,start:number,duration:number)=>clamp01((t-start)/duration);
-export const GREEN=0x1747f0, AMBER=0xf0a429, INK=0x111111;
+export const GREEN=0x8f6396, AMBER=0xf0a429, INK=0x111111;
 
 function attachEdit(splat:SplatMesh,edit:SplatEdit){splat.edits=[...(splat.edits??[]),edit];splat.updateVersion()}
 function detachEdit(splat:SplatMesh,edit:SplatEdit){splat.edits=(splat.edits??[]).filter(e=>e!==edit);splat.updateVersion()}

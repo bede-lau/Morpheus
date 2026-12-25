@@ -22,13 +22,13 @@
 .verdict-steps li{display:grid;grid-template-columns:22px 1fr;gap:10px}
 .verdict-steps b{display:block;font-weight:600}
 .verdict-steps small{font-size:13px;color:var(--sub);line-height:1.4}
-.step-mark{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#dedfda;color:var(--ink)}
+.step-mark{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#e3deda;color:var(--ink)}
 .done .step-mark{background:var(--ok);color:#fff}.failed .step-mark{background:var(--bad);color:#fff}
 .app .ws-notes{right:auto;max-width:min(420px,calc(100% - 60px))}
 .app .replay-caption{display:grid;line-height:1.25;font-size:14px}
 .pov-frame{position:absolute;z-index:3;cursor:grab;touch-action:none;user-select:none;border:3px solid #fff;border-radius:6px;box-shadow:var(--lift)}
 .pov-frame.move{cursor:grabbing}.pov-frame.resize,.pov-resize{cursor:nwse-resize}
-.pov-resize{position:absolute;left:-6px;top:-6px;width:18px;height:18px;border:solid var(--tape);border-width:5px 0 0 5px}
+.pov-resize{position:absolute;left:-6px;top:-6px;width:18px;height:18px;border:solid var(--tape);border-width:3px 0 0 3px}
 .pov-label{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:5px;background:#fffffff2;font-size:13px;font-weight:600}
 .pov-buttons{position:absolute;right:6px;top:6px;display:flex;gap:4px}
 .app .stage .pov-buttons .icon{width:32px;min-height:32px;box-shadow:none}
@@ -36,7 +36,7 @@
 .dialog .facts+.ws-intro{margin-top:18px}
 .dialog .facts{margin:0;font-size:15px}.dialog .facts>div{display:flex;justify-content:space-between;gap:20px;padding:9px 0;border-top:1px solid var(--line)}.dialog .facts dt{color:var(--sub)}.dialog .facts dd{margin:0;font-weight:600}
 .dialog .check{display:flex;gap:10px;align-items:center;min-height:36px}.dialog [type=checkbox]{width:19px;height:19px;accent-color:var(--tape)}
-.dialog .badge{display:inline-flex;padding:2px 8px;border-radius:5px;background:#e8e8e4;font-size:13px;font-weight:600}
+.dialog .badge{display:inline-flex;padding:2px 8px;border-radius:5px;background:#edeae7;font-size:13px;font-weight:600}
 .dialog .badge[data-tone=ok]{background:var(--ok-soft);color:var(--ok)}.dialog .badge[data-tone=warn]{background:var(--warn-soft);color:var(--warn)}.dialog .badge[data-tone=bad]{background:var(--bad-soft);color:var(--bad)}
 .comparison-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
 .comparison-card{display:grid;align-content:start;justify-items:start;gap:10px}

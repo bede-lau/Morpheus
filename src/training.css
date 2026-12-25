@@ -15,7 +15,7 @@
 .app .room-items{gap:10px}
 .app .room-items .chips button{text-transform:none}
 .room-key span{margin-right:14px}
-.room-key span::before{content:'';display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:2px;background:#535863;vertical-align:-1px}
+.room-key span::before{content:'';display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:2px;background:#5f575d;vertical-align:-1px}
 .room-key span:nth-child(2)::before{background:#f5c778}
 .room-key span:nth-child(3)::before{background:var(--tape);border-radius:50%}
 .skill-chart{margin:0}.skill-chart svg{display:block;width:100%;height:56px}

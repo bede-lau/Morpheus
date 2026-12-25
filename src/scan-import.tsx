@@ -169,13 +169,13 @@ function FloorPlan({ result, disabled, confirmed, setConfirmed, submit }: {
         place(a + dx * step, b + dy * step);
       }}>
       <rect x={x} y={-ymax} width={width} height={height} fill="#fff"/>
-      {[room.unknown, room.obstacles].map((rects, i) => <g key={i} fill={i ? '#535863' : '#f5c778'}>
+      {[room.unknown, room.obstacles].map((rects, i) => <g key={i} fill={i ? '#5f575d' : '#f5c778'}>
         {rects.map(([a,b,c,d], j) => <rect key={j} x={a} y={-d} width={c-a} height={d-b}/>)}
       </g>)}
       {pins.map(({ name, xy }, i) => xy && <g key={i} transform={`translate(${xy[0]} ${-xy[1]})`}>
         <title>{name}</title>
-        <circle r={radius * (i > 1 ? 1.4 : 1)} fill={i === 0 ? '#ff5436' : i === 1 ? 'white' : '#1747f0'}
-          stroke={i === 1 ? '#1747f0' : 'white'} strokeWidth={radius * (i === 1 ? .48 : .2)}/>
+        <circle r={radius * (i > 1 ? 1.4 : 1)} fill={i === 0 ? '#e0603f' : i === 1 ? 'white' : 'var(--tape)'}
+          stroke={i === 1 ? 'var(--tape)' : 'white'} strokeWidth={radius * (i === 1 ? .48 : .2)}/>
         {i > 1 && <text y={radius * .63} fontSize={radius * 1.85} textAnchor="middle" fill="white">{i - 1}</text>}
       </g>)}
     </svg>

@@ -333,7 +333,7 @@ export default function Training() {
                 <li key={i} className={ok?'passed':'failed'}>{ok?<Check size={13} aria-label="Placed"/>:<X size={13} aria-label="Missed"/>}Held-out start {i+1}</li>)}</ul>}
               {status==='failed'&&skillData.reason&&<p role="alert">{skillData.reason}</p>}
               {series&&<figure className="skill-chart"><svg viewBox="0 0 220 44" preserveAspectRatio="none" role="img" aria-label={`${curveName[series.key]??series.key} per trial`}>
-                <polyline fill="none" stroke="#1747f0" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" points={series.values.length>1?series.values.map((v,i)=>
+                <polyline fill="none" stroke="var(--tape)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" points={series.values.length>1?series.values.map((v,i)=>
                   `${(i/(series.values.length-1)*220).toFixed(1)},${(40-(v-Math.min(...series.values))/(Math.max(...series.values)-Math.min(...series.values)||1)*36).toFixed(1)}`).join(' '):'0,40 220,40'}/>
               </svg><figcaption className="hint">{curveName[series.key]??series.key} per trial · latest {series.values.at(-1)!.toFixed(3)}</figcaption></figure>}
               <dl className="facts skill-metrics">{Object.entries(skillData.metrics??{}).map(shown).filter((row):row is [string,string]=>!!row).slice(0,8).map(([name,text])=>

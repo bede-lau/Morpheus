@@ -37,7 +37,7 @@ export function Shell({ section, page, title, next, className, children }: {
       <div className="bar-main">
         <a href="/" aria-label="Morpheus home"><Brand/></a>
         <nav aria-label="Main" style={{ display: 'contents' }}><ol className="route">{sections.map(s => <li key={s.id}>
-          <a href={s.pages[0].href} className={s.id === section ? 'tape' : undefined} aria-current={s.id === section ? 'true' : undefined}>{s.label}</a></li>)}</ol></nav>
+          <a href={s.pages[0].href} aria-current={s.id === section ? 'true' : undefined}>{s.label}</a></li>)}</ol></nav>
       </div>
       {here && <div className="bar-sub">
         <nav aria-label={here.label + ' pages'} style={{ minWidth: 0 }}><ul>{here.pages.map(p => <li key={p.id}>

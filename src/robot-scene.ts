@@ -55,7 +55,7 @@ export class RobotScene {
   }
   constructor(private viewer:RoomViewer){
     this.root.add(this.route,this.reach,this.robot);viewer.scene.add(this.root);
-    viewer.scene.background=new THREE.Color('#e4e4df');
+    viewer.scene.background=new THREE.Color('#e8e4e1');
     viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false);
     this.setReplay(this.replay);
     if(import.meta.env?.DEV&&typeof window!=='undefined')(window as unknown as {__robotScene?:RobotScene}).__robotScene=this; // dev-only hook for browser checks
