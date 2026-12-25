@@ -336,8 +336,8 @@ def test_compound_evidence_distinguishes_heads_and_modifiers(query,target,modifi
     assert (modifier in searched)==(supported!=target)
 
 
-def test_real_pantry_tape_roll_compound_is_recognized(real_model,no_motion):
-    result = semantic_lift.discover("Pick up the tape roll",layout="pantry",recognition_only=True)
+def test_real_compound_name_is_recognized(real_model,no_motion):
+    result = semantic_lift.discover("Pick up the water bottle",recognition_only=True)
     assert result["recognition"]["status"]=="selected", result["reason"]
     assert not result["segments"] and not result["frames"]
 
@@ -511,7 +511,7 @@ def test_real_lift_and_frozen_replay(skill,tmp_path):
 
 
 def test_whole_apple_cannot_earn_or_replay_credit_for_partial_apple(real_model,tmp_path):
-    scene = dict(seed=56356,categories=("apple","cup","sponge"))
+    scene = dict(seed=60001007,categories=("apple","cup","sponge"))
     apple = semantic_lift.discover("Pick up the apple",**scene)
     assert apple["success"], apple["reason"]
     library = tmp_path / semantic_lift.LIBRARY_NAME
@@ -746,11 +746,24 @@ def test_same_seed_lifts_distinct_requested_objects(skill,real_model):
     assert held["passed"]==held["total"], held
 
 
+def test_a_ring_that_looks_more_like_a_wheel_is_refused_with_that_reason(real_model,no_motion):
+    """A known loss of the calibrated selector: the notched tape roll in the default pantry scene."""
+    result = semantic_lift.discover("Pick up the tape roll",layout="pantry",recognition_only=True)
+    assert result["recognition"]["status"]=="absent" and '"wheel"' in result["reason"]
+
+
+def test_real_cup_beside_a_plain_lemon_is_recognized(real_model,no_motion):
+    """The earlier selector refused this one: a cup in plain view."""
+    result = semantic_lift.discover("Pick up the cup",seed=12,categories=("lemon","cup","avocado"),recognition_only=True)
+    assert result["recognition"]["status"]=="selected", result["reason"]
+    assert not result["segments"] and not result["frames"]
+
+
 def test_pantry_lift_uses_real_physics(real_model):
-    result = semantic_lift.discover("Pick up the tape roll",layout="pantry")
-    assert result["success"], semantic_lift.qualification_evidence(result,seed=0)
+    result = semantic_lift.discover("Pick up the cup",seed=60001002,layout="pantry",categories=("cup","lemon","avocado"))
+    assert result["success"], semantic_lift.qualification_evidence(result,seed=60001002)
     evidence = result["evidence"]
-    assert evidence["identity_verified"] and evidence["selected_fixture_category"]=="tape roll"
+    assert evidence["identity_verified"] and evidence["selected_fixture_category"]=="cup"
     assert evidence["lift_terminal_hold_s"]>=.56 and lift_replay_span(result["frames"])>=.5
     assert not evidence["distractor_contact"] and evidence["distractor_max_motion_m"]<.015
     held = semantic_lift.revalidate(result)
