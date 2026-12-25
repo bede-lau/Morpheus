@@ -354,6 +354,21 @@ class NeighbourTests(unittest.TestCase):
         self.assertEqual(result["stop"].code,"neighbour_moved")
         self.assertEqual(len(policy.episode.attempts),1)
 
+    def test_room_is_left_for_the_unseen_back_of_a_neighbour(self):
+        class Eager:
+            def score(self, target, grasps):
+                return np.where((np.abs(grasps[:,3])<.01)&(grasps[:,0]<.6),.95,.3)
+
+        side = np.linspace(-.02,.02,12)
+        block = np.stack(np.meshgrid(side,side,np.linspace(-.17,-.13,5)),axis=-1).reshape(-1,3)+(.6,0.,0.)
+        policy = GraspPolicy(Eager())
+        for gap,forward in ((.010,False),(.040,True)):          # from the visible neighbour to the palm
+            edge = .6-.002-.067-.013-gap
+            wall = np.stack(np.meshgrid((edge,edge-.01),np.linspace(-.08,.08,30),(-.15,-.14)),axis=-1).reshape(-1,3)
+            policy.reset(Target(block,-.18,(.6,0,-.15),wall,np.empty((0,3))),G1)
+            self.assertIsNone(policy._replan())
+            self.assertEqual(policy.score>.9,forward,(gap,policy.plan))
+
     def test_a_finger_does_not_come_down_on_the_target(self):
         line = np.stack((np.zeros(200),np.linspace(-.06,.06,200),np.full(200,.03)),axis=1)
         target = Target(line,0.,(0,0,0),np.empty((0,3)),np.empty((0,3)))

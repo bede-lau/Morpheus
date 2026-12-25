@@ -22,6 +22,7 @@ RISE = .125
 CHECK_RISE = .075
 MASK = .020
 HOLD_FRAMES = 16
+UNSEEN = .016           # how far the back of a neighbour can reach past its visible points
 LANDS = .02             # share of the visible target under a finger that counts as landing on it
 LOOSE = .7              # share of the target missing from where a firm hold would carry it
 NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now sees past
@@ -73,12 +74,11 @@ class GraspPolicy:
     def _replan(self):
         rows = grasp_model.candidates(self.target,self.rig)
         for safe in (grasp_model.clear,grasp_model.squeezes_clear):
-            rows = rows[safe(rows,self.target,self.rig)] if len(rows) else rows
+            rows = rows[safe(rows,self.target,self.rig,margin=UNSEEN)] if len(rows) else rows
         if not len(rows):
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
         scores = self.model.score(self.target,rows)
-        # Unseen backs of neighbours can stick out past what the camera shows, so prefer room to spare.
-        room = sum(.05*grasp_model.clear(rows,self.target,self.rig,margin=m) for m in (.016,.030))
+        room = .05*grasp_model.clear(rows,self.target,self.rig,margin=.030)
         # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
         top = np.quantile(self.target.points[:,2],.97)
         high = np.maximum(0.,(rows[:,2]-self.target.support)/max(top-self.target.support,.01)-.45)
@@ -455,7 +455,7 @@ class GraspPolicy:
                 tool = np.array((*(self.plan[:2]+move),self.plan[2],self.plan[3]))
                 if np.any(tool[:3]<self.rig.low) or np.any(tool[:3]>self.rig.high):
                     continue
-                if not grasp_model.clear(tool[None],self.target,self.rig,margin=.016)[0]:
+                if not grasp_model.clear(tool[None],self.target,self.rig,margin=UNSEEN)[0]:
                     continue
                 cost = step+.6*abs(side)+4*max(0.,PLACE_GOOD-step)     # a little further is safer than just enough
                 if best is None or cost<best[0]:
