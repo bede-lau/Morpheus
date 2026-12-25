@@ -111,6 +111,12 @@ class CameraFaultTests(unittest.TestCase):
                 with self.subTest(station=station,fault=fault):
                     self.assert_stopped(*self.broken(fault,"travel",station=station))
 
+    def test_a_healthy_camera_still_places_at_both_stations(self):
+        for station in STATIONS:
+            with self.subTest(station=station):
+                result,_ = episode(place="right",station=station)
+                self.assertTrue(V.placement_verdict(result,"right",.005)[0],result["stop"])
+
     def test_every_fault_on_either_stream_stops_the_arm(self):
         # The policy looks in detail after a lift, after a hold and after letting go.
         looks = ("lift","hold","retreat")
@@ -147,6 +153,7 @@ class CameraFaultTests(unittest.TestCase):
             with self.subTest(changes=changes,moving=now!=before):
                 depth,t = np.ones(SHAPE,np.float32),0.
                 rgb = np.zeros((*SHAPE,3),np.uint8)
+                rgb[0] = 90
                 camera = SimpleNamespace(calibration=calibration(),capture=lambda *_:eyes.check(frame,frame))
                 eyes = policy_runner._Eyes(camera)
                 frame = Frame(rgb,depth,t,0,"policy")

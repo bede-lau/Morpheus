@@ -47,6 +47,8 @@ class _Eyes:
             last = None         # two frames of the same instant may match
         check_frame(frame.rgb,frame.depth,frame.t,shape=shape,previous_t=None if last is None else last[0],
                     now=actual.t,limits=(cal["depth_min"],cal["depth_max"]),dark=not self.live)
+        if np.any(frame.depth) and np.all(frame.rgb==frame.rgb[0,0]):
+            raise InvalidObservation("Camera color is blank.")
         change = 0. if last is None else float(np.max(np.abs(last[5]-frame.depth)))
         # A stream can freeze while its clock runs. A moving hand always changes the picture. What a still hand
         # holds creeps and comes to rest gradually.
