@@ -8,9 +8,9 @@ import math
 import numpy as np
 
 from . import grasp_model
-from .policy_interface import Done, Episode, Look, Setpoint, Stop, Target
-from .policy_perception import clusters, visibility, without_hand
-from .semantic_perception import point_image
+from .policy_interface import Done, Episode, Look, Setpoint, Stop
+from .policy_perception import clusters, make_target, seen_past, visibility, without_hand
+from .semantic_perception import discover_candidates, point_image
 
 VERSION = 1
 ATTEMPTS = 4
@@ -22,6 +22,9 @@ RISE = .125
 CHECK_RISE = .075
 MASK = .020
 HOLD_FRAMES = 16
+LANDS = .02             # share of the visible target under a finger that counts as landing on it
+LOOSE = .7              # share of the target missing from where a firm hold would carry it
+NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now sees past
 SET_DOWN = .008
 DIRECTIONS = {"left":(0.,1.),"right":(0.,-1.),"forward":(1.,0.),"back":(-1.,0.)}
 PLACE_MIN,PLACE_GOOD,PLACE_MAX = .10,.12,.34
@@ -64,11 +67,13 @@ class GraspPolicy:
         self.goal_spot = None
         self.aside = False
         self.pending = None
-        self.verdict = self._replan()
+        self.verdict = None
+        self._withdraw_for("first",rig.home[2])
 
     def _replan(self):
         rows = grasp_model.candidates(self.target,self.rig)
-        rows = rows[grasp_model.clear(rows,self.target,self.rig)] if len(rows) else rows
+        for safe in (grasp_model.clear,grasp_model.squeezes_clear):
+            rows = rows[safe(rows,self.target,self.rig)] if len(rows) else rows
         if not len(rows):
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
         scores = self.model.score(self.target,rows)
@@ -77,7 +82,9 @@ class GraspPolicy:
         # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
         top = np.quantile(self.target.points[:,2],.97)
         high = np.maximum(0.,(rows[:,2]-self.target.support)/max(top-self.target.support,.01)-.45)
-        ranked = scores+room+self._familiarity(rows)-.3*self._touches_palm(rows)-.2*high
+        ranked = scores+room+self._familiarity(rows)-.2*high
+        # A finger that comes down on the object tips it. It then hangs loosely and can fall far from here.
+        ranked -= .3*self._touches_palm(rows)+.3*(grasp_model.lands(rows,self.target,self.rig)>LANDS)
         centroid = np.median(self.target.points[:,:2],axis=0)
         radius = MASK
         while self.failed:
@@ -169,6 +176,8 @@ class GraspPolicy:
 
     def _retarget(self, detail, now):
         """Re-acquire the same object. Two possible matches is a reason to stop, not to guess."""
+        if self._displaced(detail)>NEIGHBOUR_GONE:
+            return Stop("A neighbouring object moved.","neighbour_moved")
         loose = self._find(detail,now,.35)
         if not loose:
             return Stop("The target left the camera's view.","target_lost")
@@ -182,10 +191,23 @@ class GraspPolicy:
                 return Stop("Two objects could be the target after it moved.","target_ambiguous")
         if not likely:
             return Stop("The target could not be recognized after it moved.","target_lost")
-        _,candidate,points = likely[0]
-        self.origin = np.median(points[:,:2],axis=0)
-        self.target = Target(points,candidate.grasp_cloud[1],candidate.estimate.pos_base,self.clutter,self.target.surface)
+        self._adopt(likely[0][1],detail,now)
         return self._replan()
+
+    def _adopt(self, candidate, detail, now):
+        self.target = make_target(candidate.grasp_cloud,candidate.estimate.pos_base,detail.depth,detail.calibration,
+                                  self.rig,now.tool,now.yaw)
+        self.origin = np.median(self.target.points[:,:2],axis=0)
+        self.clutter = self.target.clutter
+
+    def _displaced(self, detail):
+        """Largest share of any 2 cm patch of the surroundings that the camera now sees past."""
+        if not len(self.clutter):
+            return 0.
+        gone = seen_past(self.clutter,detail.depth,detail.calibration,margin=.015)
+        patch = np.unique(np.floor(self.clutter[:,:2]/.02).astype(int),axis=0,return_inverse=True)[1].ravel()
+        total = np.bincount(patch)
+        return float(np.max((np.bincount(patch,weights=gone)/total)[total>=20],initial=0.))
 
     # Acting -------------------------------------------------------------------
     def _to(self, x, y, z, yaw, jaw, phase):
@@ -213,8 +235,32 @@ class GraspPolicy:
                 return outcome
         return getattr(self,"_"+self.phase)(seen,now)
 
-    def _travel(self, seen, now):
-        x,y,z,yaw = self.plan
+    def _withdraw_for(self, purpose, height):
+        """The hand hides whatever lies behind it, so every picture that a plan rests on is taken with it drawn back."""
+        self.purpose,self.clear_height = purpose,height
+        self._enter("withdraw")
+
+    def _withdraw(self, seen, now):
+        x,y = self.rig.low[0],now.tool[1]
+        if not self._there(now,x,y,self.clear_height):
+            up = now.tool[2]<self.clear_height-.004
+            return self._to(now.tool[0] if up else x,y,self.clear_height,now.yaw,0.,"travel")
+        if self.purpose!="first":
+            return self._look(self.purpose)
+        # Nothing has been touched yet. Wait for whatever covers or moves the target.
+        waiting = self._settle(seen,now)
+        return self._look("first") if waiting is None else waiting
+
+    def _after_first(self, seen, now):
+        found = discover_candidates(seen.detail.rgb,seen.detail.depth,seen.detail.calibration)
+        shares = [np.mean(_close_to(self.target.points,c.grasp_cloud[0],.012)) for c in found]
+        if not shares or max(shares)<.5:
+            return Stop("The target left the camera's view.","target_lost")
+        self._adopt(found[int(np.argmax(shares))],seen.detail,now)
+        return self._replan()
+
+    def _settle(self, seen, now):
+        """Wait while something covers the target or it moves. None once it is in place and in view."""
         state = self._watch(seen,now)
         if state=="covered":
             self.unseen += 1
@@ -230,9 +276,17 @@ class GraspPolicy:
             self.last = live
             if self.still>=3 or self.unseen>=COVERED_FRAMES:
                 self.still = self.unseen = 0
-                return self._look("moved")
+                self._withdraw_for("moved",now.tool[2])
+                return self._withdraw(seen,now)
             return self._to(*now.tool,now.yaw,now.jaw,"wait")
         self.unseen = 0
+        return None
+
+    def _travel(self, seen, now):
+        x,y,z,yaw = self.plan
+        waiting = self._settle(seen,now)
+        if waiting is not None:
+            return waiting
         if now.jaw>.001 or now.tool[2]<self.travel-.004 and np.linalg.norm(np.subtract(now.tool[:2],(x,y)))>.01:
             return self._to(now.tool[0],now.tool[1],self.travel,now.yaw,0.,"raise")
         if not self._there(now,x,y,self.travel,yaw):
@@ -274,6 +328,8 @@ class GraspPolicy:
 
     def _lift(self, seen, now):
         x,y,z,yaw = self.plan
+        if self._loose(seen,now):
+            return getattr(self,"_"+self.phase)(seen,now)
         if now.tool[2]<z+CHECK_RISE-.003:
             return self._gentle(now,x,y,z+CHECK_RISE,yaw,"lift")
         return self._look("lift")
@@ -281,14 +337,44 @@ class GraspPolicy:
     def _after_lift(self, seen, now):
         return self._judge(seen,now,"raise_held")
 
+    def _loose(self, seen, now):
+        """A firmly held object moves with the hand. If this one does not, end the lift before it falls far from here."""
+        carried = self.target.points+np.subtract(now.tool,self.plan[:3])
+        if (now.tool[2]<self.plan[2]+.03
+                or np.mean(seen_past(carried,seen.depth,seen.calibration,margin=.015))<=LOOSE):
+            return False
+        self._failed("slipped",0.,seen.t)
+        # Lowering would press on an object that is already below the fingers.
+        image = point_image(seen.depth,seen.calibration)
+        points = image[(seen.depth>0)&(image[...,2]>self.target.support+.012)]
+        points = without_hand(points[np.linalg.norm(points[:,:2]-now.tool[:2],axis=1)<.12],now.tool,now.yaw,self.rig)
+        points = points[~_close_to(points,self.clutter,.014)]
+        below = len(points)>=5 and np.quantile(points[:,2],.9)<now.tool[2]-self.rig.boxes[0][1][2]
+        self._enter("release" if below else "lower_loose")
+        return True
+
+    def _lower_loose(self, seen, now):
+        x,y,z,yaw = self.plan
+        if now.tool[2]>z+.003:
+            return self._gentle(now,x,y,z,yaw,"lower")
+        if now.jaw>.001:
+            self.wait += 1
+            return self._to(*now.tool,now.yaw,self._ease(now),"lower")
+        self._enter("release")
+        return self._release(seen,now)
+
     def _raise_held(self, seen, now):
         x,y,z,yaw = self.plan
+        if self._loose(seen,now):
+            return getattr(self,"_"+self.phase)(seen,now)
         if now.tool[2]<z+RISE-.003:
             return self._gentle(now,x,y,z+RISE,yaw,"lift")
         self._enter("hold")
         return self._hold(seen,now)
 
     def _hold(self, seen, now):
+        if self._loose(seen,now):
+            return getattr(self,"_"+self.phase)(seen,now)
         self.wait += 1
         if self.wait<HOLD_FRAMES:
             return self._to(*now.tool,now.yaw,self.rig.jaw_max,"hold")
@@ -339,9 +425,10 @@ class GraspPolicy:
         self.wait += 1
         if now.jaw>.001 or self.wait<12:
             return self._to(*now.tool,now.yaw,0.,"release")
-        if now.tool[2]<self.travel-.004:
-            return self._to(now.tool[0],now.tool[1],self.travel,now.yaw,0.,"raise")
-        return self._look("release")
+        if self.count>=self.attempts:
+            return Stop("The object was not held firmly on any attempt.","slipped")
+        self._withdraw_for("release",self.travel)
+        return self._withdraw(seen,now)
 
     def _after_release(self, seen, now):
         return self._retarget(seen.detail,now)
@@ -393,10 +480,14 @@ class GraspPolicy:
         self._enter("open")
         return self._open(seen,now)
 
+    def _ease(self, now):
+        """Part the fingers slowly at first, so that the object settles instead of being flicked."""
+        return max(0.,now.jaw-(.0008 if self.wait<=16 else .005))
+
     def _open(self, seen, now):
         self.wait += 1
         if now.jaw>.001:
-            return self._to(*now.tool,now.yaw,max(0.,now.jaw-(.0008 if self.wait<=16 else .005)),"place")
+            return self._to(*now.tool,now.yaw,self._ease(now),"place")
         self._enter("retreat")
         return self._retreat(seen,now)
 
