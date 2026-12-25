@@ -1,0 +1,22 @@
+{
+  "recorded": "2026-12-25, before any tuning for issue 30 and before any policy was run on the held-out scenes",
+  "training": {"objects": "procedural families in pipeline.training.train_grasp only", "scene_seeds": "61500000 to 61999999", "stations": ["kitchen"]},
+  "development": {
+    "families": ["box", "cylinder", "dome", "stack", "ring", "handle"],
+    "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"],
+    "scenes_per_family": 8, "scenes_per_object": 8,
+    "stations": ["kitchen", "workshop"], "first_seed": 61000000, "held_starts": [610001, 610002, 610003]
+  },
+  "held_out": {
+    "families": ["ell", "mushroom", "dumbbell", "arch", "star", "pyramid", "cone", "tray"],
+    "catalogue": ["bottle", "truck", "tape roll", "helmet", "toy car", "lantern", "stereo", "chair"],
+    "scenes_per_family": 12, "scenes_per_object": 12,
+    "stations": ["kitchen", "workshop", "gallery"], "first_seed": 96000000, "held_starts": [960001, 960002, 960003]
+  },
+  "gallery": {"counter": 0.695, "friction": 0.75, "rgba": ".62 .58 .52 1", "camera": [0.085, 0.48, 45.0]},
+  "notes": ["The gallery station appears in no training or development scene.",
+            "The held-out procedural families appear in no training or development scene.",
+            "The catalogue props were in the earlier held-out set, whose results were published. Their scenes here are new, but the objects are not. They are reported apart."],
+  "primary": "Paired lifts that also pass three of three unseen starts, all requests in the denominator, exact McNemar",
+  "secondary": ["Single verified lifts", "Contact with or motion of a neighbour in any episode", "Refusals", "Slips", "Results per family and per station"]
+}
