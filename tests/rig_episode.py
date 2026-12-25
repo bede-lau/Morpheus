@@ -11,7 +11,7 @@ from pipeline.training.semantic_perception import LABEL, SemanticTracker, discov
 
 
 class Centered:
-    """Prefer a low grasp with the pads over the middle of the visible surface and the wrist turned little."""
+    """Prefer a grasp at half height with the pads over the middle of the visible surface and the wrist turned little."""
     digest = "test"
 
     def __init__(self, rig):
@@ -21,7 +21,8 @@ class Centered:
         middle = np.median(target.points[:,:2],axis=0)
         along = np.stack((np.cos(grasps[:,3]),np.sin(grasps[:,3])),axis=1)
         gap = np.linalg.norm(grasps[:,:2]-self.ahead*along-middle,axis=1)
-        return .95-6*gap-4*(grasps[:,2]-target.support)-.05*np.abs(grasps[:,3])
+        height = target.support+.5*(np.max(target.points[:,2])-target.support)
+        return .95-6*gap-6*np.abs(grasps[:,2]-height)-.05*np.abs(grasps[:,3])
 
 
 def variation(seed=62000200, station="kitchen", categories=("lemon","avocado","cup")):
