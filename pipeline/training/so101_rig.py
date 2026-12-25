@@ -3,8 +3,9 @@
 Everything here uses only what a real arm has: its own geometry, its calibration and its joint encoders. The numbers
 come from the pinned Menagerie model. ``tests/test_so101_rig.py`` checks them against that model.
 
-Frames. The base frame has x forward, y left and z up, with its origin at the bottom of the arm's base. The tool point
-is midway between the finger pads. In the tool frame x runs along the pads, y across the jaw and z up.
+Frames. The base frame has x forward, y left and z up, with its origin at the bottom of the arm's base. In the tool frame
+y runs across the jaw, from the fixed pad to the moving one, z is up and x is level along the pads. The pads meet AHEAD
+behind the tool point, which is where the shared grasp candidates and height maps expect them for a jaw of this size.
 """
 from dataclasses import dataclass
 import math
@@ -32,6 +33,7 @@ JAW_ARM = math.hypot(.012,.078)
 JAW_ZERO = math.atan2(-.012,.078)
 TIP = .00075            # radius of the contact beads on both tips
 
+AHEAD = .011*.084/.104
 JAW_MAX = .042          # half of the open gap: each pad appears to travel this far to the middle
 MOUNT = .10             # height of the block the arm stands on, above the work surface
 REACH = (.12,.33)       # tool distance from the pan axis
@@ -42,7 +44,7 @@ FLOOR,CEILING = -MOUNT+.012,.088
 # the surface to the ceiling. It depends on distance alone, so a straight lift never tilts what is held.
 LEAN = ((.12,.20,.26,.30,.33),(4.,4.,11.,21.,31.))
 
-# The hand in the tool frame with the jaw open and the fingers straight down: (center, half extents).
+# The hand around the point between its pads, with the jaw open and the fingers straight down: (center, half extents).
 PALM = ((0.,-.0374,.0905),(.028,.033,.0425))
 FIXED_FINGER = (((0.,-.0507,.0055),(.009,.0087,.0175)),((0.,-.056,.0355),(.017,.014,.0125)))
 # The open jaw leans inward toward its hinge, so the space between the fingers narrows upward.
@@ -80,6 +82,7 @@ def solve(tool, yaw, width):
     """
     x,y,z = tool[0]-PAN_X,tool[1],tool[2]
     tilt = lean(math.hypot(x,y))
+    x,y = x-AHEAD*math.cos(yaw),y-AHEAD*math.sin(yaw)
     pan = math.atan2(y,x)
     offset = FIXED+width/2
     for _ in range(12):
@@ -131,7 +134,8 @@ class So101Rig(Rig):
         c,s = math.cos(tilt),math.sin(tilt)
         # The fingers' tips swing outward and the housing swings back.
         turn = np.array(((1+(c-1)*ox*ox,(c-1)*ox*oy,-s*ox),((c-1)*ox*oy,1+(c-1)*oy*oy,-s*oy),(s*ox,s*oy,c)))
-        return tuple((tuple(turn@center),tuple(np.abs(turn)@half)) for center,half in self.boxes)
+        back = np.array((AHEAD,0.,0.))
+        return tuple((tuple(turn@(center+back)-back),tuple(np.abs(turn)@half)) for center,half in self.boxes)
 
     def arm(self, tool, yaw):
         """The links behind the hand, from the commanded pose and the arm's own geometry."""
@@ -160,7 +164,10 @@ class So101Rig(Rig):
         x,y = grasps[:,0]-PAN_X,grasps[:,1]
         radius,z = np.hypot(x,y),grasps[:,2]
         ok = ((radius>=REACH[0]-1e-9)&(radius<=REACH[1]+1e-9)&(np.abs(np.arctan2(y,x))<=PAN_REACH)
-              &(z>=self.low[2]-1e-9)&(z<=self.high[2]+1e-9))
+              &(z<=self.high[2]+1e-9))
+        # Leaning brings a corner of the fingertip down. Keep it off the surface the arm stands over.
+        tilt = np.radians(np.interp(radius,*LEAN))
+        ok &= z+MOUNT>=.012*np.cos(tilt)+.009*np.sin(tilt)+.001
         # The hand shifts while the jaw closes, and a grasp is only useful if the arm can lift from it.
         for i in np.flatnonzero(ok):
             (x,y,z,yaw),lifted = grasps[i],min(grasps[i,2]+self.rise,self.high[2])
@@ -223,5 +230,5 @@ def pose(setpoint):
 SO101 = So101Rig(
     name="so101",low=(PAN_X-.06,-REACH[1],FLOOR),high=(PAN_X+REACH[1],REACH[1],CEILING),
     jaw_max=JAW_MAX,speed=.30,yaw_speed=2.5,jaw_speed=.08,opening=2*JAW_MAX,
-    boxes=(PALM,*FIXED_FINGER,*MOVING_FINGER),home=(PAN_X+REACH[0],0.,CEILING-.003),
+    boxes=tuple(((c[0]-AHEAD,*c[1:]),h) for c,h in (PALM,*FIXED_FINGER,*MOVING_FINGER)),home=(PAN_X+REACH[0],0.,CEILING-.003),
     geometry=(REACH,PAN_REACH,LEAN,MOUNT,PAD,PIVOT,JAW_ARM,JOINT_SPEED))

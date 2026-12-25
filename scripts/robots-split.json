@@ -1,0 +1,18 @@
+{
+ "recorded": "2026-12-25, before any held-out evaluation",
+ "note": "Every robot gets the same scenes, camera and requests. The missing request names an object that is not on the counter.",
+ "development": {
+  "first_seed": 62000000,
+  "repeats": 2,
+  "scenes": [["avocado", "lemon", "cup"], ["fish", "water bottle", "sponge"], ["apple", "water bottle", "lemon"]],
+  "missing": ["toy car", "bottle"],
+  "held_starts": 0
+ },
+ "held_out": {
+  "first_seed": 97000000,
+  "repeats": 4,
+  "scenes": [["bottle", "tape roll", "lantern"], ["water bottle", "lantern", "lemon"], ["tape roll", "avocado", "bottle"]],
+  "missing": ["cup", "toy car"],
+  "held_starts": 97900000
+ }
+}

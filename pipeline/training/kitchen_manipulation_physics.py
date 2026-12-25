@@ -220,6 +220,12 @@ class ManipulationBench:
     def signals(self, target):
         return (*np.subtract(target[:3],(*BASE,ROOT_Z)),target[3],target[3],*_STANCE,*target[4:])
 
+    @staticmethod
+    def command(setpoint):
+        """A policy setpoint as the target that ``signals`` and ``drive`` take."""
+        from .policy_rig import command
+        return command(setpoint)
+
     def drive(self, data, target):
         """Write one actuator command."""
         data.ctrl[self.ctrl] = self.signals(target)

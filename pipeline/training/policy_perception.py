@@ -12,9 +12,13 @@ def without_hand(points, tool, yaw, rig, margin=.022):
     d = points-np.asarray(tool)
     c,s = np.cos(yaw),np.sin(yaw)
     p = np.stack((c*d[:,0]+s*d[:,1],-s*d[:,0]+c*d[:,1],d[:,2]),axis=1)
-    low = np.min([np.subtract(b,h) for b,h in rig.boxes],axis=0)-margin
-    high = np.max([np.add(b,h) for b,h in rig.boxes],axis=0)+margin
-    return points[~np.all((p>low)&(p<high),axis=1)]
+    boxes = rig.hand(tool,yaw)
+    low = np.min([np.subtract(b,h) for b,h in boxes],axis=0)-margin
+    high = np.max([np.add(b,h) for b,h in boxes],axis=0)+margin
+    own = np.all((p>low)&(p<high),axis=1)
+    for center,axes,half in rig.arm(tool,yaw):
+        own |= np.all(np.abs((points-center)@axes)<half+margin,axis=1)
+    return points[~own]
 
 
 def make_target(cloud, position, depth, calibration, rig, tool, yaw=0.):

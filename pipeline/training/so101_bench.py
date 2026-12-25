@@ -4,6 +4,7 @@ The arm stands on a block at the far side of the counter and faces the camera. C
 ``LiftTelemetry``: this file only tells it which geoms are the two fingers and which way the robot faces.
 """
 from functools import lru_cache
+import math
 from xml.etree import ElementTree as ET
 
 import mujoco as mj
@@ -13,7 +14,7 @@ from .kitchen_manipulation_physics import BASE as FACING_BASE, STATIONS, _geom, 
 from .prepare import ASSETS
 from .semantic_evaluator import LiftTelemetry
 from .so101_rig import (
-    HIGH, JAW_MAX, JOINT_SPEED, JOINTS, LOW, MOUNT, SO101, gap, jaw_angle, solve, width,
+    HIGH, JAW_MAX, JOINT_SPEED, JOINTS, LOW, MOUNT, PAN_X, SO101, gap, jaw_angle, solve, width,
 )
 from .vision_camera import _MOUNT, mount
 
@@ -49,9 +50,8 @@ def camera_pose(place):
     return pose
 
 
-# What the arm can work on, and the part of the room that the simulation replaces.
-VOLUME = ((.10,-.42,-.16),(.52,.42,.065))
-MASKED = ((-.22,-.55,-.17),(.71,.55,.60))
+# The part of the room that the simulation replaces.
+REPLACED = ((-.22,-.55,-.17),(.71,.55,.60))
 
 
 def _decimate(vertices, faces):
@@ -124,6 +124,32 @@ def build(variation):
     return model
 
 
+def arrange(items, rng):
+    """Put objects at random where the arm can reach them, without overlaps. Raises ValueError when they do not fit."""
+    from .semantic_scene import _footprints
+
+    placed = []
+    for item,(low,high) in zip(items,_footprints(items)):
+        for _ in range(200):
+            radius,angle = rng.uniform(.15,.30),rng.uniform(-1.2,1.2)
+            xy = np.array(to_world((PAN_X+radius*math.cos(angle),radius*math.sin(angle),0.))[:2])
+            a,b = xy+low,xy+high
+            if (a[0]>=BASE[0]+.10 and b[0]<=1.40 and a[1]>=.535 and b[1]<=1.125
+                    and all(((b<=c)|(a>=d)).any() for c,d in placed)):
+                break
+        else:
+            raise ValueError("These objects do not fit within the arm's reach.")
+        item["xy"] = tuple(map(float,xy))
+        placed.append((a,b))
+
+
+def carry(x, y):
+    """A 5 cm carry around the pan axis, toward the middle, which the arm can always make."""
+    radius,angle = math.hypot(x-PAN_X,y),math.atan2(y,x-PAN_X)
+    angle -= math.copysign(.05/radius,angle)
+    return PAN_X+radius*math.cos(angle),radius*math.sin(angle)
+
+
 class RobotContacts(LiftTelemetry):
     """``LiftTelemetry`` with its rules and thresholds untouched.
 
@@ -141,6 +167,11 @@ class RobotContacts(LiftTelemetry):
         x,y,z = np.moveaxis(np.asarray(points,dtype=float),-1,0)
         return np.stack((FACING_BASE[0]-(x-BASE[0]),FACING_BASE[1]-(y-BASE[1]),z),axis=-1)
 
+    @staticmethod
+    def world(point):
+        x,y,z = point
+        return np.array((BASE[0]+FACING_BASE[0]-x,BASE[1]+FACING_BASE[1]-y,z))
+
     def sample(self, data, step):
         super().sample(data,step)
         step,poses,hand,interactions = self.samples[-1]
@@ -148,6 +179,7 @@ class RobotContacts(LiftTelemetry):
             for geom,other in ((a,b),(b,a)):
                 if geom in self.parts and other in self.bench.body_geoms:
                     interactions[self.parts[geom]][3] = True
+        # Undo the turn with world() when reporting a position.
         self.samples[-1] = step,self._turn(poses),tuple(self._turn(hand)),interactions
 
 
@@ -177,8 +209,9 @@ class So101Bench:
             if m.geom_bodyid[i] in robot:
                 m.geom_rgba[i,3] = 0.       # the camera sees the simplified meshes instead
         self.skin = tuple((m.body(name).id,triangles,color) for name,triangles,color in _skin())
-        self.visuals = (*prop_visuals(self.props,variation),
-                        *((body,triangles,np.repeat(color[None],len(triangles),axis=0)) for body,triangles,color in self.skin))
+        self.skin_visuals = tuple((body,triangles,np.repeat(color[None],len(triangles),axis=0))
+                                  for body,triangles,color in self.skin)
+        self.visuals = (*prop_visuals(self.props,variation),*self.skin_visuals)
 
     def _finger(self, geom):
         name = self.model.geom(geom).name
