@@ -36,13 +36,13 @@ TIP = .00075            # radius of the contact beads on both tips
 AHEAD = .011*.084/.104
 JAW_MAX = .042          # half of the open gap: each pad appears to travel this far to the middle
 MOUNT = .10             # height of the block the arm stands on, above the work surface
-REACH = (.12,.33)       # tool distance from the pan axis
+REACH = (.14,.31)       # tool distance from the pan axis
 EASY = .20              # the distance at which every wrist angle has room
 PAN_REACH = 1.75        # rad to either side
-FLOOR,CEILING = -MOUNT+.012,.088
+FLOOR,CEILING = -MOUNT+.012,.075
 # Outward lean of the fingers (degrees) by distance from the pan axis: the least that lets the arm lift straight up from
-# the surface to the ceiling. It depends on distance alone, so a straight lift never tilts what is held.
-LEAN = ((.12,.20,.26,.30,.33),(4.,4.,11.,21.,31.))
+# the surface to the ceiling at every wrist angle. It depends on distance alone, so a straight lift never tilts what is held.
+LEAN = ((.14,.18,.20,.23,.26,.28,.30,.31),(4.,4.,5.,10.,17.,24.,30.,33.))
 
 # The hand around the point between its pads, with the jaw open and the fingers straight down: (center, half extents).
 PALM = ((0.,-.0374,.0905),(.028,.033,.0425))
@@ -164,13 +164,13 @@ class So101Rig(Rig):
         x,y = grasps[:,0]-PAN_X,grasps[:,1]
         radius,z = np.hypot(x,y),grasps[:,2]
         ok = ((radius>=REACH[0]-1e-9)&(radius<=REACH[1]+1e-9)&(np.abs(np.arctan2(y,x))<=PAN_REACH)
-              &(z<=self.high[2]+1e-9))
+              &(z+self.rise<=self.high[2]+1e-9))
         # Leaning brings a corner of the fingertip down. Keep it off the surface the arm stands over.
         tilt = np.radians(np.interp(radius,*LEAN))
         ok &= z+MOUNT>=.012*np.cos(tilt)+.009*np.sin(tilt)+.001
-        # The hand shifts while the jaw closes, and a grasp is only useful if the arm can lift from it.
+        # The hand shifts while the jaw closes. The arm comes down from the ceiling and lifts toward it.
         for i in np.flatnonzero(ok):
-            (x,y,z,yaw),lifted = grasps[i],min(grasps[i,2]+self.rise,self.high[2])
+            (x,y,z,yaw),lifted = grasps[i],self.high[2]
             ok[i] = all(miss<=0. and within(joints) for joints,miss in
                         (solve((x,y,h),yaw,w) for h,w in ((z,2*JAW_MAX),(z,.01),(lifted,2*JAW_MAX),(lifted,.01))))
         return ok
@@ -212,7 +212,8 @@ class So101Rig(Rig):
             for _ in range(8):
                 step = between(part,move,turn)
                 there = pose(step)
-                worst = float(np.max(np.abs(there-start)))/(JOINT_SPEED*dt)
+                worst = max(float(np.max(np.abs(there-start)))/(JOINT_SPEED*dt),
+                            math.dist(step.tool,current.tool)/(self.speed*dt+1e-9))
                 if worst<=1.:
                     if within(there[:5]):
                         return step

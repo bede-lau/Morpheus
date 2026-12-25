@@ -131,7 +131,7 @@ def arrange(items, rng):
     placed = []
     for item,(low,high) in zip(items,_footprints(items)):
         for _ in range(200):
-            radius,angle = rng.uniform(.15,.30),rng.uniform(-1.2,1.2)
+            radius,angle = rng.uniform(.15,.29),rng.uniform(-1.2,1.2)
             xy = np.array(to_world((PAN_X+radius*math.cos(angle),radius*math.sin(angle),0.))[:2])
             a,b = xy+low,xy+high
             if (a[0]>=BASE[0]+.10 and b[0]<=1.40 and a[1]>=.535 and b[1]<=1.125
