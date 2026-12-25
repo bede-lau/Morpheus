@@ -1,122 +1,28 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap');
-body{margin:0}
-.train,.train *{box-sizing:border-box}
-.train{--ink:#203b30;--sub:#50685c;--line:#c6d4cb;--green:#126047;max-width:1440px;margin:auto;padding:0 4.4vw 24px;font:15px/1.5 'DM Sans',sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
-.train ::selection{background:#bfe4d0}
-.train header,.train header a,.train-actions,.train button,.train-change div,.checks,.checks span,.view-top,.view-bottom{display:flex;align-items:center;gap:8px}
-.train header,.view-top,.view-bottom{justify-content:space-between}
-.train header{padding:22px 0;border-bottom:1px solid var(--line)}
-.train a{color:inherit;text-underline-offset:3px}
-.train header a{font-size:14px;text-decoration:none}
-.train-body{display:grid;grid-template-columns:minmax(330px, .87fr) minmax(0,1.65fr);gap:4vw;padding:34px 0 22px}
-.train h1,.train h2{font-family:Manrope,sans-serif;letter-spacing:-.035em;font-weight:600;line-height:1.18;margin:0}
-.train h1{font-size:clamp(34px,3.4vw,48px)}
-.train h2{font-size:21px}
-.train p{color:var(--sub);margin:10px 0 0;text-wrap:pretty}
-.train label{display:block;font-weight:600;margin:22px 0 7px}
-.train :is(select,textarea,input,button){font:inherit;color:inherit;caret-color:var(--green);border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:#fff}
-.train :is(select,textarea,input){width:100%;display:block;min-width:0;font-size:16px}
-.train input::placeholder{color:#5f7369}
-.train textarea{resize:vertical;min-height:84px}
-.train :is(button,select,summary){cursor:pointer}
-.train :focus-visible{outline:3px solid #27865b;outline-offset:3px}
-.train button{justify-content:center;min-height:44px;font-weight:600;font-size:14px;transition:background .18s}
-.train button:hover{background:#e6eee9}
-.train button.primary{background:var(--ink);color:white;border:0}
-.train button.primary:hover{background:#315c49}
-.train :disabled{cursor:default;opacity:.7}
-.train form>button.primary{width:100%;margin-top:19px;justify-content:space-between;padding:14px 18px}
-.train .hint,.train footer{font-size:13px;color:var(--sub)}
-.train .budget{margin-top:18px}
-.train-actions{margin-top:18px;flex-wrap:wrap}
-.train-actions .primary{flex:1}
-.train-change input{flex:1}
-.train-change button{width:46px}
-.train [role=alert]{color:#952f18}
-.train .refine{padding:14px 0}
-.train .refine button{margin-top:10px}
-.train .progress{border-top:1px solid var(--line);margin-top:22px;padding-top:20px}
-.train .progress p{font-size:14px;overflow-wrap:anywhere}
-.train .checks{margin:12px 0;gap:12px;flex-wrap:wrap;font-size:13px;text-transform:capitalize}
-.train .checks span{gap:3px;color:var(--green)}
-.train .checks .failed{color:#952f18}
-.train details{margin-top:14px;color:var(--sub);font-size:13px}
-.train summary{font-weight:600}
-.train ol{list-style:none;margin:10px 0 0;max-height:154px;overflow:auto;padding:0 6px 0 0;scrollbar-color:#90b09e transparent}
-.train li{display:grid;grid-template-columns:46px 1fr;gap:4px;margin-bottom:8px;overflow-wrap:anywhere}
-.train-view{min-width:0;position:sticky;top:16px;align-self:start;height:clamp(470px,calc(100vh - 182px),850px);background:#e2ebe6;border-radius:22px;overflow:hidden}
+/* Walk a route, tabletop arm and the camera views share this stage and result layout. */
+.train-main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;min-height:0}
 .train-canvas{position:absolute;inset:0}
-.train-canvas canvas{display:block;cursor:grab}
-.train-canvas canvas:active{cursor:grabbing}
-.view-top,.view-bottom{position:absolute;left:20px;right:20px;pointer-events:none;font-size:13px;font-weight:500}
-.view-top{top:18px}
-.view-top button{pointer-events:auto;width:44px;border-radius:50%;padding:0}
-.view-bottom{bottom:18px}
-.scene-error{position:absolute;inset:42% 10% auto;background:white;padding:12px;border-radius:10px}
-@media(max-width:850px){
- .train-body{display:flex;flex-direction:column;gap:24px;padding:20px 0}
- .train-view{order:-1;width:100%;position:relative;top:auto;height:clamp(275px,39vh,435px)}
- .train header{padding:14px 0}
- .train header img{max-width:134px;height:34px!important}
- .train header a{font-size:13px}
- .train label{margin-top:14px}
- .view-top,.view-bottom{left:12px;right:12px;font-size:11px}
- .view-top{top:10px}.view-bottom{bottom:10px}
- .train-actions button{padding:10px;font-size:13px}
+.train h2 .dot{margin-right:9px;vertical-align:.1em}
+.train-import{border-top:1px solid var(--line);padding-top:12px}
+.train-change{display:grid;gap:8px;padding-bottom:8px}
+.train-rate{width:132px}
+.checks{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.checks>*{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:5px;font-size:13px;font-weight:600}
+.checks .passed{background:var(--ok-soft);color:var(--ok)}
+.checks .failed{background:var(--bad-soft);color:var(--bad)}
+.train-log{max-height:220px;overflow:auto;margin:0;padding:0 0 12px;list-style:none;font-size:13px;color:var(--sub)}
+.train-log li{display:flex;gap:10px;padding:4px 0}
+.train-log time{flex:none;width:52px;text-align:right;color:var(--ink)}
+.app .room-items{gap:10px}
+.app .room-items .chips button{text-transform:none}
+.room-key span{margin-right:14px}
+.room-key span::before{content:'';display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:2px;background:#535863;vertical-align:-1px}
+.room-key span:nth-child(2)::before{background:#f5c778}
+.room-key span:nth-child(3)::before{background:var(--tape);border-radius:50%}
+.skill-chart{margin:0}.skill-chart svg{display:block;width:100%;height:56px}
+.skill-phase{flex:1;min-width:0;display:grid;gap:3px;font-size:14px}
+@media(max-width:760px){
+  .train .studio>.train-main{order:-1;display:block;position:sticky;top:var(--chrome);z-index:20}
+  .train-main>.stage{height:40dvh;min-height:250px}
+  .train .player{flex-wrap:wrap}.train .skill-phase{order:-1;flex-basis:100%}
+  .app .train-main .room-position{display:none}
 }
-
-.train ol.steps{max-height:none;font-size:14px;margin-top:16px}
-.train .steps li{grid-template-columns:22px 1fr;align-items:center;margin:4px 0;color:var(--sub)}
-.train .steps .verified{color:var(--green)}
-.train .steps [aria-current=step]{font-weight:700;color:var(--ink)}
-.train .room-switch,.train .room-items div{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.train .room-switch a,.train .room-switch button,.train .room-items button{font-size:13px;font-weight:600;text-decoration:none;border:1px solid var(--line);padding:8px 12px;min-height:38px;border-radius:24px;background:white;text-transform:capitalize}
-.train #room-file{display:none}
-.train.custom :is(h1,button,.room-position){overflow-wrap:anywhere}
-.train.custom .room-position{max-width:calc(100% - 40px);flex-wrap:wrap}
-.train.custom .room-key{display:flex;gap:14px;flex-wrap:wrap}
-.train .room-key span{display:flex;gap:6px;align-items:center}
-.room-key span::before{content:"";width:10px;height:10px;background:#486657;border-radius:2px}
-.room-key span:nth-child(2)::before{background:#edc897;border:1px solid #a75d11}
-.room-key span:last-child::before{border:2px solid #306653;border-radius:50%;background:transparent}
-.train .room-switch [aria-current],.train .room-items [aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
-.train .room-items{margin-top:18px;font-size:14px}
-.train .room-items div{margin-top:7px}
-.train .room-items [aria-label="Room display"]{margin-bottom:14px}
-.train.custom h1{overflow-wrap:anywhere}
-:is(.kitchen,.custom) .view-top span,:is(.kitchen,.custom) .view-bottom span,.room-position{background:#fffffff0;box-shadow:0 2px 10px #203b3014;padding:7px 11px;border-radius:12px}
-.room-position{position:absolute;left:20px;top:72px;font-size:12px;display:flex;gap:8px;pointer-events:none}
-.room-position span+span{text-transform:capitalize;font-weight:700}
-.kitchen .view-bottom{gap:6px}
-@media(max-width:850px){.room-position{left:12px;top:60px;font-size:11px}.kitchen .view-bottom span{padding:5px 8px}}
-.room-learning{position:absolute;bottom:66px;left:20px;right:20px;width:fit-content;max-width:calc(100% - 40px);border-radius:12px;padding:8px 12px;color:white;background:#203b30ed;font-size:13px;pointer-events:none;overflow-wrap:anywhere}
-/* Autonomous G1 skill learning: recorded trajectory replay and learning progress */
-.skill-request{font-size:14px}
-.skill-trials{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px;margin-top:14px;font-size:13px;color:var(--sub)}
-.skill-trials progress,.skill-controls progress{width:100%;height:6px;appearance:none;border:0;border-radius:4px;background:#d5e2da;accent-color:var(--green)}
-.skill-trials progress{grid-column:1/-1}
-.skill-trials progress::-webkit-progress-bar,.skill-controls progress::-webkit-progress-bar{background:#d5e2da;border-radius:4px}
-.skill-trials progress::-webkit-progress-value,.skill-controls progress::-webkit-progress-value{background:var(--green);border-radius:4px}
-.skill-chart{margin:14px 0 0}
-.skill-chart svg{display:block;width:100%;height:44px;background:#f3f7f4;border-radius:8px}
-.skill-chart figcaption{font-size:12px;color:var(--sub);margin-top:4px}
-.skill-metrics{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;margin:12px 0 0}
-.skill-metrics div{background:#f3f7f4;border-radius:10px;padding:8px 10px;min-width:0}
-.skill-metrics dt{font-size:12px;color:var(--sub);overflow-wrap:anywhere}
-.skill-metrics dd{margin:0;font-weight:700;font-size:15px;overflow-wrap:anywhere}
-.skill details .skill-metrics{margin-top:10px}
-.skill-assumptions{margin-top:16px;padding-top:12px;border-top:1px dashed var(--line)}
-.skill-bar{position:absolute;left:20px;right:20px;bottom:64px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
-.skill-phase,.skill-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;background:#fffffff0;box-shadow:0 2px 10px #203b3014;border-radius:12px;padding:6px 11px;font-size:12px}
-.skill-phase span+span{text-transform:none;font-weight:600;color:var(--sub)}
-.skill-controls{pointer-events:auto;background:#203b30ed;color:#fff}
-.skill-controls progress{width:150px}
-.skill-controls span{font-variant-numeric:tabular-nums;min-width:86px;text-align:center}
-.skill-controls button{min-height:36px;padding:6px 12px;font-size:13px;border-color:#ffffff55;background:transparent;color:#fff}
-.skill-controls button:hover{background:#ffffff1f}
-.skill-controls button.primary{background:#5ffabf;color:#203b30;border-color:transparent}
-.skill-controls button.primary:hover{background:#8dffcf}
-@media(max-width:850px){.skill-bar{left:12px;right:12px;bottom:54px}.skill-controls progress{width:90px}.skill-controls button{padding:5px 9px;font-size:12px}.skill-controls span{min-width:0}}
-.skill-checks{display:flex;flex-wrap:wrap;gap:6px 14px;margin:12px 0 0;padding:0;list-style:none;font-size:13px}
-.skill-checks li{display:flex;align-items:center;gap:4px;margin:0}
-.skill-checks .passed{color:var(--green)}.skill-checks .failed{color:#952f18}

@@ -39,8 +39,8 @@ export function trainingScene(host: HTMLElement, robot: RobotId, prop: string, f
                               map?:KitchenMap, room?:RoomPreview, source?:ScanSource, scanFailed?:()=>void) {
   const arm = robot === 'stretch';
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#e2ebe6');
-  if(!map && !room) scene.fog = new THREE.Fog('#e2ebe6', 3.7, 7);
+  scene.background = new THREE.Color('#e4e4df');
+  if(!map && !room) scene.fog = new THREE.Fog('#e4e4df', 3.7, 7);
   const view = new THREE.WebGLRenderer({antialias:!map&&!source});
   view.setPixelRatio(Math.min(devicePixelRatio, map?1.25:1.5));
   view.shadowMap.enabled = !map;
@@ -460,7 +460,7 @@ export function trainingScene(host: HTMLElement, robot: RobotId, prop: string, f
   const center=bounds.getCenter(new THREE.Vector3());
   const extent=room?Math.ceil(bounds.getSize(new THREE.Vector3()).length()+2):12;
   physics.push(block(room?extent:30,room?extent:30,.02,center.x,center.y,-.012,'#cbd9d1'));
-  const grid=new THREE.GridHelper(extent,Math.min(256,extent*4),0xa2b8ac,0xb4c8bb);
+  const grid=new THREE.GridHelper(extent,Math.min(256,extent*4),0xa9aaac,0xc3c4c2);
   grid.position.set(center.x,center.y,0);
   grid.rotation.x=Math.PI/2;
   scene.add(grid);
