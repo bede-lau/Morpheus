@@ -52,12 +52,8 @@ def clusters(rgb, depth, calibration, rig, tool, yaw):
     return found
 
 
-def visibility(points, depth, calibration, margin=.010):
-    """Compare a remembered surface with a new depth image, along the camera's own rays.
-
-    Returns the share still there, the share the camera now sees past, and the points covering the rest.
-    Only seeing past a surface is evidence that it moved. Being covered is not.
-    """
+def _against(points, depth, calibration, margin):
+    """Along the camera's own rays: which remembered points it now sees at all, sees past, or finds covered."""
     t = np.asarray(calibration["T_mount_camera"]).reshape(4,4)
     local = (np.asarray(points)-t[:3,3])@t[:3,:3]
     z = np.maximum(local[:,2],1e-6)
@@ -67,7 +63,20 @@ def visibility(points, depth, calibration, margin=.010):
     seen = np.zeros(len(local))
     seen[inside] = depth[v[inside],u[inside]]
     known = seen>0
-    gone = known&(seen>z+margin)
-    covered = known&(seen<z-margin)
+    return known,known&(seen>z+margin),known&(seen<z-margin),(local,seen,z,t)
+
+
+def seen_past(points, depth, calibration, margin=.010):
+    """Boolean per remembered point: the camera now sees something behind it."""
+    return _against(points,depth,calibration,margin)[1]
+
+
+def visibility(points, depth, calibration, margin=.010):
+    """Compare a remembered surface with a new depth image, along the camera's own rays.
+
+    Returns the share still there, the share the camera now sees past, and the points covering the rest.
+    Only seeing past a surface is evidence that it moved. Being covered is not.
+    """
+    known,gone,covered,(local,seen,z,t) = _against(points,depth,calibration,margin)
     cover = (local[covered]*(seen[covered]/z[covered])[:,None])@t[:3,:3].T+t[:3,3]
     return float(np.mean(known&~gone&~covered)),float(np.mean(gone)),cover

@@ -72,6 +72,53 @@ def clear(grasps, target, rig, *, margin=.006, climb=.16):
     return ok
 
 
+def lands(grasps, target, rig):
+    """Share of the visible target that an open finger would come down on."""
+    points = target.points[::max(1,len(target.points)//600)]
+    result = np.zeros(len(grasps))
+    for i,g in enumerate(grasps):
+        p = frame(points,g)
+        for center,half in rig.boxes[1:]:
+            result[i] += np.mean(np.all(np.abs(p[:,:2]-center[:2])<half[:2],axis=1)&(p[:,2]>center[2]-half[2]))
+    return result
+
+
+def squeezes_clear(grasps, target, rig, *, margin=.015):
+    """Whether the target stays clear of other objects while closing fingers center it and turn it along them."""
+    ok = np.ones(len(grasps),dtype=bool)
+    if not len(target.clutter):
+        return ok
+    xy = target.points[:,:2]
+    middle = np.median(xy,axis=0)
+    near = target.clutter[np.linalg.norm(target.clutter[:,:2]-middle,axis=1)<2*np.max(np.linalg.norm(xy-middle,axis=1))+.12]
+    if not len(near):
+        return ok
+    near = np.unique(np.round(near[:,:2]/.005),axis=0)*.005
+    points = target.points[::max(1,len(target.points)//200)]
+    gap = lambda p,other: np.sqrt(np.min(np.sum((p[:,None]-other[None])**2,axis=2)))
+    needed = min(margin,gap(points[:,:2],near)-.002)
+    values,vectors = np.linalg.eigh(np.cov(xy.T))
+    long = values[1]>2*values[0]
+    pad = rig.boxes[1]
+    reach = pad[0][0]-pad[1][0],pad[0][0]+pad[1][0]
+    for i,g in enumerate(grasps):
+        p = frame(points,g)[:,:2]
+        between = p[(p[:,0]>reach[0])&(p[:,0]<reach[1]),1]
+        if not len(between):
+            continue
+        p = p-(pad[0][0],(between.min()+between.max())/2)
+        c,s = math.cos(g[3]),math.sin(g[3])
+        d = near-g[:2]
+        other = np.stack((c*d[:,0]+s*d[:,1],-s*d[:,0]+c*d[:,1]),axis=1)-(pad[0][0],0.)
+        angle = math.remainder(math.atan2(vectors[1,1],vectors[0,1])-g[3],math.pi) if long else 0.
+        for part in (0.,.5,1.) if long else (0.,):
+            c,s = math.cos(-angle*part),math.sin(-angle*part)
+            if gap(p@np.array(((c,s),(-s,c))),other)<needed:
+                ok[i] = False
+                break
+    return ok
+
+
 def _maps(points, grasp, *, lowest):
     grid = np.full((len(ALONG),len(ACROSS)),FAR,np.float32)
     bottom = np.full_like(grid,-FAR) if lowest else None

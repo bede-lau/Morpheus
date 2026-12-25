@@ -432,5 +432,114 @@ class SplitTests(unittest.TestCase):
             self.assertNotIn(f'"{name}"',source)
 
 
+class NeighbourTests(unittest.TestCase):
+    """Everything around the target stays where it was."""
+    def arranged(self, **places):
+        """The usual cup scene with objects put at chosen places, in base coordinates."""
+        catalogue = semantic_scene.scene
+
+        def scene(seed, **options):
+            items = catalogue(seed,categories=("cup",*(n for n in places if n!="cup")))
+            for item in items:
+                x,y,item["yaw"] = places[item["category"]]
+                item["xy"] = BASE[0]-x,BASE[1]-y
+            return items
+
+        return mock.patch.object(semantic_scene,"scene",scene)
+
+    def test_a_neighbour_hidden_by_the_parked_hand_is_seen_before_descending(self):
+        with self.arranged(cup=(.56,.04,0.),sponge=(.455,.04,1.57)):
+            result,policy = episode()
+        evidence = result["evidence"]
+        self.assertFalse(evidence["distractor_contact"],policy.episode)
+        self.assertLess(evidence["distractor_max_motion_m"],.002)
+        self.assertTrue(result["success"],result["stop"])
+
+    def test_a_neighbour_that_moved_stops_the_policy(self):
+        """The object is pulled from the hand and a neighbour is pushed aside with it."""
+        seen = dict(lifts=0,moved=False)
+
+        def disturb(bench, data, phase):
+            data.xfrc_applied[bench.props[0]] = 0.
+            if phase=="lift" and seen["lifts"]<60:
+                seen["lifts"] += 1
+                data.xfrc_applied[bench.props[0],2] = -60.
+            if phase=="release" and not seen["moved"]:
+                seen["moved"] = True
+                data.qpos[bench.model.jnt_qposadr[bench.model.body_jntadr[bench.props[1]]]] -= .06
+
+        result,policy = episode(disturb=disturb)
+        self.assertEqual(result["stop"].code,"neighbour_moved")
+        self.assertEqual(len(policy.episode.attempts),1)
+
+    def test_room_is_left_for_the_unseen_back_of_a_neighbour(self):
+        class Eager:
+            def score(self, target, grasps):
+                return np.where((np.abs(grasps[:,3])<.01)&(grasps[:,0]<.6),.95,.3)
+
+        side = np.linspace(-.02,.02,12)
+        block = np.stack(np.meshgrid(side,side,np.linspace(-.17,-.13,5)),axis=-1).reshape(-1,3)+(.6,0.,0.)
+        policy = GraspPolicy(Eager())
+        for gap,forward in ((.010,False),(.040,True)):          # from the visible neighbour to the palm
+            edge = .6-.002-.067-.013-gap
+            wall = np.stack(np.meshgrid((edge,edge-.01),np.linspace(-.08,.08,30),(-.15,-.14)),axis=-1).reshape(-1,3)
+            policy.reset(Target(block,-.18,(.6,0,-.15),wall,np.empty((0,3))),G1)
+            self.assertIsNone(policy._replan())
+            self.assertEqual(policy.score>.9,forward,(gap,policy.plan))
+
+    def test_a_finger_does_not_come_down_on_the_target(self):
+        line = np.stack((np.zeros(200),np.linspace(-.06,.06,200),np.full(200,.03)),axis=1)
+        target = Target(line,0.,(0,0,0),np.empty((0,3)),np.empty((0,3)))
+        across,along = grasp_model.lands(np.array([[0.,0.,.02,0.],[0.,0.,.02,math.pi/2]]),target,G1)
+        self.assertGreater(across,.05)
+        self.assertEqual(along,0.)
+
+    def test_a_long_target_may_not_be_squeezed_into_a_neighbour(self):
+        grid = lambda x,y: np.stack(np.meshgrid(x,y,(.03,)),axis=-1).reshape(-1,3)
+        bar,none = grid(np.linspace(-.07,.07,60),np.linspace(-.015,.015,14)),np.empty((0,3))
+        block = grid(np.linspace(-.02,.02,10),np.linspace(.055,.09,10))
+        grasps = np.array([[0.,0.,.02,0.],[0.,.03,.02,0.],[0.,0.,.02,1.]])
+        # Held along its length, dragged sideways to the middle of the hand, and turned to line up with the fingers.
+        self.assertEqual(grasp_model.squeezes_clear(grasps,Target(bar,0.,(0,0,0),block,none),G1).tolist(),[True,False,False])
+        self.assertTrue(grasp_model.squeezes_clear(grasps,Target(bar,0.,(0,0,0),none,none),G1).all())
+
+    def test_a_loose_hold_is_set_down_and_not_dropped(self):
+        class Loose(GraspPolicy):
+            opened = None
+
+            def _loose(self, seen, now):
+                target = self.target
+                if self.count==1:       # what was expected is nowhere near what the camera shows
+                    self.target = replace(target,points=target.points+(0.,0.,.06))
+                loose = super()._loose(seen,now)
+                self.target = target
+                return loose
+
+            def _release(self, seen, now):
+                self.opened = now.tool[2]-self.plan[2] if self.opened is None else self.opened
+                return super()._release(seen,now)
+
+        result,policy = episode(policy=Loose(Centered()))
+        self.assertEqual([r["kind"] for r in policy.episode.recoveries],["slipped"])
+        self.assertLess(policy.opened,.005)
+        self.assertTrue(result["success"],result["stop"])
+
+    def test_a_lift_ends_at_once_when_the_object_stays_behind(self):
+        tops = [0.]
+
+        def disturb(bench, data, phase):
+            data.xfrc_applied[bench.props[0]] = 0.
+            if phase=="lift" and len(policy.episode.attempts)==1:
+                data.xfrc_applied[bench.props[0],2] = -60.
+                now = policy.plan[2]
+                tops.append(to_base(data.xpos[bench.hand])[2]-now)
+
+        policy = GraspPolicy(Centered())
+        result,_ = episode(disturb=disturb,policy=policy)
+        self.assertEqual(policy.episode.recoveries[0]["kind"],"slipped")
+        self.assertLess(max(tops),.065)
+        self.assertLess(result["evidence"]["distractor_max_motion_m"],.002)
+
+
 if __name__=="__main__":
     unittest.main()
