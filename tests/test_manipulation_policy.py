@@ -541,5 +541,63 @@ class NeighbourTests(unittest.TestCase):
         self.assertLess(result["evidence"]["distractor_max_motion_m"],.002)
 
 
+class PlacementRoomTests(unittest.TestCase):
+    """A carried object is only set down, or carried past, where neighbours have room for the parts nobody has seen."""
+    def ready(self, wall, place="right"):
+        """A policy holding a small block at (.6, .1), with a block-shaped neighbour and an otherwise clear surface."""
+        grid = lambda x,y,z: np.stack(np.meshgrid(x,y,z),axis=-1).reshape(-1,3)
+        side = np.linspace(-.02,.02,12)
+        policy = GraspPolicy(Centered(),place=place)
+        policy.reset(Target(grid(.6+side,.1+side,np.linspace(-.17,-.13,5)),-.18,(.6,.1,-.15),
+                            grid(*wall),np.empty((0,3))),G1)
+        self.assertIsNone(policy._replan())
+        policy.plan = np.array((.6,.1,-.155,0.))
+        return policy,grid(np.arange(.3,.9,.005),np.arange(-.4,.4,.005),(-.18,))
+
+    def test_placing_leaves_room_for_the_unseen_backs_of_neighbours(self):
+        """A wall across the lane, ever further away. Too near for the parts nobody has seen means no space."""
+        found = []
+        for edge in (-.10,-.12,-.14,-.16,-.18):
+            policy,surface = self.ready((np.arange(.40,.80,.01),np.arange(edge-.03,edge+.001,.005),(-.15,-.14)))
+            spot = policy._spot(surface)
+            found.append(spot is not None)
+            if spot is not None:
+                self.assertTrue(grasp_model.clear(spot[None],policy.target,G1,margin=.031)[0],edge)
+                moved = policy.target.points[:,:2]+spot[:2]-policy.plan[:2]
+                self.assertGreater(min(np.min(np.linalg.norm(policy.clutter[:,:2]-p,axis=1)) for p in moved),.031)
+        self.assertEqual(found,[False,False,True,True,True])
+
+    def test_the_carried_object_passes_above_a_tall_neighbour(self):
+        policy,_ = self.ready((np.arange(.58,.62,.01),np.arange(-.10,-.06,.01),(-.10,-.02)))
+        policy.plan[2] = -.10       # held .08 above its base
+        policy.goal_spot = policy.plan+(0.,-.3,0.,0.)
+        now = Setpoint(tuple(policy.plan[:3]+(0.,0.,.125)),0.,G1.jaw_max)
+        for _ in range(60):
+            step = policy._carry(None,now)
+            if math.dist(step.tool[:2],policy.plan[:2])>.05:
+                break
+            now = limit(G1,now,step,.05)
+        self.assertGreater(now.tool[2]-.08,-.02+.02)
+
+    def test_without_room_the_object_goes_straight_back_down(self):
+        class Full(GraspPolicy):
+            _spot = lambda self,surface: None
+            path = ()
+
+            def act(self, seen):
+                if self.phase in ("lower","open","retreat") and self.goal_spot is not None:
+                    self.path += (seen.commands[-1].tool,)
+                return super().act(seen)
+
+        policy = Full(Centered(),place="right")
+        result,_ = episode(policy=policy)
+        self.assertEqual(result["stop"].code,"no_space")
+        self.assertLess(max(p[2] for p in policy.path)-policy.plan[2],.127)
+        self.assertLess(max(math.dist(p[:2],policy.plan[:2]) for p in policy.path),.005)
+        last,first = result["telemetry"].samples[-1][1][0],result["telemetry"].starts[0]
+        self.assertLess(math.dist(last[:2],first[:2]),.03)
+        self.assertFalse(result["evidence"]["distractor_contact"])
+
+
 if __name__=="__main__":
     unittest.main()

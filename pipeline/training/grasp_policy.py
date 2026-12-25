@@ -28,6 +28,7 @@ LOOSE = .7              # share of the target missing from where a firm hold wou
 NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now sees past
 SET_DOWN = .008
 DIRECTIONS = {"left":(0.,1.),"right":(0.,-1.),"forward":(1.,0.),"back":(-1.,0.)}
+BACK = .032             # furthest that the back of any development object reached past its visible points
 PLACE_MIN,PLACE_GOOD,PLACE_MAX = .10,.12,.34
 
 
@@ -391,9 +392,9 @@ class GraspPolicy:
         fresh = image[np.abs(image[:,2]-self.target.support)<.008][::7]
         self.goal_spot = self._spot(np.concatenate((self.target.surface,fresh)))
         self.returning = self.goal_spot is None
-        if self.returning:
+        if self.returning:      # straight down again, the way it came up
             self.goal_spot = self.plan.copy()
-        self._enter("carry")
+        self._enter("lower" if self.returning else "carry")
         return None
 
     def _judge(self, seen, now, following):
@@ -438,7 +439,8 @@ class GraspPolicy:
         """Nearest visible patch of surface that fits the object and the open hand."""
         points,(dx,dy) = self.target.points,DIRECTIONS[self.place]
         centroid = np.median(points[:,:2],axis=0)
-        reach = np.quantile(np.linalg.norm(points[:,:2]-centroid,axis=1),.97)+.022
+        radius = np.quantile(np.linalg.norm(points[:,:2]-centroid,axis=1),.97)
+        reach = radius+.022
         cell = .015
         seen = {tuple(c) for c in np.floor(surface[:,:2]/cell).astype(int)}
         offsets = [(i,j) for i in range(-6,7) for j in range(-6,7) if math.hypot(i,j)*cell<=reach]
@@ -447,7 +449,8 @@ class GraspPolicy:
             for side in np.arange(-.12,.121,.02):
                 move = np.array((dx*step-dy*side,dy*step+dx*side))
                 spot = centroid+move
-                if len(self.clutter) and np.min(np.linalg.norm(self.clutter[:,:2]-spot,axis=1))<reach:
+                room = np.min(np.linalg.norm(self.clutter[:,:2]-spot,axis=1),initial=9.)-radius
+                if room<BACK:
                     continue
                 base = np.floor(spot/cell).astype(int)
                 if np.mean([(base[0]+i,base[1]+j) in seen for i,j in offsets])<.85:
@@ -455,16 +458,26 @@ class GraspPolicy:
                 tool = np.array((*(self.plan[:2]+move),self.plan[2],self.plan[3]))
                 if np.any(tool[:3]<self.rig.low) or np.any(tool[:3]>self.rig.high):
                     continue
-                if not grasp_model.clear(tool[None],self.target,self.rig,margin=UNSEEN)[0]:
+                if not grasp_model.clear(tool[None],self.target,self.rig,margin=BACK)[0]:
                     continue
                 cost = step+.6*abs(side)+4*max(0.,PLACE_GOOD-step)     # a little further is safer than just enough
                 if best is None or cost<best[0]:
                     best = cost,tool
         return None if best is None else best[1]
 
+    def _highest_on_the_way(self):
+        """Top of the surroundings that the carried object or the hand passes over."""
+        start,way = self.plan[:2],self.goal_spot[:2]-self.plan[:2]
+        d = self.clutter[:,:2]-start
+        along = np.clip(d@way/max(way@way,1e-9),0.,1.)
+        near = np.linalg.norm(d-along[:,None]*way,axis=1)<.15
+        return float(np.max(self.clutter[near,2],initial=self.target.support))
+
     def _carry(self, seen, now):
         x,y,_,yaw = self.goal_spot
-        height = max(self.travel+.02,self.plan[2]+RISE)
+        # The object hangs below the hand and can sag, so it needs the room above whatever it passes.
+        hang = self.plan[2]-self.target.support
+        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+RISE,self._highest_on_the_way()+hang+.045)))
         if now.tool[2]<height-.003 and np.linalg.norm(np.subtract(now.tool[:2],(x,y)))>.01:
             return self._gentle(now,now.tool[0],now.tool[1],height,yaw,"carry")
         if not self._there(now,x,y,height):
