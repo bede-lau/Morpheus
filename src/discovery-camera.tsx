@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { cameraRows, decisionAt, statusBuckets, visibilityLabel, type CameraTrace, type Decision, type Estimate, type Visibility } from './discovery-player';
 
-const tone:Record<Visibility,string>={visible:'#126047',occluded:'#a8641b',lost:'#8a3b2e',blackout:'#1f2a30',unknown:'#6b7772'};
-const estimateTone:Record<Estimate['state'],string>={tracked:'#126047',coasting:'#a8641b',unseen:'#8a3b2e',lost:'#1f2a30'};
-const phases:Record<string,string>={search:'Searching',validate:'Checking unseen starts',reuse:'Reusing the skill library'};
+const tone:Record<Visibility,string>={visible:'#0a6640',occluded:'#8f5200',lost:'#a32411',blackout:'#15171c',unknown:'#535863'};
+const estimateTone:Record<Estimate['state'],string>={tracked:'#0a6640',coasting:'#8f5200',unseen:'#a32411',lost:'#15171c'};
+const phases:Record<string,string>={search:'Searching',validate:'Checking unseen starts',reuse:'Reusing the skill library',policy:'Following the policy'};
 
 type Depth={width:number;height:number;mm:Uint16Array};
 
@@ -113,11 +113,11 @@ export function CameraFeed({trace,time,onScrub}:{trace:CameraTrace;time:number;o
       <output>{decision?`${decision.time.toFixed(2)} s · sample ${current+1} of ${decisions.length}`:''}</output>
       {trace.camera&&<span className="discover-camera-spec">{trace.camera.width} × {trace.camera.height}
         {trace.camera.rateHz&&` · ${trace.camera.rateHz} Hz`}{trace.camera.mount&&` · ${trace.camera.mount}`}</span>}
-      <span className="discover-camera-channels" role="group" aria-label="Camera channel">
+      <span className="seg discover-camera-channels" role="group" aria-label="Camera channel">
         {(['image','depth'] as const).map(name=><button key={name} type="button" aria-pressed={channel===name}
           onClick={()=>setChannel(name)}>{name==='image'?'RGB':'Depth'}</button>)}
       </span>
-      <button type="button" aria-pressed={open} onClick={()=>setOpen(!open)}>{open?'Hide feed':'Show feed'}</button>
+      <button type="button" className="plain" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'Hide feed':'Show feed'}</button>
     </div>
     {open&&<>
       <div className="discover-camera-body">
@@ -142,7 +142,7 @@ export function CameraFeed({trace,time,onScrub}:{trace:CameraTrace;time:number;o
               {estimate.confidence!==undefined&&` · ${Math.round(estimate.confidence*100)}%`}</li>)}
           </ul>}
         </figure>
-        <dl className="discover-evidence discover-camera-evidence">{cameraRows({...trace,decisions}).map(([label,value])=>
+        <dl className="facts discover-evidence discover-camera-evidence">{cameraRows({...trace,decisions}).map(([label,value])=>
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           {trace.perception?.blindReason&&<div><dt>Blind because</dt><dd>{trace.perception.blindReason}</dd></div>}
         </dl>
