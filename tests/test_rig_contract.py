@@ -65,6 +65,19 @@ class RigContract:
                 self.assertLess(math.dist(now.tool,goal.tool),.003,row)
                 self.assertLess(abs(now.yaw-goal.yaw),.02,row)
 
+    def test_it_can_draw_back_from_every_grasp_and_go_on_to_the_next(self):
+        rig,now = self.robot.rig,None
+        for row in poses(rig,np.random.default_rng(4),40):
+            yaw = rig.wind(row)
+            above = Setpoint((*row[:2],rig.high[2]),yaw,0.)
+            goals = [above,Setpoint(tuple(row[:3]),yaw,0.),above,Setpoint((*rig.aside(row[:3]),rig.high[2]),yaw,0.)]
+            now = now or Setpoint(rig.home,0.,0.)
+            for goal in goals:
+                for _ in range(200):
+                    now = limit(rig,now,goal,DT)
+                self.assertLess(math.dist(now.tool,goal.tool),.003,(row,goal))
+                self.assertLess(abs(now.yaw-goal.yaw),.02,(row,goal))
+
     def test_the_simulated_hand_is_where_the_rig_says(self):
         robot = self.robot
         rig,bench = robot.rig,robot.bench(variation())

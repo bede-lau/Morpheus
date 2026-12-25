@@ -171,8 +171,10 @@ class So101Rig(Rig):
         # The hand shifts while the jaw closes. The arm comes down from the ceiling and lifts toward it.
         for i in np.flatnonzero(ok):
             (x,y,z,yaw),lifted = grasps[i],self.high[2]
+            back = self.aside((x,y,z))      # it draws back with the wrist as it is
             ok[i] = all(miss<=0. and within(joints) for joints,miss in
-                        (solve((x,y,h),yaw,w) for h,w in ((z,2*JAW_MAX),(z,.01),(lifted,2*JAW_MAX),(lifted,.01))))
+                        (solve((*at,h),yaw,w) for at,h,w in (((x,y),z,2*JAW_MAX),((x,y),z,.01),((x,y),lifted,2*JAW_MAX),
+                                                             ((x,y),lifted,.01),(back,lifted,2*JAW_MAX))))
         return ok
 
     def nearest(self, tool):
