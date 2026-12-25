@@ -6,12 +6,10 @@ import math
 import mujoco as mj
 import numpy as np
 
+from . import discovery_backdrop
 from .vision_perception import WORK_VOLUMES
 
-try:
-    from .discovery_backdrop import kitchen_background
-except ImportError:
-    kitchen_background = None
+kitchen_background = _DEFAULT_KITCHEN_BACKGROUND = discovery_backdrop.kitchen_background
 
 WIDTH, HEIGHT = 160, 120
 FOVY, NEAR, FAR, RATE = 70., .1, 4., 20
@@ -52,6 +50,40 @@ class Frame:
     t: float
     step: int
     phase: str
+    backdrop: dict | None = None
+
+
+def _backdrop(status, *, fallback=False, sample_free=False, reason=None):
+    return dict(status=status,registered_kitchen=False,fallback=fallback,sample_free=sample_free,
+                scan_file=None,expected_sha256=None,actual_sha256=None,expected_bytes=None,actual_bytes=None,
+                composited_frames=0,total_frames=0,reason=reason)
+
+
+def merge_backdrops(records, *, sensor=False):
+    records = [r for r in records if r["total_frames"]]
+    if not records:
+        return _backdrop("not_captured",reason="No head-camera RGB-D frames were captured.")
+    priority = ("corrupt_scan","missing_scan","mismatched_scan","synthetic_override","uncomposited_scan",
+                "non_kitchen","registered_scan")
+    worst = min(records,key=lambda r:priority.index(r["status"]))
+    total = sum(r["total_frames"] for r in records)
+    composited = sum(r["composited_frames"] for r in records)
+    registered = worst["status"] == "registered_scan" and (
+        all(r["registered_kitchen"] for r in records) if sensor is False else composited > 0)
+    result = dict(worst,total_frames=total,composited_frames=composited,registered_kitchen=registered,
+                  fallback=any(r["fallback"] for r in records),sample_free=all(r["sample_free"] for r in records))
+    if len(records)>1:
+        statuses = sorted({s for r in records for s in r.get("statuses",[r["status"]])})
+        if len(statuses)>1:
+            result["statuses"] = statuses
+    if sensor is not None and worst["status"] == "registered_scan" and not registered:
+        result.update(status="uncomposited_scan",fallback=True,
+                      reason="The registered scan contributed no pixels to one or more camera inputs.")
+    return result
+
+
+def accumulate_backdrop(previous, frame):
+    return merge_backdrops([previous,frame],sensor=None) if previous is not None else frame
 
 
 @lru_cache(maxsize=512)
@@ -151,6 +183,7 @@ class HeadCamera:
                                if model.geom(i).name in _ROOM_SHELL
                                or model.geom_type[i]==mj.mjtGeom.mjGEOM_PLANE)
         self._scan_key = self._scan = None
+        self._backdrop_info = None
         self.visuals = visuals
         self.calibration = cal = calibration(scale,self.pose)
         self.pixel_scale = scale
@@ -161,11 +194,11 @@ class HeadCamera:
         self.rays = _BASE_RAYS if scale==1 and pose is None else np.stack(np.broadcast_arrays(
             (gx-cx)/fx,(gy-cy)/fy,np.ones((self.height,self.width))),axis=-1) @ self.pose[:3,:3].T
 
-    def _background(self, helper, origin, axes):
+    def _background(self, helper, origin, axes, **asset):
         eye = np.round(origin,3)
         right = np.round(axes[:,0],4)
         forward = np.round(axes[:,2],4)
-        key = (helper,*eye,*right,*forward)
+        key = (helper,asset.get("asset_key"),*eye,*right,*forward)
         if key!=self._scan_key:
             right /= np.linalg.norm(right)
             forward -= (forward@right)*right
@@ -173,7 +206,7 @@ class HeadCamera:
             fx,fy,cx,cy,*_ = self.projection
             self._scan = helper(eye=eye,right=right,down=np.cross(forward,right),forward=forward,
                                 width=self.width,height=self.height,fx=fx,fy=fy,cx=cx,cy=cy,
-                                manipulating=self.manipulating)
+                                manipulating=self.manipulating,**asset)
             self._scan_key = key if self._scan is not None else None
         return self._scan
 
@@ -201,8 +234,24 @@ class HeadCamera:
                 draw(i,triangles,color)
         depth = np.zeros_like(inverse)
         np.divide(1., inverse, out=depth, where=inverse > np.float32(1/FAR))
-        if self.kitchen and kitchen_background is not None:
-            background = self._background(kitchen_background,origin,to_camera)
+        info = _backdrop("non_kitchen")
+        composited = 0
+        if self.kitchen:
+            helper = kitchen_background
+            if helper is _DEFAULT_KITCHEN_BACKGROUND:
+                path = discovery_backdrop.SPLAT
+                asset_key = discovery_backdrop.scan_key(path)
+                info = discovery_backdrop.backdrop_status(path,asset_key=asset_key)
+                background = None
+                if not info["fallback"]:
+                    try:
+                        background = self._background(helper,origin,to_camera,asset_key=asset_key)
+                    except ValueError as exc:
+                        info.update(status="corrupt_scan",registered_kitchen=False,fallback=True,reason=str(exc))
+            else:
+                background = self._background(helper,origin,to_camera) if helper is not None else None
+                info = _backdrop("synthetic_override",fallback=background is None,sample_free=True,
+                                 reason="Sample-free camera override; no registered kitchen scan was used.")
             if background is not None:
                 scan_rgb, scan_depth = background
                 valid = np.isfinite(scan_depth) & (scan_depth>=NEAR) & (scan_depth<=FAR)
@@ -212,4 +261,13 @@ class HeadCamera:
                 outside = ~np.all((points>=lo) & (points<=hi),axis=1)
                 y,x = y[outside],x[outside]
                 rgb[y,x],depth[y,x] = scan_rgb[y,x],scan_depth[y,x]
-        return Frame(rgb, depth, float(data.time), step, phase)
+                composited = int(y.size > 0)
+        info = dict(info,total_frames=1,composited_frames=composited,
+                    registered_kitchen=info["registered_kitchen"] and bool(composited))
+        self._backdrop_info = accumulate_backdrop(self._backdrop_info,info)
+        return Frame(rgb, depth, float(data.time), step, phase, info)
+
+    def backdrop_provenance(self):
+        if self._backdrop_info is None and not self.kitchen:
+            return _backdrop("non_kitchen")
+        return merge_backdrops([self._backdrop_info] if self._backdrop_info else [],sensor=True)

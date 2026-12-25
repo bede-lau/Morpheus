@@ -9,7 +9,7 @@ This is only the backdrop. A policy that sees it is seeing the room around its w
 not a statement about what the policy can see of the task itself.
 
 Coordinates are the repository's world frame (Z up, metres), reached from the splat's raw
-frame through the kitchen matrix the viewer uses (`pipeline.training.kitchen.layout()`).
+frame through the kitchen matrix saved in the registered scene.
 The rasteriser uses no rotation quaternions: each splat is drawn as a disc of its largest
 scale, which keeps geometry and depth faithful and edges soft only to a few pixels.
 
@@ -22,25 +22,32 @@ term from the stored degree-0 coefficient, so it can run above 1.0 on highlights
 from __future__ import annotations
 
 from collections import OrderedDict
+from functools import lru_cache
 import gzip
+from hashlib import sha256
+import json
 import math
 from pathlib import Path
+from stat import S_ISREG
 import struct
 import threading
+import zlib
 
 import numpy as np
 
-from . import kitchen
 from .discovery_rooms import ROOMS
 
 ROOT = Path(__file__).resolve().parents[2]
 SPLAT = ROOT / "public/samples/rustic-kitchen-500k.spz"
+EXPECTED_SPLAT_BYTES = 7582907
+EXPECTED_SPLAT_SHA256 = "351f5f2ceb6ee9095a4b4100f864db9780a21cc6bdb8a70c6f88117cbb1d5fe0"
 # Same crop of the scan as createSplatCrop in src/training-kitchen.ts: the room itself.
 CROP_LOW, CROP_HIGH = np.array([.69, -2.6, -.2]), np.array([3.47, 3.43, 2.6])
 CACHE_ENTRIES = 32          # fixed viewpoints kept; a roaming camera re-renders
 MAX_RADIUS_PX = 4           # cap on a splat's disc, so cost is bounded at any resolution
 SOLID_OPACITY = .5          # splats at least this opaque take every pixel; fainter ones fill what is left
 MAGIC, VERSION = 0x5053474e, 2
+_CURRENT_SCAN = object()
 
 
 def work_area_masks(manipulating: bool):
@@ -69,17 +76,45 @@ def _inside(points, boxes):
     return out
 
 
-def load_splat(path: Path = SPLAT):
-    """The kitchen splat in world metres: positions (n, 3), scales (n,), linear colours (n, 3),
-    opacities (n,). None only when the file is missing."""
-    if not path.is_file():
+def scan_key(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
         return None
-    stat = path.stat()
-    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError as exc:
+        return str(path), exc.errno
+    if not S_ISREG(stat.st_mode):
+        return None
+    return str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _load_asset(path, key):
     with _LOCK:
-        if _LOADED.get("key") == key:
-            return _LOADED["data"]
-        raw = gzip.decompress(path.read_bytes())
+        return _read_asset(path,key)
+
+
+def _scan_transform():
+    room = json.loads((ROOT/"output/kitchen/scene.json").read_text())["source"]
+    objects = json.loads((ROOT/"output/simready/scene.json").read_text())["source"]
+    matrix = room["transform"]["matrix"]
+    if not np.allclose(matrix,objects["transform"]["matrix"]):
+        raise ValueError("The kitchen map and objects have different coordinate systems.")
+    return np.array(matrix,np.float64).reshape(4,4).T
+
+
+@lru_cache(maxsize=1)
+def _read_asset(path, key):
+    info = dict(scan_file=path.name,expected_sha256=EXPECTED_SPLAT_SHA256,actual_sha256=None,
+                expected_bytes=EXPECTED_SPLAT_BYTES,actual_bytes=None)
+    if key is None:
+        return dict(info,status="missing_scan",registered_kitchen=False,fallback=True,sample_free=True,
+                    reason=f"Kitchen scan file public/samples/{path.name} is missing."),None
+    try:
+        body = path.read_bytes()
+        info.update(actual_bytes=len(body),actual_sha256=sha256(body).hexdigest())
+        if scan_key(path) != key:
+            raise OSError("file changed while it was being read")
+        raw = gzip.decompress(body)
         magic, version, count, degree, fractional, flags, _ = struct.unpack("<IIIBBBB", raw[:16])
         if magic != MAGIC or version != VERSION or degree or flags:
             raise ValueError("The kitchen splat is not the SPZ version 2 file without harmonics that this renderer reads")
@@ -95,7 +130,7 @@ def load_splat(path: Path = SPLAT):
         stored = body[10 * count:13 * count].reshape(count, 3).astype(np.float32) / 255.
         colour = .5 + .282095 * ((stored - .5) / .15)
         scale = np.exp(body[13 * count:16 * count].reshape(count, 3).astype(np.float32) / 16. - 10.).max(axis=1)
-        matrix = np.array(kitchen.layout()["matrix"], np.float64).reshape(4, 4).T
+        matrix = _scan_transform()
         rotation, translation = matrix[:3, :3], matrix[:3, 3]
         # Same check the mesh grid makes: the kitchen matrix is the [x, z, -y] convention.
         raw_rotation = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
@@ -105,12 +140,32 @@ def load_splat(path: Path = SPLAT):
         keep = ((world >= CROP_LOW) & (world <= CROP_HIGH)).all(axis=1)
         data = (np.ascontiguousarray(world[keep]), np.ascontiguousarray(scale[keep]), np.ascontiguousarray(colour[keep]),
                 np.ascontiguousarray(opacity[keep]))
-        _LOADED.update(key=key, data=data)
-        return data
+    except (ValueError, OSError, EOFError, struct.error, zlib.error) as exc:
+        return dict(info,status="corrupt_scan",registered_kitchen=False,fallback=True,sample_free=False,
+                    reason=f"Kitchen scan is corrupt or unreadable: {exc}"),None
+    registered = (info["actual_bytes"],info["actual_sha256"]) == (EXPECTED_SPLAT_BYTES,EXPECTED_SPLAT_SHA256)
+    return dict(info,status="registered_scan" if registered else "mismatched_scan",
+                registered_kitchen=registered,fallback=False,sample_free=False,
+                reason=None if registered else "Kitchen scan SHA-256/size does not match the registered Rustic kitchen SPZ."),data
+
+
+def backdrop_status(path: Path = SPLAT, *, asset_key=_CURRENT_SCAN):
+    return _load_asset(path,scan_key(path) if asset_key is _CURRENT_SCAN else asset_key)[0].copy()
+
+
+def registered_status():
+    return backdrop_status(SPLAT)
+
+
+def load_splat(path: Path = SPLAT):
+    """The kitchen splat in world metres, or None when the file is missing."""
+    info,data = _load_asset(path,scan_key(path))
+    if info["status"] == "corrupt_scan":
+        raise ValueError(info["reason"])
+    return data
 
 
 _LOCK = threading.Lock()
-_LOADED: dict = {}
 
 
 def raster(positions, scales, colours, opacities, *, eye, right, down, forward, width, height, fx, fy, cx, cy):
@@ -195,7 +250,8 @@ def _axes(eye, right, down, forward):
     return eye, right, down, forward
 
 
-def kitchen_background(*, eye, right, down, forward, width, height, fx, fy, cx, cy, manipulating: bool):
+def kitchen_background(*, eye, right, down, forward, width, height, fx, fy, cx, cy, manipulating: bool,
+                       asset_key=_CURRENT_SCAN):
     """RGB (uint8 HxWx3) and optical-axis depth in metres (float32 HxW, inf where nothing is seen)
     of the registered kitchen around the work area, or None if the splat file is missing.
 
@@ -210,14 +266,17 @@ def kitchen_background(*, eye, right, down, forward, width, height, fx, fy, cx, 
     intrinsics = [float(v) for v in (fx, fy, cx, cy)]
     if width < 1 or height < 1 or not all(math.isfinite(v) for v in intrinsics) or fx <= 0 or fy <= 0:
         raise ValueError("Image size and intrinsics must be positive")
-    key = (tuple(np.round(eye, 6)) + tuple(np.round(np.concatenate([right, down, forward]), 6)) + tuple(np.round(intrinsics, 6)),
+    asset_key = scan_key(SPLAT) if asset_key is _CURRENT_SCAN else asset_key
+    key = (asset_key, tuple(np.round(eye, 6)) + tuple(np.round(np.concatenate([right, down, forward]), 6)) + tuple(np.round(intrinsics, 6)),
            width, height, bool(manipulating))
     with _LOCK:
         cached = _CACHE.get(key)
         if cached is not None:
             _CACHE.move_to_end(key)
             return cached
-    splat = load_splat(SPLAT)
+    info,splat = _load_asset(SPLAT,asset_key)
+    if info["status"] == "corrupt_scan":
+        raise ValueError(info["reason"])
     if splat is None:
         return None
     positions, scales, colours, opacities = splat
@@ -244,3 +303,4 @@ def cache_clear():
     """Forget every rendered viewpoint."""
     with _LOCK:
         _CACHE.clear()
+        _read_asset.cache_clear()
