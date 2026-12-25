@@ -40,7 +40,7 @@ The browser checks the displayed outlines and separately compares labels to simu
 
 ## Predictive detours
 
-Open [Predictive detours](http://127.0.0.1:5197/?view=crossing&detour=right) from **Rustic kitchen**. Select G1 or Go2 and press **Start**. The red cart rolls laterally through part of the aisle. The walker shifts to the open side, passes the cart while it is moving, then returns toward the magenta marker. Choose **Start cart on the left** to mirror the trial.
+Open [Predictive detours](http://127.0.0.1:5197/?view=crossing&detour=right) under **Teach → Avoid obstacles**. Select G1 or Go2 and press **Start**. The red cart rolls laterally through part of the aisle. The walker shifts to the open side, passes the cart while it is moving, then returns toward the magenta marker. Choose **Start cart on the left** to mirror the trial.
 
 - The inset shows a camera estimate of the route. Green traces the robot, orange marks the cart, the dashed outline forecasts its position in 0.6 seconds and magenta marks the goal. The two axes use different display scales. The forecast and velocity are measured relative to the marker, positive to the robot's initial left. A dash means no live estimate.
 - Try **Reverse cart** during the approach. **Block aisle** drives the cart to the middle. The robot should hold if there is no clear lane. **Resume rolling** sets the cart moving again. **Park cart** moves it aside. **Cover camera** suppresses all camera inputs. A fresh observation sequence is required to move again. A cart deliberately driven into the walker at close range can still cause contact and end the trial.
@@ -72,7 +72,7 @@ Recordings, first-person screenshots, ground truth, estimates and commands are s
 
 ## Yield to a moving cart
 
-Open [Camera navigation](http://127.0.0.1:5197/?view=crossing) or choose **Avoid a moving cart** in **Rustic kitchen**. Select G1 or Go2 and press **Start**. A red cart enters the aisle and returns to the right. Watch the speed command go to zero before it reaches the center. The robot waits for a clear view and then walks toward the magenta sign. The sign is a visual target.
+Open [Camera navigation](http://127.0.0.1:5197/?view=crossing) or choose **Teach → Avoid obstacles → Camera navigation**. Select G1 or Go2 and press **Start**. A red cart enters the aisle and returns to the right. Watch the speed command go to zero before it reaches the center. The robot waits for a clear view and then walks toward the magenta sign. The sign is a visual target.
 
 - **Block aisle** keeps the cart in the path. Choose **Clear aisle** to let the robot continue. **Send cart across** triggers another crossing from the current cart position. Use these before the robot reaches the cart. Driving the cart into the side of the robot can cause contact and end the run.
 - **Cover camera** removes both images. The simulator keeps stepping with a standing command. **Pause** freezes the simulation after the current request. On resume the controller rejects an expired observation. **Restart** creates a new simulation. Opening another crossing tab also replaces the session.
@@ -103,7 +103,7 @@ Traces, screenshots and optional recordings go to `.morpheus/training/browser/cr
 
 ## Follow an object
 
-Open [Follow an object](http://127.0.0.1:5197/?view=vision) from **Rustic kitchen**. Leave **avocado** selected and press **Start tracking**. Move the slider from 1.00 to 1.80 m while the robot walks. The estimated stop should move forward. Hide the object and check that motion pauses. Show it again, click **Review object** and compare the two images. If you recognize the original, choose **Confirm original** to resume. Switching the prop to a bottle tests whether the robot rejects a different object. The target field and scene selector are independent.
+Open [Follow an object](http://127.0.0.1:5197/?view=vision) under **Teach**. Leave **avocado** selected and press **Start tracking**. Move the slider from 1.00 to 1.80 m while the robot walks. The estimated stop should move forward. Hide the object and check that motion pauses. Show it again, click **Review object** and compare the two images. If you recognize the original, choose **Confirm original** to resume. Switching the prop to a bottle tests whether the robot rejects a different object. The target field and scene selector are independent.
 
 To test a second object, start following the avocado and select **Water bottle** under **Second object**. Move the target to 1.80 m. Press **Move into the path** to interrupt the walk and **Move to the side** to resume. Choosing a second avocado pauses tracking. After the camera sees two matches, remove the copy, click **Review object** and check the frozen image. Press **Confirm original** only if you know that it is the original object. **Keep looking** resumes the camera while the robot stays still. You can correct the scene and review again without restarting the walk.
 
@@ -775,7 +775,7 @@ Run `python scripts/vision-task-browser.py` for the desktop task and `python scr
 
 ### Start from the kitchen training box
 
-Open [Rustic kitchen training](http://127.0.0.1:5197/?view=train&room=kitchen), choose G1 or Go2, and type the task. **Check camera-guided task** shows the ordered steps and the starting interval for the visible object. For a quick trial, use **Use a moving-object example** before checking. Open the first-person view to arrange the scene, then press **Run kitchen task**. The draft keeps the original text and robot through reload and when returning to the kitchen training page. It lives in the current tab. The URL contains an opaque draft identifier.
+Open [Rustic kitchen training](http://127.0.0.1:5197/?view=train&room=kitchen), choose G1 or Go2, and type the task. Open **Use the robot’s camera instead**. **Check camera-guided task** shows the ordered steps and the starting interval for the visible object. For a quick trial, choose **Follow a moving object** before checking. Open the first-person view to arrange the scene, then press **Run kitchen task**. The draft keeps the original text and robot through reload and when returning to the kitchen training page. It lives in the current tab. The URL contains an opaque draft identifier.
 
 The check uses the same local parser as the camera worker. It accepts a single approach or up to 12 explicit actions. It intersects the distances required by each camera stop with the fixed room landmarks, the approach offset, and the forward aisle. A fixed stop outside the camera's walking range, a backwards ordering, or a combination with no valid target position fails before policy preparation. A valid preview describes where a target could make the plan fit. The first actual frame still has to locate a match inside that interval and pass the regular camera and route checks. Subsequent steps recheck their paths using the latest evidence. The mapped-stop trainer remains available from the same input.
 

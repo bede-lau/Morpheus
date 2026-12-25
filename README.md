@@ -95,11 +95,11 @@ flowchart LR
 
 ## ▍The demo
 
-The app opens straight into the show. Every number on screen is read from data recorded in this repository: the scan, the terra detections, the luna traces, the SimReady meshes, the MuJoCo report and the planned rollouts.
+Open **Take the tour** (`/?view=demo`) and choose **Start the tour**. The pictures below show an earlier layout of the same steps. Every number on screen is read from data recorded in this repository: the scan, the terra detections, the luna traces, the SimReady meshes, the MuJoCo report and the planned rollouts.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/media/00-bloom.jpg" alt="Splat bloom-in"/><br/><sub><b>00 · BLOOM.</b> Click the kitchen. Half a million gaussians reveal through an expanding sphere mask while the camera dollies in.</sub></td>
+<td width="50%"><img src="docs/media/00-bloom.jpg" alt="Splat bloom-in"/><br/><sub><b>00 · BLOOM.</b> Start the tour. Half a million gaussians reveal through an expanding sphere mask while the camera dollies in.</sub></td>
 <td width="50%"><img src="docs/media/01-scan.jpg" alt="Scan sweep"/><br/><sub><b>01 · SCAN.</b> Floor plane fitted on a tilted capture, 90k surface samples, room crop and cutaway.</sub></td>
 </tr>
 <tr>
@@ -116,18 +116,17 @@ The app opens straight into the show. Every number on screen is read from data r
 sequenceDiagram
     autonumber
     actor U as Presenter
-    participant D as Demo page (/)
+    participant D as Tour page (/?view=demo)
     participant V as RoomViewer<br/>Three.js + Spark
     participant E as Env API :8000
     participant O as Object API :8001
     participant R as RobotScene + POV
 
-    U->>D: click "Rustic kitchen"
+    U->>D: Start the tour
     D->>E: GET /api/environments/kitchen
     E-->>D: scene · validation · splat/mesh URLs · world transform
     D->>V: load splat + mesh, applyWorldTransform, crop, cutaway
     V-->>U: sphere-mask bloom-in
-    U->>D: MORPH TO SIM
     D->>V: 01 scan sweep (floor → cutaway)
     D->>D: 02 replay terra detections (/discovery/*.json)
     D->>O: GET /api/objects/scene
@@ -237,7 +236,8 @@ pipeline/.venv/bin/python -m pipeline.object_server     # :8001  SimReady object
 
 | URL | What |
 | --- | --- |
-| `/` | The demo: blank canvas → bloom → morph to sim → robots |
+| `/` | Home: the four steps and recent runs. See [the page map](docs/DESIGN.md#page-map) |
+| `/?view=demo` | The tour: scan → objects → physics → robots |
 | `/?view=workspace` | Task runner, robot POV, verdicts, compare, fly camera |
 | `/?view=vision` | [First-person kitchen tracking](docs/KITCHEN_VISION.md) with G1 or Go2. Requires the local camera worker. |
 | `/?view=objects` | Manual select → identify with Decisions → replace |
