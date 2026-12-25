@@ -169,8 +169,9 @@ def rollout(bench, grasp, target, rng, robot):
                        (Setpoint((*aside,z+lift),yaw,shut),190)):
         finish = command(goal)
         for i in range(chunk,ticks+1,chunk):
-            bench.drive(data,now+(finish-now)*i/ticks)
-            mj.mj_step(bench.model,data,chunk)
+            for _ in range(chunk):      # a bench may limit joint speed on every physics step
+                bench.drive(data,now+(finish-now)*i/ticks)
+                mj.mj_step(bench.model,data)
             _,_,hit = _touch(bench,data,target,wrench)
             if hit or data.warning.number.any():
                 return False
@@ -279,7 +280,8 @@ def generate(count, workers, out, first=SEEDS, miner=None, robot="g1"):
     return data
 
 
-def fit(data, *, members=3, epochs=14, seed=0, mirrored=True):
+def fit(data, *, members=3, epochs=14, seed=0, mirrored=True, start=None):
+    """``start`` holds the networks of another robot to adapt instead of training from nothing."""
     import torch
     from torch.nn import functional as F
 
@@ -295,9 +297,11 @@ def fit(data, *, members=3, epochs=14, seed=0, mirrored=True):
         torch.manual_seed(seed+member)
         rng = np.random.default_rng(seed+member)
         net = grasp_model.network().to(device)
+        if start is not None:
+            net.load_state_dict(start[member%len(start)])
         steps = epochs*math.ceil(len(train)/256)
         optimizer = torch.optim.AdamW(net.parameters(),1e-3,weight_decay=1e-2)
-        schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer,3e-3,total_steps=steps)
+        schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer,3e-3 if start is None else 1e-3,total_steps=steps)
         for _ in range(epochs):
             order = rng.permutation(train)
             for k in range(0,len(order),256):
@@ -355,18 +359,20 @@ def main():
     parser.add_argument("--workers",type=int,default=6)
     parser.add_argument("--data",type=Path,default=grasp_model.ROOT,help="Folder for the reusable datasets")
     parser.add_argument("--robot",choices=sorted(ROBOTS),default="g1")
+    parser.add_argument("--start",type=Path,help="Weights of another robot to adapt instead of training from nothing")
     args = parser.parse_args()
+    start = args.start and grasp_model.load(args.start).states()
     rig = ROBOTS[args.robot]().rig
     args.data.mkdir(parents=True,exist_ok=True)
     first,final = args.data/"round-1.pt",grasp_model.path(rig)
     data = _round(args.data/"grasp-data-1.npz",args.scenes,args.workers,SEEDS,None,args.robot)
     if not first.is_file():
-        grasp_model.save(*fit(data,mirrored=rig.mirrored),first,rig)
+        grasp_model.save(*fit(data,mirrored=rig.mirrored,start=start),first,rig)
     if args.mined:
         more = _round(args.data/"grasp-data-2.npz",args.mined,args.workers,SEEDS+args.scenes,first,args.robot)
         data = [np.concatenate(pair) for pair in zip(data,more)]
         del more
-    states,report = fit(data,mirrored=rig.mirrored)
+    states,report = fit(data,mirrored=rig.mirrored,start=start)
     # Networks from both rounds disagree in useful ways, so the final scorer keeps them all.
     states = grasp_model.load(first).states()+states
     report.update(members=len(states),scenes=args.scenes,mined=args.mined,first_seed=SEEDS)
