@@ -32,6 +32,7 @@ LIBRARY_NAME = "vision-manipulation-skills.json"
 PLACE_DISTANCE = .08
 LANDING_SPEED = .6      # m/s, a free fall of about 2 cm. Anything faster was dropped or thrown.
 NEIGHBOUR_MOTION = .015
+CAMERA_FAULTS = {"blind","stale_observation","invalid_observation"}
 UNSAFE = {"distractor_contact":"The robot touched another object.","distractor_motion":"Another object was moved.",
           "unverified_target":"Physics could not confirm what the robot touched."}
 _SIDE = r"(?:(?:over |down )?(?:to|on|toward|towards) (?:the |your )?)?(left|right|forward|back)(?: side)?"
@@ -291,7 +292,7 @@ class ReplayFailed(ValueError):
 def revalidate(skill, *, starts=3, check=None, control_counter=None, first=907, **scene):
     """Frozen policy and saved skill from starts it has not seen, with no search and no replanning trials.
 
-    An unsafe start ends the check, so fewer than ``starts`` cases come back."""
+    An unsafe start or a camera fault ends the check, so fewer than ``starts`` cases come back."""""
     cases,unsafe = [],None
     for pose_seed in range(first,first+101):
         if len(cases)==starts:
@@ -304,7 +305,7 @@ def revalidate(skill, *, starts=3, check=None, control_counter=None, first=907, 
             result = dict(success=False,failure_code="cancelled",reason="Discovery cancelled.",commanded_control_steps=0)
         cases.append(_case(result,pose_seed))
         unsafe = hazard(result.get("evidence"),result["commanded_control_steps"])
-        if unsafe is not None:
+        if unsafe is not None or result["failure_code"] in CAMERA_FAULTS:
             break
     passed = sum(c["success"] for c in cases)
     return dict(passed=passed,total=len(cases),as_is=passed,replanned=0,unsafe=unsafe,cases=cases)

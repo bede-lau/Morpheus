@@ -90,11 +90,13 @@ class ServiceFaultTests(unittest.TestCase):
     def test_a_fault_in_a_held_start_or_the_save_replay_saves_nothing(self):
         for fault in ("black_rgb","zero_time","half_nan_depth"):
             with self.subTest(fault=fault):
-                result,_ = self.vision("kitchen",fault,break_run=2)
+                result,calls = self.vision("kitchen",fault,break_run=2)
+                self.assertEqual(len(calls),3)      # the third start never runs
                 self.assertEqual((result["status"],result["failure_code"]),("failed","held_starts_failed"))
                 self.assertFalse(self.library.exists())
-        with self.assertRaisesRegex(ValueError,"failed its replay"):
-            self.vision("kitchen","black_rgb",break_run=4)
+        result,_ = self.vision("kitchen","black_rgb",break_run=4)
+        self.assertEqual((result["status"],result["failure_code"]),("failed","invalid_observation"))
+        self.assertEqual(result["save_replay"]["failure_code"],"invalid_observation")
         self.assertFalse(self.library.exists())
 
 
