@@ -81,6 +81,12 @@ def test_clean_frames_and_randomized_padded_shifts(real_frames):
             assert integrity_reason(bad.rgb,bad.depth,cal), (direction,magnitude,channel)
 
 
+def test_a_blank_color_image_is_rejected(real_frames):
+    for frame,cal in real_frames:
+        for value in (0,128,255):
+            assert integrity_reason(np.full_like(frame.rgb,value),frame.depth,cal)
+
+
 def test_depth_geometry_catches_vertical_shift_without_padding(real_frames):
     for frame,cal in real_frames:
         h = frame.depth.shape[0]

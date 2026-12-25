@@ -55,6 +55,8 @@ def integrity_reason(rgb, depth, calibration):
     for available in (valid,color):
         if not (available[:,0].any() and available[:,-1].any() and available[-1].any()):
             return "RGB-D integrity: an outer border has no samples."
+    if np.all(rgb == rgb[0,0]):
+        return "RGB-D integrity: the color image is blank."
     if np.mean(valid != color) >= _MASK_DISAGREEMENT:
         return "RGB-D integrity: color and depth coverage disagree."
     if _off_axis_planes(np.where(valid,depth,0.),calibration):

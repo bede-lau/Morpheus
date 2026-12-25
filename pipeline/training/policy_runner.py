@@ -16,11 +16,12 @@ from .policy_perception import make_target
 from .policy_rig import command
 from .semantic_evaluator import LiftTelemetry
 from .semantic_perception import LABEL, SelectionError
+from .sensor_integrity import integrity_reason
 from .vision_policy import Blind, Command
 
 MAX_SECONDS = 32.
 MAX_LOOKS = 40
-FROZEN_TRAVEL = .09
+SETTLED = 1e-5      # meters: a picture that was still changing by more than this does not stop at once by itself
 
 
 def _issued(setpoint):
@@ -28,34 +29,56 @@ def _issued(setpoint):
 
 
 class _Eyes:
-    """Camera access that validates every frame the policy could act on."""
-    def __init__(self, camera, bench):
-        self.camera,self.bench = camera,bench
-        cal = camera.calibration
-        self.shape = cal["height"],cal["width"]
+    """Camera access that validates every source frame, on both streams, before the policy could act on it."""
+    def __init__(self, camera):
+        self.camera = camera
+        self.live = False       # a camera may only be dark before control starts
+        self.moves = 0          # commands so far that moved the hand
+        self.grips = False
+        self.streams = {}       # last frame of each stream: source time, executor time, moves, change and pixels
         self.t = None
-        self.last = self.anchor = None
+        camera.guard = self.check
+
+    def check(self, frame, actual):
+        shape = actual.depth.shape
+        cal = self.camera.calibration
+        last = self.streams.get(shape)
+        if last is not None and actual.t<=last[1]:
+            last = None         # two frames of the same instant may match
+        check_frame(frame.rgb,frame.depth,frame.t,shape=shape,previous_t=None if last is None else last[0],
+                    now=actual.t,limits=(cal["depth_min"],cal["depth_max"]),dark=not self.live)
+        change = 0. if last is None else float(np.max(np.abs(last[5]-frame.depth)))
+        # A stream can freeze while its clock runs. A moving hand always changes the picture. What a still hand
+        # holds creeps and comes to rest gradually.
+        if (last is not None and change==0. and np.array_equal(last[4],frame.rgb)
+                and (self.moves>last[2] or self.grips and last[3]>SETTLED)):
+            raise InvalidObservation("Camera image is frozen.","stale_observation")
+        self.streams[shape] = float(frame.t),actual.t,self.moves,change,frame.rgb.copy(),frame.depth.copy()
 
     def frame(self, data, commands, step):
+        before,now = commands[-2:]
+        self.moves += (now.tool,now.yaw,now.jaw)!=(before.tool,before.yaw,before.jaw)
+        self.grips = now.jaw>0.
         self.camera.capture(data,[_issued(c) for c in commands[-6:]],step)
+        return self._current()
+
+    def start(self):
+        """The first frame, delivered at the pose it was taken from, starts control."""
+        self.live = True
+        seen = self._current()
+        check_frame(seen.rgb,seen.depth,self.t,shape=seen.depth.shape)
+
+    def _current(self):
         seen = self.camera.current
-        t = float(self.camera.frame_time if getattr(self.camera,"frame_time",None) is not None else data.time)
-        check_frame(seen.rgb,seen.depth,t,shape=self.shape,previous_t=self.t)
-        self.t = t
-        # A stream can freeze while its clock runs. The moving hand must change the picture.
-        tool = np.asarray(commands[-1].tool)
-        same = self.last is not None and np.array_equal(self.last[0],seen.depth) and np.array_equal(self.last[1],seen.rgb)
-        if not same:
-            self.anchor = tool
-        elif np.linalg.norm(tool-self.anchor)>FROZEN_TRAVEL:
-            raise InvalidObservation("Camera image is frozen.","stale_observation")
-        self.last = seen.depth,seen.rgb
+        self.t = self.streams[seen.depth.shape][0]
         return seen
 
     def detail(self, data, step):
         sensor = self.camera.recognition_sensor
         rgb,depth = self.camera._policy_pixels(sensor.capture(data,step=step,phase=self.camera.phase))
-        check_frame(rgb,depth,float(data.time),shape=(sensor.height,sensor.width))
+        reason = integrity_reason(rgb,depth,sensor.calibration)
+        if reason is not None:
+            raise InvalidObservation(reason,"blind")
         return Detail(rgb,depth,dict(sensor.calibration,work_volume=self.camera.calibration["work_volume"],
                                      pixel_scale=sensor.pixel_scale))
 
@@ -68,7 +91,7 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
     data,_ = bench.reset()
     current = Setpoint(tuple(rig.home),0.,0.,"start")
     commands = [current]
-    eyes = _Eyes(camera,bench)
+    eyes = _Eyes(camera)
     frames,frame_steps = [],[]
     step = 0
     commanded = 0
@@ -100,14 +123,12 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
         estimate = camera.tracker.estimates[LABEL]
         if estimate.pos_base is None:
             raise SelectionError("No camera-selected object to act on.",status="absent")
-        eyes.t = float(data.time)-1e-9
+        eyes.start()
         first = eyes.detail(data,step)
         cloud = camera.tracker.grasp_cloud
         if cloud is None:
             raise InvalidObservation("The selected object has no visible surface.","no_surface")
         target = make_target(cloud,estimate.pos_base,first.depth,first.calibration,rig,current.tool)
-        # The first frame, delivered at the pose it was taken from, starts control.
-        check_frame(camera.current.rgb,camera.current.depth,float(data.time),shape=eyes.shape)
         telemetry = LiftTelemetry(bench,data)
         policy.reset(target,rig)
         keep()
@@ -116,7 +137,7 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
         while step<limit_steps:
             poll(check)
             live = camera.tracker.estimates[LABEL]
-            observation = PolicyInput(float(data.time),seen.rgb,seen.depth,camera.calibration,tuple(commands[-6:]),
+            observation = PolicyInput(eyes.t,seen.rgb,seen.depth,camera.calibration,tuple(commands[-6:]),
                                       live.pos_base if live.state=="tracked" else None,detail)
             action = policy.act(observation)
             detail = None
@@ -159,6 +180,9 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
             seen = eyes.frame(data,commands,step)
     except InvalidObservation as exc:
         stop = Stop(str(exc),exc.code)
+        camera.blind = str(exc)
+    except Blind as exc:
+        stop = Stop(str(exc),"blind")
         camera.blind = str(exc)
     if stop is None and not finished:
         stop = Stop("Physics became unstable." if invalid else "The policy ran out of time.",

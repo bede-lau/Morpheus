@@ -99,17 +99,27 @@ class InvalidObservation(RuntimeError):
         self.code = code
 
 
-def check_frame(rgb, depth, t, *, shape, previous_t=None):
-    """Raise before any command is issued from a frame that cannot be trusted."""
+MAX_AGE = .025      # half a frame interval: an older frame predates the last command
+
+
+def check_frame(rgb, depth, t, *, shape, previous_t=None, now=None, limits=None, dark=False):
+    """Raise before any command is issued from a frame that cannot be trusted.
+
+    Pass the source's own pixels and timestamp. ``now`` is the executor's clock, ``limits`` the sensor's depth
+    range, and ``dark`` lets a camera without depth pass while the arm waits. Zero depth means no reading.
+    """
     if (not isinstance(rgb,np.ndarray) or not isinstance(depth,np.ndarray)
-            or rgb.shape!=(*shape,3) or depth.shape!=tuple(shape) or rgb.dtype!=np.uint8):
+            or rgb.shape!=(*shape,3) or depth.shape!=tuple(shape) or rgb.dtype!=np.uint8 or depth.dtype!=np.float32):
         raise InvalidObservation("Camera frame has the wrong shape or type.")
-    if not np.isfinite(depth).all() or np.any(depth<0.):
-        raise InvalidObservation("Camera depth contains invalid values.")
-    if not math.isfinite(t) or previous_t is not None and t<=previous_t:
+    if (not isinstance(t,(int,float,np.integer,np.floating)) or not math.isfinite(t)
+            or previous_t is not None and t<=previous_t or now is not None and abs(t-now)>MAX_AGE):
         raise InvalidObservation("Camera frame is stale.","stale_observation")
-    if np.count_nonzero(depth)<.05*depth.size:
+    finite = np.isfinite(depth)
+    if not dark and np.count_nonzero(finite&(depth>0.))<.05*depth.size:
         raise InvalidObservation("Camera depth is unavailable.","blind")
+    low,high = (0.,math.inf) if limits is None else limits
+    if not finite.all() or np.any((depth!=0.)&((depth<low*.999)|(depth>high*1.001))):
+        raise InvalidObservation("Camera depth contains invalid values.")
 
 
 def limit(rig, current, goal, dt):

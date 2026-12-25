@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -19,7 +20,8 @@ from pipeline.training.policy_perception import visibility
 from pipeline.training.policy_rig import G1, command, to_base
 from pipeline.training.semantic_perception import LABEL, SelectionError, SemanticTracker, discover_candidates
 from pipeline.training.semantic_request import UnsupportedRequest
-from pipeline.training.vision_camera import HeadCamera, calibration, mount
+from pipeline.training.vision_camera import Frame, HeadCamera, calibration, mount
+from pipeline.training.vision_hooks import FAULTS, CameraFault
 from pipeline.training.vision_verifier import CameraRun
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +83,105 @@ class RigTests(unittest.TestCase):
                 np.testing.assert_allclose(geom.size,half,atol=1e-6,err_msg=name)
 
 
+PHASES = ("travel","descend","grasp","lift","hold","carry","place","retreat")
+
+
+class CameraFaultTests(unittest.TestCase):
+    def broken(self, fault, phase, stream="both", station="kitchen", once=False):
+        """Run a placement whose camera fails in ``phase``. Return the hook, the result and the steps commanded."""
+        now = dict(phase="start",steps=0)
+        hook = CameraFault(fault,lambda:now["phase"]==phase,lambda:now["steps"],stream=stream,once=once)
+
+        def step():
+            now["steps"] += 1
+
+        result,_ = episode(hook=hook,disturb=lambda bench,data,name:now.update(phase=name),on_step=step,
+                           place="right",station=station)
+        return hook,result,now["steps"]
+
+    def assert_stopped(self, hook, result, steps):
+        self.assertIsNotNone(hook.at,"the fault never reached the camera")
+        self.assertEqual(steps-hook.at,0)
+        self.assertFalse(result["success"])
+        self.assertIn(result["stop"].code,("blind","stale_observation","invalid_observation"))
+
+    def test_reported_faults_stop_the_arm_at_both_stations(self):
+        for station in STATIONS:
+            for fault in ("black_rgb","zero_time","half_nan_depth"):
+                with self.subTest(station=station,fault=fault):
+                    self.assert_stopped(*self.broken(fault,"travel",station=station))
+
+    def test_every_fault_on_either_stream_stops_the_arm(self):
+        # The policy looks in detail after a lift, after a hold and after letting go.
+        looks = ("lift","hold","retreat")
+        for i,fault in enumerate(FAULTS):
+            for stream,phases in (("tracking",PHASES),("detail",looks)):
+                phase,station = phases[i%len(phases)],list(STATIONS)[i%2]
+                with self.subTest(fault=fault,stream=stream,phase=phase,station=station):
+                    self.assert_stopped(*self.broken(fault,phase,stream,station))
+
+    def test_one_bad_detailed_frame_is_enough_to_stop(self):
+        for fault in ("black_rgb","half_nan_depth","frozen_pixels"):
+            with self.subTest(fault=fault):
+                self.assert_stopped(*self.broken(fault,"hold","detail",once=True))
+
+    def test_a_camera_that_is_bad_from_the_start_never_moves_the_arm(self):
+        for stream in (120,480):
+            for fault in ("black_rgb","half_nan_depth","no_depth","wrong_shape","wrong_dtype","future_time"):
+                with self.subTest(fault=fault,stream=stream):
+                    steps = []
+                    hook = lambda frame:FAULTS[fault](frame,frame) if frame.depth.shape[0]==stream else frame
+                    result,_ = episode(hook=hook,on_step=lambda:steps.append(1))
+                    self.assertEqual(len(steps),0)
+                    self.assertFalse(result["success"])
+
+    def test_a_view_that_comes_to_rest_is_not_called_frozen(self):
+        home = Setpoint(G1.home,0.,0.)
+        held,raised = replace(home,jaw=.05),replace(home,tool=(.4,.1,.2),jaw=.05)
+        for before,now,changes,frozen in (
+                (held,held,(1e-4,1e-6,0.,0.),False),    # an object settling in a still hand
+                (home,home,(.4,0.,0.),False),           # something covers the open, waiting hand
+                (held,held,(1e-4,0.),True),             # the creep of a held object ends at once
+                (held,raised,(1e-4,1e-6,0.),True),      # the hand moves and nothing changes
+                (home,replace(home,yaw=.1),(.1,0.),True)):
+            with self.subTest(changes=changes,moving=now!=before):
+                depth,t = np.ones(SHAPE,np.float32),0.
+                rgb = np.zeros((*SHAPE,3),np.uint8)
+                camera = SimpleNamespace(calibration=calibration(),capture=lambda *_:eyes.check(frame,frame))
+                eyes = policy_runner._Eyes(camera)
+                frame = Frame(rgb,depth,t,0,"policy")
+                eyes.check(frame,frame)
+                eyes.live = True
+                camera.current = frame
+
+                def run():
+                    nonlocal frame
+                    for change in changes:
+                        moved = frame.depth.copy()
+                        moved[60,80] += change
+                        frame = replace(frame,depth=moved,t=frame.t+.05)
+                        eyes.frame(None,[before,now],0)
+
+                if frozen:
+                    with self.assertRaisesRegex(InvalidObservation,"frozen"):
+                        run()
+                else:
+                    run()
+
+    def test_the_source_timestamp_reaches_the_policy_and_the_recording(self):
+        seen = []
+
+        class Watched(GraspPolicy):
+            def act(self, observation):
+                seen.append(observation.t)
+                return super().act(observation)
+
+        result,_ = episode(policy=Watched(Centered()),hook=lambda frame:replace(frame,t=frame.t+.003))
+        self.assertTrue(result["success"],result["stop"])
+        self.assertAlmostEqual(seen[0],.003)
+        self.assertAlmostEqual(seen[-1]%.05,.003)
+
+
 class ContractTests(unittest.TestCase):
     def test_interface_names_no_simulator_object_or_robot(self):
         tree = ast.parse((ROOT/"pipeline/training/policy_interface.py").read_text())
@@ -104,9 +205,19 @@ class ContractTests(unittest.TestCase):
         negative = depth.copy(); negative[0,0] = -1
         for args,previous in (((rgb,bad,.1),None),((rgb,negative,.1),None),((rgb,depth*0,.1),None),
                               ((rgb[:60],depth,.1),None),((rgb.astype(float),depth,.1),None),((None,depth,.1),None),
-                              ((rgb,depth,.1),.1),((rgb,depth,.1),.2),((rgb,depth,math.nan),None)):
+                              ((rgb,depth.astype(float),.1),None),((rgb,depth,None),None),((rgb,depth,.1),.1),((rgb,depth,.1),.2),((rgb,depth,math.nan),None)):
             with self.assertRaises(InvalidObservation):
                 check_frame(*args,shape=SHAPE,previous_t=previous)
+        limits = dict(shape=SHAPE,limits=(.1,4.))
+        check_frame(rgb,depth,.1,now=.1,**limits)
+        check_frame(rgb,depth*0,.1,dark=True,**limits)
+        for value in (np.inf,.01,9.):
+            bad[3,4] = value
+            with self.assertRaises(InvalidObservation):
+                check_frame(rgb,bad,.1,**limits)
+        for now in (.05,.2,5.):
+            with self.assertRaises(InvalidObservation):
+                check_frame(rgb,depth,.1,now=now,**limits)
 
     def test_any_requested_motion_is_clamped_to_reach_and_speed(self):
         rng = np.random.default_rng(0)
