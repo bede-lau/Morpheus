@@ -29,34 +29,30 @@ button.mor-menu.mor-menu {
   max-width: 100%;
   min-width: 0;
   width: 100%;
-  height: 36px;
-  padding: 0 11px;
+  min-height: 42px;
+  padding: 0 12px;
   background: #fff;
-  color: #1c2321;
-  border: 1px solid #dce0de;
-  border-radius: 8px;
-  box-shadow: 0 1px 2px #1111;
-  font:
-    500 13px/1.35 -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  color: var(--ink, #15171c);
+  border: 1px solid var(--edge, #878b94);
+  border-radius: 7px;
+  font: 500 15px/1.35 var(--body, system-ui, sans-serif);
   text-transform: none;
   letter-spacing: normal;
   cursor: pointer;
 }
 button.mor-menu.mor-menu:hover,
 button.mor-menu.mor-menu[data-popup-open] {
-  background: #f5f6f6;
+  background: var(--sunk, #f6f6f4);
+  border-color: var(--ink, #15171c);
 }
 button.mor-menu.mor-menu:focus-visible {
-  outline: 3px solid #5d8b8050;
-  outline-offset: 1px;
+  outline: 3px solid var(--tape, #1747f0);
+  outline-offset: 2px;
 }
 button.mor-menu.mor-menu:disabled,
 .mor-choice[data-disabled] {
-  opacity: 0.5;
-  cursor: default;
+  color: #656973;
+  cursor: not-allowed;
 }
 .mor-menu > span {
   white-space: nowrap;
@@ -95,11 +91,7 @@ button.mor-menu.mor-menu:disabled,
   transition:
     opacity 0.1s,
     transform 0.1s;
-  font:
-    400 14px/1.4 -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  font: 400 15px/1.4 var(--body, system-ui, sans-serif);
   outline: none;
 }
 .mor-popup[data-starting-style],
@@ -122,7 +114,7 @@ button.mor-menu.mor-menu:disabled,
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 7px 8px;
+  padding: 9px 8px;
   border-radius: 5px;
   outline: 0;
   cursor: pointer;
@@ -130,13 +122,7 @@ button.mor-menu.mor-menu:disabled,
   overflow-wrap: anywhere;
 }
 .mor-choice[data-highlighted] {
-  background: #f1f2f2;
-}
-.workspace .mor-menu,
-.settings-row .mor-menu,
-.compact-label .mor-menu {
-  width: auto;
-  max-width: 65%;
+  background: var(--tape-soft, #e7ecff);
 }
 @media (prefers-reduced-motion: reduce) {
   .mor-popup {
