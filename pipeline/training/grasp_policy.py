@@ -248,7 +248,7 @@ class GraspPolicy:
         x,y = self.rig.aside(now.tool)
         if not self._there(now,x,y,self.clear_height):
             up = now.tool[2]<self.clear_height-.004
-            return self._to(now.tool[0] if up else x,y,self.clear_height,now.yaw,0.,"travel")
+            return self._to(*(now.tool[:2] if up else (x,y)),self.clear_height,now.yaw,0.,"travel")
         if self.purpose!="first":
             return self._look(self.purpose)
         # Nothing has been touched yet. Wait for whatever covers or moves the target.
