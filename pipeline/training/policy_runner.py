@@ -28,8 +28,10 @@ def _issued(setpoint):
     return Command(tuple(setpoint.tool),setpoint.jaw,wrist_yaw=setpoint.yaw)
 
 
-def _in_view(setpoint, rig, calibration, margin=4):
-    """Whether part of the hand should show in the picture, from the command and the camera's calibration alone."""
+def _in_view(setpoint, rig, calibration, margin=8):
+    """Whether part of the hand should show in the picture, from the command and the camera's calibration alone.
+
+    ``margin`` is in pixels. The boxes are a little larger than the hand, so their edge can show before it does."""
     grid = np.stack(np.meshgrid(*[(-1.,0.,1.)]*3),axis=-1).reshape(-1,3)
     points = np.concatenate([np.add(center,grid*half) for center,half in rig.boxes])
     c,s = np.cos(setpoint.yaw),np.sin(setpoint.yaw)

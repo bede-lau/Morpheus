@@ -519,7 +519,7 @@ class GraspPolicy:
         expected = np.median(self.target.points[:,:2],axis=0)+moved
         self.origin = expected
         if self.returning:
-            return Stop("No clear space was visible on that side, so the object was put back.","no_space")
+            return Stop("No clear space was visible on that side, so the object was lowered instead of moved.","no_space")
         if any(np.linalg.norm(np.median(points[:,:2],axis=0)-expected)<.045 for _,_,points in self._find(seen.detail,now)):
             return Done()
         if not self.aside:

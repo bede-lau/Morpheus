@@ -149,6 +149,8 @@ class CameraFaultTests(unittest.TestCase):
             self.assertTrue(all(seen(x,z) for x in (.45,.6,.7) for z in (-.1,0.,.1)))
             self.assertTrue(seen(G1.home[0],G1.home[2]))
         self.assertFalse(policy_runner._in_view(Setpoint((.14,.24,-.005),0.,0.),G1,calibration()))
+        # The box around the hand reaches the last rows here, but the hand itself does not.
+        self.assertFalse(policy_runner._in_view(Setpoint((.164,-.004,.0162),-.314,0.),G1,calibration()))
 
     def test_a_view_that_comes_to_rest_is_not_called_frozen(self):
         home = Setpoint(G1.home,0.,0.)
