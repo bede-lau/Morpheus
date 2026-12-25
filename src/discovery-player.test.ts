@@ -144,6 +144,17 @@ test('each refusal reason is worded from the recorded status and memory only',()
     assert.equal(say(match).includes('Stopped before moving'),false);
 });
 
+test('a calibrated refusal says what the camera saw and what to try',()=>{
+  const method='calibrated';
+  assert.equal(stoppedExplanation({status:'absent',query:'hammer',method,nearest_name:'axe'}),
+    'The camera could not find ‘hammer’. The closest object looks more like ‘axe’. Try its everyday name, or move it into clear view.');
+  assert.equal(stoppedExplanation({status:'absent',query:'jar',method,nearest_name:null}),
+    'The camera could not find ‘jar’. Try its everyday name, or move it into clear view.');
+  assert.equal(stoppedExplanation({status:'ambiguous',query:'candle',method,copies:1}),
+    'More than one object in view could be ‘candle’. Leave one in view, or ask for a detail that only one of them has.');
+  assert.equal(stoppedExplanation({status:'ambiguous',query:'candle',method}),'The camera could not identify a single target.');
+});
+
 test('anything that moved, passed, searched or never recorded the step count is not a pre-motion stop',()=>{
   const run:Run={id:'sample',room:'kitchen',kind:'semantic-lift',task:'Pick up the tiger',
     status:'failed',source:'search',frames:[],commanded_control_steps:0,
