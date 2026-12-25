@@ -1,0 +1,161 @@
+"""What every robot in pipeline.training.robots must do before a policy may drive it. A new robot is tested by being listed."""
+import math
+import unittest
+
+import mujoco as mj
+import numpy as np
+
+from pipeline.training import robots
+from pipeline.training.kitchen_manipulation_physics import STATIONS
+from pipeline.training.policy_interface import InvalidObservation, Setpoint, limit
+from pipeline.training.vision_hooks import CameraFault
+from tests.rig_episode import episode, variation
+
+DT = .05
+STOPS = ("blind","stale_observation","invalid_observation")
+
+
+def poses(rig, rng, count):
+    """Random grasps that the rig says it can make."""
+    rows = np.empty((0,4))
+    while len(rows)<count:
+        tool = rng.uniform(rig.low,rig.high,(400,3))
+        some = np.column_stack((tool,rng.uniform(-math.pi,math.pi,400)))
+        rows = np.concatenate((rows,some[rig.reaches(some)]))
+    return rows[:count]
+
+
+class RigContract:
+    """One test case per robot is made from this at the end of the file."""
+    name = None
+
+    def setUp(self):
+        self.robot = robots.get(self.name)
+
+    def test_limits_hold_for_every_step_and_every_goal(self):
+        robot = self.robot
+        rig,rng = robot.rig,np.random.default_rng(1)
+        now = Setpoint(rig.home,0.,0.)
+        for _ in range(300):
+            goal = Setpoint(tuple(rng.uniform(-2,2,3)),rng.uniform(-6,6),rng.uniform(-1,1))
+            step = limit(rig,now,goal,DT)
+            self.assertLessEqual(math.dist(step.tool,now.tool),rig.speed*DT+1e-9)
+            self.assertLessEqual(abs(step.yaw-now.yaw),rig.yaw_speed*DT+1e-9)
+            self.assertLessEqual(abs(step.jaw-now.jaw),rig.jaw_speed*DT+1e-9)
+            self.assertTrue(-1e-9<=step.jaw<=rig.jaw_max+1e-9)
+            np.testing.assert_allclose(rig.nearest(step.tool),step.tool,atol=1e-6)
+            now = step
+
+    def test_a_goal_that_is_not_a_number_is_refused(self):
+        robot = self.robot
+        home = Setpoint(robot.rig.home,0.,0.)
+        for bad in (Setpoint((math.nan,0.,0.),0.,0.),Setpoint(robot.rig.home,math.inf,0.),Setpoint(robot.rig.home,0.,math.nan)):
+            with self.assertRaises(InvalidObservation):
+                limit(robot.rig,home,bad,DT)
+
+    def test_every_grasp_it_accepts_can_be_driven_to(self):
+        robot = self.robot
+        rig = robot.rig
+        for row in poses(rig,np.random.default_rng(2),12):
+            yaw,now = rig.wind(row),Setpoint(rig.home,0.,0.)
+            self.assertAlmostEqual(math.remainder(yaw-row[3],2*math.pi),0.,places=6)
+            for goal in (Setpoint((*row[:2],rig.high[2]),yaw,0.),Setpoint(tuple(row[:3]),yaw,0.)):
+                for _ in range(200):
+                    now = limit(rig,now,goal,DT)
+                self.assertLess(math.dist(now.tool,goal.tool),.003,row)
+                self.assertLess(abs(now.yaw-goal.yaw),.02,row)
+
+    def test_the_simulated_hand_is_where_the_rig_says(self):
+        robot = self.robot
+        rig,bench = robot.rig,robot.bench(variation())
+        data,_ = bench.reset()
+        for x,y,z,yaw in poses(rig,np.random.default_rng(3),20):
+            yaw = rig.wind((x,y,z,yaw))
+            data.qpos[bench.q] = bench.signals(bench.command(Setpoint((x,y,z),yaw,0.)))
+            mj.mj_forward(bench.model,data)
+            c,s = np.cos(yaw),np.sin(yaw)
+            solids = rig.hand((x,y,z),yaw)
+            across = {0:[],1:[]}
+            for geom,side in bench.sides.items():
+                dx,dy,dz = np.subtract(robot.to_base(data.geom_xpos[geom]),(x,y,z))
+                at = np.array((c*dx+s*dy,-s*dx+c*dy,dz))
+                across[side].append(at[1])
+                gaps = [np.max(np.abs(at-center)-half) for center,half in solids]
+                self.assertLess(min(gaps),.012,"a finger is outside the solids that the policy avoids obstacles with")
+            # The tool point lies between the two fingers.
+            self.assertLess(np.mean(across[0])*np.mean(across[1]),0.)
+
+    def test_it_starts_clear_of_objects_with_all_of_them_in_view(self):
+        from pipeline.training.semantic_perception import discover_candidates
+        from pipeline.training.vision_camera import HeadCamera
+
+        robot = self.robot
+        for station,place in STATIONS.items():
+            scene = variation(station=station)
+            bench = robot.bench(scene)
+            data,_ = bench.reset()
+            self.assertFalse({int(g) for pair in data.contact.geom for g in pair}&(set(bench.sides)|set(bench.body_geoms)))
+            sensor = HeadCamera(bench.model,kitchen=place.kitchen,manipulating=True,visuals=bench.visuals,scale=4,
+                                pose=robot.pose(place))
+            if robot.replaced is not None:
+                sensor.replaced = robot.replaced
+            frame = sensor.capture(data,step=0,phase="test")
+            calibration = dict(sensor.calibration,pixel_scale=4)
+            if robot.volume is not None:
+                calibration["work_volume"] = robot.volume
+            else:
+                from pipeline.training.vision_perception import WORK_VOLUMES
+                calibration["work_volume"] = WORK_VOLUMES["manipulation"]
+            found = discover_candidates(frame.rgb,frame.depth,calibration)
+            for item in scene["semantic_objects"]:
+                at = robot.to_base((*item["xy"],0.))[:2]
+                self.assertLess(min(math.dist(at,c.estimate.pos_base[:2]) for c in found),.035,item["category"])
+
+
+class CameraLoss:
+    name = None
+
+    """No robot may receive a command after its camera fails."""
+    def stopped(self, fault, phase, stream):
+        now = dict(phase="start",steps=0)
+        hook = CameraFault(fault,lambda:now["phase"]==phase,lambda:now["steps"],stream=stream)
+
+        def step():
+            now["steps"] += 1
+
+        result,_ = episode(self.name,hook=hook,disturb=lambda bench,data,phase:now.update(phase=phase),on_step=step)
+        self.assertIsNotNone(hook.at,"the fault never reached the camera")
+        self.assertEqual(now["steps"]-hook.at,0)
+        self.assertFalse(result["success"])
+        self.assertIn(result["stop"].code,STOPS)
+
+    def test_no_command_follows_a_lost_or_stale_camera(self):
+        for fault,phase,stream in (("black_rgb","travel","both"),("zero_time","descend","both"),
+                                   ("half_nan_depth","lift","tracking"),("black_rgb","lift","detail")):
+            with self.subTest(fault=fault,phase=phase,stream=stream):
+                self.stopped(fault,phase,stream)
+
+    def test_a_healthy_camera_ends_in_a_verified_lift(self):
+        result,_ = episode(self.name)
+        self.assertTrue(result["success"],(result["stop"],result["evidence"]))
+
+
+class Library(unittest.TestCase):
+    def test_a_robot_never_runs_a_skill_of_another(self):
+        from pipeline.training import vision_manipulation as V
+        keys = {V._key("Pick up the lemon",name) for name in robots.NAMES}
+        self.assertEqual(len(keys),len(robots.NAMES))
+
+    def test_an_unknown_robot_is_refused(self):
+        with self.assertRaises(ValueError):
+            robots.get("roomba")
+
+
+for _name in robots.NAMES:
+    for _case in (RigContract,CameraLoss):
+        _title = f"{_case.__name__}_{_name}"
+        globals()[_title] = type(_title,(_case,unittest.TestCase),dict(name=_name,__doc__=_case.__doc__))
+
+
+if __name__=="__main__":
+    unittest.main()

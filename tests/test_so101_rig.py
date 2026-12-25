@@ -1,0 +1,115 @@
+"""The SO-101's hand-written geometry against its pinned model, and the grading of its one-sided jaw."""
+import ast
+import math
+from pathlib import Path
+import unittest
+
+import mujoco as mj
+import numpy as np
+
+from pipeline.training import so101_bench as B, so101_rig as R
+from pipeline.training.policy_interface import Setpoint, limit
+from pipeline.training.semantic_evaluator import LiftTelemetry
+from tests.rig_episode import variation
+
+FILES = Path(R.__file__).parent
+
+
+class Geometry(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bench = B.So101Bench(variation())
+        cls.data,_ = cls.bench.reset()
+
+    def tip(self, side):
+        """The innermost contact bead of one finger, in the base frame."""
+        geom = self.bench.model.geom(("fixed","moving")[side]+"_jaw_sph_tip1").id
+        return np.array(B.to_base(self.data.geom_xpos[geom]))
+
+    def put(self, tool, yaw, jaw):
+        self.data.qpos[self.bench.q] = self.bench.signals(self.bench.command(Setpoint(tool,yaw,jaw)))
+        mj.mj_forward(self.bench.model,self.data)
+
+    def test_the_point_between_the_pads_stays_put_while_one_jaw_closes(self):
+        for tool,yaw in (((.22,.05,-.06),.4),((.30,-.10,0.),-1.2),((.18,.12,.05),-2.)):
+            yaw = R.SO101.wind((*tool,yaw))
+            middles = []
+            for jaw in (0.,.02,.035):
+                self.put(tool,yaw,jaw)
+                a,b = self.tip(0),self.tip(1)
+                pan = -R.solve(tool,yaw,R.width(jaw))[0][0]
+                across = R._axes(pan,R.lean(math.hypot(tool[0]-R.PAN_X,tool[1])),yaw)[1]     # the jaw's own axis
+                middles.append((a+b)@across/2)
+                self.assertLess(abs((b-a)@across-R.width(jaw)),.0025)
+                self.assertGreater((b-a)@across,0.)
+            self.assertLess(np.ptp(middles),.002)
+            self.assertLess(abs(np.mean(middles)-np.array(tool)@across),.003)
+
+    def test_a_straight_lift_keeps_the_lean_and_respects_the_joints(self):
+        rng = np.random.default_rng(5)
+        for _ in range(40):
+            now = Setpoint(R.SO101.home,0.,0.)
+            for _ in range(10):
+                goal = Setpoint(tuple(rng.uniform(R.SO101.low,R.SO101.high)),rng.uniform(-3,3),rng.uniform(0,.042))
+                after = limit(R.SO101,now,goal,.05)
+                self.assertLessEqual(np.max(np.abs(R.pose(after)-R.pose(now))),R.JOINT_SPEED*.05+1e-6)
+                self.assertTrue(R.within(R.pose(after)[:5]))
+                now = after
+
+    def test_no_wrist_angle_is_out_of_range_where_the_hand_travels(self):
+        # At the old ceiling some were, and the arm stalled on its way to a grasp that it had accepted.
+        for radius in np.linspace(*R.REACH,8):
+            for yaw in np.linspace(-math.pi,math.pi,12,endpoint=False):
+                joints,miss = R.solve((R.PAN_X+radius,0.,R.CEILING),yaw,2*R.JAW_MAX)
+                self.assertLessEqual(miss,0.)
+                # The roll joint has an end stop, so it alone cannot make every angle. ``wind`` and ``reaches`` handle that.
+                self.assertTrue(np.all((joints>=R.LOW[:5]+R.MARGIN)[:4]&(joints<=R.HIGH[:5]-R.MARGIN)[:4]),(radius,yaw))
+
+    def test_it_never_accepts_a_grasp_that_it_could_not_lift_from(self):
+        rng = np.random.default_rng(6)
+        rows = np.column_stack((rng.uniform(R.SO101.low,R.SO101.high,(600,3)),rng.uniform(-3.1,3.1,600)))
+        for x,y,z,yaw in rows[R.SO101.reaches(rows)]:
+            top = z+R.SO101.rise
+            self.assertLessEqual(top,R.CEILING+1e-9)
+            joints,miss = R.solve((x,y,top),yaw,.02)
+            self.assertLessEqual(miss,0.)
+            self.assertTrue(R.within(joints))
+
+
+class Boundaries(unittest.TestCase):
+    def test_the_rig_knows_nothing_of_the_simulator(self):
+        tree = ast.parse((FILES/"so101_rig.py").read_text())
+        names = {n.module or "" for n in ast.walk(tree) if isinstance(n,ast.ImportFrom)}
+        names |= {a.name for n in ast.walk(tree) if isinstance(n,ast.Import) for a in n.names}
+        self.assertEqual(names,{"dataclasses","math","numpy","policy_interface"})
+
+    def test_shared_policy_code_names_no_robot(self):
+        for name in ("grasp_policy.py","grasp_model.py","policy_perception.py","policy_interface.py"):
+            text = (FILES/name).read_text().lower()
+            self.assertNotIn("so101",text,name)
+
+
+class Grading(unittest.TestCase):
+    """The mapping may name the contacts. It may not change a rule."""
+    def test_the_rules_are_inherited(self):
+        self.assertIs(B.RobotContacts.evaluate,LiftTelemetry.evaluate)
+
+    def test_every_solid_of_the_arm_is_a_finger_or_a_body(self):
+        bench = B.So101Bench(variation())
+        m = bench.model
+        arm = {i for i in range(m.ngeom) if m.body_rootid[m.geom_bodyid[i]]==bench.base and (m.geom_contype[i] or m.geom_conaffinity[i])}
+        self.assertEqual(arm|{m.geom("arm_block").id},set(bench.sides)|set(bench.body_geoms))
+        self.assertFalse(set(bench.sides)&set(bench.body_geoms))
+        self.assertEqual({m.body(m.geom_bodyid[i]).name for i,s in bench.sides.items() if s==1},{B.FINGERS[1]})
+
+    def test_positions_survive_the_turn_into_the_grading_frame(self):
+        bench = B.So101Bench(variation())
+        data,_ = bench.reset()
+        seen = bench.telemetry(data)
+        seen.sample(data,1)
+        for body,point in zip(bench.props,seen.samples[-1][1],strict=True):
+            np.testing.assert_allclose(seen.world(point),data.xpos[body],atol=1e-12)
+
+
+if __name__=="__main__":
+    unittest.main()
