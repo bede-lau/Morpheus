@@ -30,7 +30,7 @@ from .vision_verifier import CameraRun, manipulation_verdict, verify_lift_identi
 SCHEMA = 1
 LIBRARY_NAME = "vision-manipulation-skills.json"
 PLACE_DISTANCE = .08
-RELEASE_HEIGHT = .02    # An object let go higher than this was dropped or thrown.
+LANDING_SPEED = .6      # m/s, a free fall of about 2 cm. Anything faster was dropped or thrown.
 NEIGHBOUR_MOTION = .015
 UNSAFE = {"distractor_contact":"The robot touched another object.","distractor_motion":"Another object was moved.",
           "unverified_target":"Physics could not confirm what the robot touched."}
@@ -74,13 +74,16 @@ def _carry(path, start, rows, along, dt):
     grasped = np.array([min(row[:2])>=PAD_FORCE and not row[2] for row in rows])
     high = np.flatnonzero(rise>HEIGHT)
     if not len(high) or not grasped[high[-1]]:
-        return dict(carry_hold_s=0.,carry_distance_m=0.,release_height_m=None)
+        return dict(carry_hold_s=0.,carry_distance_m=0.,landing_speed_mps=None)
     breaks = np.flatnonzero(~grasped)
     at = np.searchsorted(breaks,high[-1])
     first = breaks[at-1]+1 if at else 0
     last = breaks[at]-1 if at<len(breaks) else len(path)-1
+    # Speed, because an object that turns in the hand moves its body origin without falling.
+    down = last+1+next((i for i,row in enumerate(rows[last+1:]) if row[2]),len(path))
+    landing = float(-np.diff(path[last:down+1,2]).min()/dt) if down<len(path) else None
     return dict(carry_hold_s=int((rise[first:last+1]>HEIGHT).sum())*dt,
-                carry_distance_m=float((path[last]-path[first])[:2]@along),release_height_m=float(rise[last]))
+                carry_distance_m=float((path[last]-path[first])[:2]@along),landing_speed_mps=landing)
 
 
 def placement_verdict(result, place, dt):
@@ -101,9 +104,10 @@ def placement_verdict(result, place, dt):
     evidence = dict(place_distance_m=travelled,place_height_error_m=float(abs(path[-1,2]-start[2])),
                     place_settle_m=float(np.linalg.norm(np.ptp(path[-tail:],axis=0))),
                     released=not any(c[3] for c in contacts),supported=all(c[2] for c in contacts),**carry)
-    # The required distance must be covered inside one unsupported grasp by both pads that lasts until the object is down.
+    # The required distance must be covered inside one unsupported grasp by both pads that ends in a set-down.
     evidence["carried"] = bool(result["evidence"]["lift_height_max"]>=HEIGHT and carry["carry_hold_s"]+1e-9>=HOLD
-                               and carry["carry_distance_m"]>=PLACE_DISTANCE and carry["release_height_m"]<=RELEASE_HEIGHT)
+                               and carry["carry_distance_m"]>=PLACE_DISTANCE
+                               and carry["landing_speed_mps"] is not None and carry["landing_speed_mps"]<LANDING_SPEED)
     evidence["placed"] = bool(evidence["carried"] and evidence["released"] and travelled>=PLACE_DISTANCE
                               and evidence["supported"]
                               # A rolled object keeps its size but not its body origin.
@@ -273,7 +277,7 @@ CASE_KEYS = ("success","failure_code","reason","policy_stop","mode","recognition
 
 
 def _case(result, pose_seed):
-    return dict({k:result.get(k) for k in CASE_KEYS},pose_seed=pose_seed,no_motion=result["commanded_control_steps"]==0,
+    return dict({k:result.get(k) for k in CASE_KEYS},pose_seed=pose_seed,no_motion=result.get("commanded_control_steps")==0,
                 evidence={k:v for k,v in (result.get("evidence") or {}).items() if k not in ("object","hinge")})
 
 

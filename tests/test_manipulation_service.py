@@ -229,7 +229,9 @@ def record(*legs, start=(1.1,.86,.7)):
     for seconds,rise,right,left_pad,right_pad,supported in legs:
         goal,ticks = at+(0,right,rise),round(seconds/DT)
         for i in range(1,ticks+1):
-            samples.append((len(samples)+1,(here+(goal-here)*i/ticks)[None],(0,0,0),
+            x = i/ticks
+            fall = x*x if not (left_pad or right_pad or supported) and goal[2]<here[2] else x
+            samples.append((len(samples)+1,(here+(goal-here)*(x,x,fall))[None],(0,0,0),
                             {0:(left_pad,right_pad,supported,left_pad+right_pad>0)}))
         here = goal
     peak = max(s[1][0,2] for s in samples)-at[2]
@@ -268,8 +270,11 @@ class PlacementVerdictTest(unittest.TestCase):
         self.assertTrue(passed,evidence)
         self.assertGreater(evidence["carry_hold_s"],2*V.HOLD)
         self.assertGreater(evidence["carry_distance_m"],V.PLACE_DISTANCE+.01)
-        self.assertLess(evidence["release_height_m"],V.RELEASE_HEIGHT/2)
+        self.assertLess(evidence["landing_speed_mps"],V.LANDING_SPEED/2)
         self.assertTrue(V.placement_verdict(record((1.,.12,0,5,5,False),(1.,.12,.12,5,5,False),(1.,.005,.12,5,5,False),REST),"right",DT)[0])
+        # Eased down the last 3 cm by a weakening grip is still a set-down.
+        self.assertTrue(V.placement_verdict(record((1.,.12,0,5,5,False),(1.,.12,.12,5,5,False),(.5,.03,.12,5,5,False),
+                                                   (.6,0,.12,.5,3,False),REST),"right",DT)[0])
 
     def test_the_same_motion_without_both_pads_is_rejected(self):
         for name,contact in (("none",lambda i,d,row:(0.,0.,row[2],False)),("left pad",lambda i,d,row:(row[0],0.,row[2],row[3])),
