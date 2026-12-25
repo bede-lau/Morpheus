@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_scene
+from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, semantic_scene
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import ATTEMPTS, DIRECTIONS, VERSION, GraspPolicy
 from .kitchen_manipulation import _library, _seed, lift_replay_span
@@ -66,7 +66,8 @@ def goals(query, place):
 def provenance(model):
     return dict(schema=SCHEMA,mode="vision-policy",policy=VERSION,grasp_model=model.digest,rig=G1.name,
                 recognition=semantic_model.MODEL,revision=semantic_model.REVISION,
-                confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION)
+                confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION,
+                selector=semantic_ranking.digest())
 
 
 def _carry(path, start, rows, along, dt):
