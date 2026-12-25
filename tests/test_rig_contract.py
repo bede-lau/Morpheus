@@ -98,6 +98,15 @@ class RigContract:
             # The tool point lies between the two fingers.
             self.assertLess(np.mean(across[0])*np.mean(across[1]),0.)
 
+    def test_the_trainer_can_label_a_good_grasp(self):
+        # The arm once moved at a fifth of its speed in training only, so every grasp was labelled a failure.
+        from pipeline.training import train_grasp
+
+        robot = train_grasp.ROBOTS[self.name]()
+        self.assertIs(robot.rig,self.robot.rig)
+        labels = np.concatenate([train_grasp.examples(seed,robot)[2] for seed in (62100000,62100001)])
+        self.assertEqual(set(labels.tolist()),{True,False})
+
     def test_it_starts_clear_of_objects_with_all_of_them_in_view(self):
         from pipeline.training.semantic_perception import discover_candidates
         from pipeline.training.vision_camera import HeadCamera
