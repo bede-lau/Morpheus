@@ -43,11 +43,11 @@ export default function Discovery(){
   const [preview,setPreview]=useState<(Preview&{key:string})|null>(null),[previewing,setPreviewing]=useState(false);
   const [error,setError]=useState(''),[sceneError,setSceneError]=useState(''),[submitting,setSubmitting]=useState(false);
   const [{playback:{playing,time,origin,epoch,started},camera},playback]=useReducer(updateDiscoveryPlayer,initialDiscoveryPlayer);
-  const [changingPause,setChangingPause]=useState(false),[offline,setOffline]=useState(false),[retry,setRetry]=useState(0),[pauseError,setPauseError]=useState('');
+  const [changingPause,setChangingPause]=useState(false),[offline,setOffline]=useState(false),[reconnecting,setReconnecting]=useState(false),[retry,setRetry]=useState(0),[pauseError,setPauseError]=useState('');
   const [recent,setRecent]=useState<Recent[]>(readRecent),[canceling,setCanceling]=useState(false);
   const activeRun=useRef(initial.run), panel=useRef<HTMLDivElement>(null);
   const host=useRef<HTMLDivElement>(null), stage=useRef<ReturnType<typeof discoveryScene>>(null);
-  const live=submitting||!!id&&(!run||run.status==='refine')&&!error;
+  const live=submitting||!!id&&(!run||run.status==='refine')&&!error&&!(offline&&!run);
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift';
   const hingeSide=run?.evidence?.hinge?.side??run?.variation?.hinge?.side;
   const placementTask=room==='kitchen'&&isPlacementTask(task);
@@ -76,11 +76,12 @@ export default function Discovery(){
   useEffect(()=>{
     if(!id)return;
     const abort=new AbortController();
-    let timer:number|undefined;
+    let timer:number|undefined, lost=false;
     async function poll(){
       try{
         const result=await request<Run>('/'+id,{cache:'no-store',signal:abort.signal});
         if(abort.signal.aborted||activeRun.current!==id)return;
+        if(lost){lost=false;setReconnecting(false);setRetry(n=>n+1);}
         if(result.room!==room){
           setLayout(undefined);setExamples([]);setExperimental([]);setRoom(result.room);
           history.replaceState(null,'',discoveryUrl(result.room,result.id));
@@ -90,10 +91,15 @@ export default function Discovery(){
         if(result.props){setCustom(true);setProps(result.props);setSeed(String(result.seed??0));}
         if(result.status==='refine')timer=window.setTimeout(poll,400);
         else setRecent(saveRecent(result));
-      }catch(e){if(!abort.signal.aborted&&activeRun.current===id)setError(e instanceof Error?e.message:'Could not read the run.');}
+      }catch(e){
+        if(abort.signal.aborted||activeRun.current!==id)return;
+        // The worker keeps going when a request is lost, so keep asking instead of giving the run up.
+        if(e instanceof ServiceDown){lost=true;setReconnecting(true);timer=window.setTimeout(poll,1500);}
+        else setError(e instanceof Error?e.message:'Could not read the run.');
+      }
     }
     void poll();
-    return ()=>{abort.abort();if(timer!==undefined)clearTimeout(timer);};
+    return ()=>{abort.abort();setReconnecting(false);if(timer!==undefined)clearTimeout(timer);};
   },[id,room]);
 
   useEffect(()=>{
@@ -229,9 +235,10 @@ export default function Discovery(){
           {!run&&!live&&<div className="panel-head"><h1>Discover skills</h1>
             <p>Describe one job for the G1. It works out how to do it in simulation, then proves it from starts it has not seen.</p></div>}
           {offline&&<Offline onRetry={()=>setRetry(n=>n+1)}/>}
+          {reconnecting&&<Notice tone="warn" role="status">Reconnecting to the simulator. What you see here may be out of date.</Notice>}
           {error&&<p role="alert">{error}</p>}
           {(run||live)&&<h1 className="sr-only">Discover skills</h1>}
-          {live&&!run&&<div className="discover-verdict" data-tone="live"><h2><span className="dot" data-tone="live"/>Starting the run</h2><p>“{task}”</p></div>}
+          {live&&!run&&<div className="discover-verdict" data-tone="live"><h2><span className="dot" data-tone="live"/>{task?'Starting the run':'Opening the run'}</h2>{task&&<p>“{task}”</p>}</div>}
           {run&&<section aria-label="Discovery progress" className="section">
             <div className="discover-verdict" data-tone={tone}>
               <h2>{run.status==='refine'&&<span className="dot" data-tone={run.paused?'warn':'live'}/>}{heading}</h2>

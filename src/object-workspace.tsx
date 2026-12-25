@@ -12,7 +12,8 @@ type Match={category:string;candidates:{asset:Asset;score:number;confidence:numb
 const sample='/samples/rustic-kitchen-500k.spz',mesh='/samples/rustic-kitchen-collider.glb';
 // `?view=objects&scan=office` opens the office scan instead of the kitchen (used by scripts/discover-objects.py --room office).
 const SCANS:Record<string,{url:string;file:string;name:string}>={office:{url:'/samples/spark-fireplace.spz',file:'spark-fireplace.spz',name:'Office (sparkjs.dev fireplace sample)'}};
-const scanParam=import.meta.env.DEV&&SCANS[new URLSearchParams(location.search).get('scan')??''];
+const scanName=new URLSearchParams(location.search).get('scan')??'';
+const scanParam=import.meta.env.DEV&&Object.hasOwn(SCANS,scanName)&&SCANS[scanName];
 async function api(path:string,body?:unknown){const response=await fetch(`/api/objects/${path}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined);if(!response.ok){const error=await response.json().catch(()=>({error:'Object service unavailable. Start python -m pipeline.object_server.'}));throw new Error(error.error)}return response;}
 function save(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}
 export default function ObjectWorkspace(){
@@ -81,7 +82,7 @@ export default function ObjectWorkspace(){
       :<button className="primary big" disabled={!ready||!!busy} onClick={pick}><MousePointerClick size={17}/>{picking?'Click an object in the scan…':'Select object in scan'}</button>)
     :step===1?(selection?<><small>{busy==='preview'?'Loading the model…':'Choose a model above to try it in the room.'}</small><button onClick={pick} disabled={!!busy}>Pick again</button></>:<button className="primary big" disabled={!ready} onClick={pick}><MousePointerClick size={17}/>Select object in scan</button>)
     :step===2?<button className="primary big" onClick={apply} disabled={!!busy||!preview}>Replace selected splats</button>
-    :<button className="primary big" disabled={!!busy||!ready||!replacements.length&&!sceneRevision} onClick={saveScene}>{busy==='save'?'Saving…':'Save to simulation workspace'}</button>}
+    :<><button className="primary big" disabled={!!busy||!ready||!replacements.length&&!sceneRevision} onClick={saveScene}>{busy==='save'?'Saving…':'Save to simulation workspace'}</button>{!replacements.length&&!sceneRevision&&<small>Replace at least one object first.</small>}</>}
    </div>
   </aside>
   <section className="stage" aria-label="Room scan"><div className="object-viewport" ref={host}/>

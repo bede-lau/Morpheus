@@ -64,11 +64,11 @@ class Show {
     this.whiten();this.viewer.sourceRoot.visible=false;
     this.raf=requestAnimationFrame(this.frame);
   }
-  private whiten(){this.viewer.scene.background=new THREE.Color('#e4e4df');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
+  private whiten(){this.viewer.scene.background=new THREE.Color('#e8e4e1');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
   log(text:string,tone:Log['tone']='dim'){const id=++this.logId,at=stamp(this.t);this.set(u=>({...u,logs:[...u.logs.slice(-160),{id,at,text,tone}]}))}
   async loadKitchen(){
     this.set(u=>({...u,stage:'loading',status:'Reading the saved room'}));
-    const [envRaw,views,detections,report,objects,tasks]=await Promise.all([getJson('/api/environments/kitchen'),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),getJson('/api/objects/scene'),fetchTasks()]);
+    const [envRaw,views,detections,report,objects,tasks]=await Promise.all([getJson('/api/environments/kitchen'),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),getJson('/api/objects/scene').catch(()=>{throw new Error('The tour needs the object service. Start it with python -m pipeline.object_server, then start the tour again.')}),fetchTasks()]);
     const env=parseEnvironment(envRaw);if(!env.visual.splatUrl)throw new Error('The kitchen has no visual scan.');
     const chosen=tasks.find(t=>t.slug==='aisle-clearance')??tasks.find(t=>t.slug==='wipe-the-table-and-clean-the-sink')??tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
     const replay=parseTaskEnvelope(await getJson(taskUrl(chosen.slug,'stretch')),env,'stretch').replay;
@@ -297,7 +297,7 @@ function LunaCard({data,item,crop,local}:{data:Data;item:Replacement;crop?:strin
 export default function Demo(){
   const host=useRef<HTMLDivElement>(null),labels=useRef<HTMLDivElement>(null),show=useRef<Show|null>(null),logEnd=useRef<HTMLDivElement>(null);
   const [ui,setUi]=useState<UI>(INITIAL),[gen,setGen]=useState(0),[auto,setAuto]=useState(false),room=useRef<Room>(KITCHEN);
-  const fail=(e:unknown)=>{console.error(e);setUi(u=>({...u,stage:'empty',error:e instanceof Error?e.message:String(e)}))};
+  const fail=(e:unknown)=>{console.warn(e);setUi(u=>({...u,stage:'empty',error:e instanceof Error?e.message:String(e)}))};
   const load=(s:Show,r:Room)=>{setUi(u=>({...u,error:'',room:r.name}));void (r.kind==='kitchen'?s.loadKitchen():s.loadScan(r)).catch(fail)};
   useEffect(()=>{const s=new Show(host.current!,setUi,()=>labels.current);show.current=s;setUi(INITIAL);
     if(auto)load(s,room.current);

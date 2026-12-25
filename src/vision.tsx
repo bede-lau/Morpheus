@@ -265,7 +265,7 @@ export default function Vision(){
     distanceLesson&&result?.state==='capturing'?'Checking the second distance':
     result?.cameraDirection==='rear'&&result.state==='tracking'?
       (result.returnTarget?'Returning to the '+result.returnTarget:'Returning along the aisle'):
-    result?states[result.state]:active?'Preparing the policy and camera…':ready?'Ready to track':'Loading kitchen…';
+    result?states[result.state]:active?'Preparing the policy and camera…':ready?'Ready to track':error?'Kitchen not loaded':'Loading kitchen…';
   const target=result?.targetName??(example?'Selected object':query.trim().toLowerCase());
   const reviewReference=lastViews.current.get(result?.targetName??'');
   const lastMove=result?.routeChanges?.filter(change=>change.cause==='camera target moved').at(-1);

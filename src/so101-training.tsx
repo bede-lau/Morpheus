@@ -38,10 +38,10 @@ function Scores({points,total}:{points:Point[];total:number}){
   return <div className="arm-scores">
     <div className="between"><strong>Practice placements</strong><span>{points.at(-1)?.placed} / {points.at(-1)?.trials}</span></div>
     <svg viewBox="0 0 320 78" role="img" aria-label="Placements across PPO updates on eight fixed starts">
-      {[6,38,70].map(y=><path key={y} d={'M5 '+y+'H315'} stroke="#dcdcd7"/>)}
-      <polyline fill="none" stroke="#1747f0" strokeWidth={2.5} strokeLinejoin="round"
+      {[6,38,70].map(y=><path key={y} d={'M5 '+y+'H315'} stroke="#e3deda"/>)}
+      <polyline fill="none" stroke="var(--tape)" strokeWidth={2.5} strokeLinejoin="round"
         points={points.map(p=>[5+p.update/total*310,70-p.placed/p.trials*64].join(',')).join(' ')}/>
-      {points.map(p=><circle key={p.update} cx={5+p.update/total*310} cy={70-p.placed/p.trials*64} r={2.3} fill="#1747f0">
+      {points.map(p=><circle key={p.update} cx={5+p.update/total*310} cy={70-p.placed/p.trials*64} r={2.3} fill="var(--tape)">
         <title>Update {p.update} · {p.placed}/{p.trials} placed</title></circle>)}
     </svg>
     <div className="hint between"><span>Before training</span><span>Update {total}</span></div>
@@ -170,6 +170,7 @@ export default function ArmTraining(){
             {['localhost','127.0.0.1'].includes(location.hostname)&&<> <a href="http://127.0.0.1:8791/" target="_blank" rel="noreferrer">Use a desk scan in Capture</a></>}</p>
         </div>
         <div className="panel-foot">
+          {!active&&!canTest&&!busy&&!task.trim()&&<p className="hint">Type a task to start.</p>}
           {!active&&!canTest&&<button type="submit" form="arm-form" className="primary wide" disabled={busy||!task.trim()||task.length>4096}>Train and watch</button>}
           {active&&<button className="wide" disabled={busy||status==='cancelling'} onClick={()=>void send('cancel')}><Square size={12} aria-hidden="true"/>Cancel</button>}
           {canTest&&<div className="row"><button className="primary grow" disabled={busy} onClick={()=>void send('start')}><Play size={15} aria-hidden="true"/>Try a fresh start</button>
