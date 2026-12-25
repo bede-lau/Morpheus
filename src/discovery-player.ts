@@ -14,9 +14,10 @@ export function discoveryPose(p:Pose):[number,number,number,number]{
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
   obstacles:[Rect,number][];regions:[string,Rect][];
   objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[]}[]};
-export type Goal={kind?:string;type?:'open'|'lift';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
-  xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number};
-export type Evidence={door_angle_max_deg?:number;door_angle_final_deg?:number;handle_contact_s?:number;lift_height_max?:number|null;
+export type Goal={kind?:string;type?:'open'|'lift'|'place';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
+  xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number;description?:string;direction?:string;min_distance?:number};
+export type Evidence={placed?:boolean;place_distance_m?:number;place_height_error_m?:number;released?:boolean;
+  door_angle_max_deg?:number;door_angle_final_deg?:number;handle_contact_s?:number;lift_height_max?:number|null;
   partial?:boolean;
   association_unverified?:boolean;
   selected_object?:string;selected_fixture_category?:string;identity_verified?:boolean;
@@ -26,10 +27,12 @@ export type Evidence={door_angle_max_deg?:number;door_angle_final_deg?:number;ha
   hinge?:{side?:string;damping?:number;friction?:number;handle_height?:number}|null};
 export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refine';frames:DiscoveryFrame[];
   paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift';evidence?:Evidence|null;
+  controller?:'search'|'vision';station?:string;reuse_skip_reason?:string;
+  attempts?:{outcome?:string}[];recoveries?:{kind:string}[];
   layout?:string;seed?:number;props?:string[];failure_code?:string|null;wrist_attempts?:{frames:DiscoveryFrame[]}[];
   /** Control steps the policy actually commanded. Absent in archives that never recorded it. */
   commanded_control_steps?:number;
-  source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search';
+  source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search'|'vision_policy'|'saved_policy';
   grasp_transfer?:{executed?:boolean;success?:boolean}|null;
   recognition?:{query?:string;model?:string;status?:string;
     confidence?:number;margin?:number;candidates?:number;resolution?:number[];
@@ -41,8 +44,8 @@ export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refin
       comparison_label?:string;comparison_similarity?:number;margin?:number;refuted?:boolean}|null}|null;
   variation?:{hinge?:{side?:string}};
   /** First-person camera record of a run. Opaque here so older archives still type-check; read with cameraTrace. */
-  camera?:unknown;perception?:unknown;observation?:unknown;
-  progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer';segments?:number|null};
+  camera?:unknown;perception?:unknown;observation?:unknown;camera_backdrop?:CameraBackdrop;
+  progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer'|'policy';segments?:number|null;phase?:string};
   revalidation:{passed:number;total:number;as_is?:number;replanned?:number;
     cases?:{variation?:unknown;pose_seed?:number;success:boolean;mode:'frozen'|'replanned'|null;
       failure_code?:string|null;reason?:string|null}[]};error?:string};
@@ -66,7 +69,13 @@ export function graspSourceSummary(run:Run){
       return "The saved grasp didn't work. Searched for a new grasp";
     case 'search':
       return 'Searched for a new grasp';
+    case 'vision_policy':
+      return run.reuse_skip_reason?"The saved skill didn't work. Chose a new grasp from the camera":'Chose a grasp from the camera, without trial runs';
+    case 'saved_policy':
+      return run.status==='passed'||run.failure_code==='held_starts_failed'
+        ?'Reused the saved skill, without trial runs':'Tried the saved skill, without trial runs';
     default:
+      if(run.progress.source==='policy')return 'Choosing a grasp from the camera';
       return run.progress.source&&(run.progress.source==='reuse'?'From the skill library':run.status==='passed'?'Discovered fresh':'Fresh search');
   }
 }
@@ -197,12 +206,39 @@ export function evidenceRows(e:Evidence,goals:Goal[]=[]):[string,string][]{
       rows.push(['Bilateral / unsupported',`${e.bilateral_contact_s.toFixed(2)} s / ${e.unsupported_s.toFixed(2)} s`]);
     const left=force('left'),right=force('right');
     if(left&&right)rows.push(['Finger forces (min / mean)',`Left ${left} · right ${right}`]);
+    if(measured(e.place_distance_m))
+      rows.push(['Placed',`${(e.place_distance_m*100).toFixed(1)} cm that way · ${e.released?'released':'still held'}`]);
     if(e.selected_object&&measured(e.distractor_max_motion_m))
       rows.push(['Maximum distractor motion',`${(e.distractor_max_motion_m*1000).toFixed(1)} mm`]);
     else if(!e.selected_object&&Array.isArray(object?.size)&&object.size.length&&object.size.every(measured))
       rows.push(['Object size parameters',`${object.size.map(m=>(m*100).toFixed(1)).join(' × ')} cm`]);
   }
   return rows;
+}
+
+const phases:Record<string,string>={raise:'Raising the hand',travel:'Moving to the object',wait:'Waiting for the object to settle',
+  descend:'Lowering onto the object',grasp:'Closing the hand',lift:'Lifting',hold:'Checking the hold',release:'Letting go to try again',
+  carry:'Carrying',place:'Setting down',retreat:'Moving clear'};
+/** What the vision policy is doing now, or how the finished episode went. Null for the search controller. */
+export function policySummary(run:Run){
+  if(run.controller!=='vision')return null;
+  if(run.status==='refine'){
+    if(run.progress.stage==='revalidate')return 'Checking the skill from unseen starts';
+    const phase=run.progress.phase&&phases[run.progress.phase];
+    return phase?`${phase}${run.progress.trial>1?` · attempt ${run.progress.trial}`:''}`:'Looking for the object';
+  }
+  const attempts=run.attempts?.length??0;
+  if(!attempts)return 'No grasp attempted';
+  const kinds=(run.recoveries??[]).map(r=>r.kind);
+  const count=(kind:string)=>kinds.filter(k=>k===kind).length;
+  const events=[[count('missed'),'missed'],[count('slipped'),'slipped'],[count('target_moved'),'target moved']] as const;
+  return [`${attempts} grasp ${attempts===1?'attempt':'attempts'}`,...events.filter(([n])=>n).map(([n,name])=>`${n} ${name}`)].join(' · ');
+}
+
+const directions='left|right|forward|back';
+/** Requests only the vision policy can run. */
+export function isPlacementTask(text:string){
+  return new RegExp(`^\\s*(?:(?:move|put|shift|carry)\\s+.+|(?:pick up|lift)\\s+.+\\s+and\\s+(?:put|place|set|move)\\s+it)\\s+(?:.*\\s)?(?:${directions})(?:\\s+side)?\\.?\\s*$`,'i').test(text);
 }
 
 export function isManipulationTask(text:string){
@@ -318,14 +354,50 @@ export type Estimate={label:string;state:EstimateState;visiblePx:number;confiden
 export type Decision={k:number;time:number;image:string;depth:string;visible:boolean;status:Visibility;
   phase?:string;reason?:string;estimates?:Estimate[]};
 export type Perception={blind:boolean;blindReason?:string;maxCoastFrames?:number;firstSeen:Record<string,number>};
+export type CameraBackdrop={status:string;registered_kitchen:boolean;fallback:boolean;sample_free:boolean;
+  scan_file?:string|null;expected_sha256?:string|null;actual_sha256?:string|null;
+  expected_bytes?:number|null;actual_bytes?:number|null;composited_frames?:number;total_frames?:number;reason?:string|null};
+type BackdropRecord={room?:Room;status?:Run['status'];camera_backdrop?:CameraBackdrop;observation?:unknown};
 export type CameraTrace={decisions:Decision[];stride:number;stored:number;perception?:Perception;
-  camera?:{width:number;height:number;rateHz?:number;mount?:string};blind:boolean};
+  camera?:{width:number;height:number;rateHz?:number;mount?:string};blind:boolean;backdrop?:CameraBackdrop};
 const worst:Record<Visibility,number>={blackout:4,lost:3,occluded:2,unknown:1,visible:0};
 const text:Record<Visibility,string>={visible:'Visible',occluded:'Occluded',lost:'Tracking lost',blackout:'Camera black',unknown:'No reading'};
 const record=(value:unknown):Record<string,unknown>|undefined=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
 
+function recordedBackdrop(value:unknown):CameraBackdrop|undefined{
+  const b=record(value);
+  if(b&&typeof b.status==='string'&&typeof b.registered_kitchen==='boolean'&&
+    typeof b.fallback==='boolean'&&typeof b.sample_free==='boolean')return b as CameraBackdrop;
+}
+
+export function cameraBackdrop(run?:BackdropRecord|null):CameraBackdrop|undefined{
+  return recordedBackdrop(run?.camera_backdrop)??recordedBackdrop(record(run?.observation)?.backdrop)??
+    (run?.room==='kitchen'&&run.status!=='refine'?{status:'legacy_unrecorded',registered_kitchen:false,
+      fallback:false,sample_free:false,reason:'Legacy run saved before camera backdrop provenance was recorded.'}:undefined);
+}
+
+export function cameraBackdropSummary(run?:BackdropRecord|null):string|undefined{
+  const b=cameraBackdrop(run);
+  if(!b)return;
+  let label:string;
+  switch(b.status){
+    case 'registered_scan': label=b.registered_kitchen?'Registered Rustic kitchen scan':'Registered scan not verified in camera input';break;
+    case 'missing_scan': label='Kitchen scan missing';break;
+    case 'mismatched_scan': label='Kitchen scan does not match the registered sample';break;
+    case 'corrupt_scan': label='Kitchen scan corrupt or unreadable';break;
+    case 'synthetic_override': label='Sample-free camera test';break;
+    case 'legacy_unrecorded': label='Legacy run — camera backdrop not recorded';break;
+    case 'non_kitchen': label='Non-kitchen scene';break;
+    case 'not_captured': label='No head-camera capture';break;
+    default: label='Registered kitchen backdrop unverified';
+  }
+  return label+(b.fallback?' · simulated backdrop fallback':'')+
+    (b.composited_frames!==undefined&&b.total_frames&&b.status!=='non_kitchen'?
+      ` · backdrop pixels in ${b.composited_frames}/${b.total_frames} frames`:'');
+}
+
 /** Reads a run's camera record. Returns null for runs without one, so earlier archives show as before. */
-export function cameraTrace(run?:Pick<Run,'id'|'camera'|'perception'|'observation'>|null):CameraTrace|null{
+export function cameraTrace(run?:Pick<Run,'id'|'camera'|'perception'>&BackdropRecord|null):CameraTrace|null{
   const source=record(run?.camera), perception=record(run?.perception);
   if(!source||!Array.isArray(source.frames)||!run?.id)return null;
   const blind=perception?.blind===true;
@@ -352,9 +424,10 @@ export function cameraTrace(run?:Pick<Run,'id'|'camera'|'perception'|'observatio
   if(!decisions.length)return null;
   decisions.sort((a,b)=>a.time-b.time);
   const camera=record(record(run.observation)?.camera);
+  const backdrop=recordedBackdrop(record(run.observation)?.backdrop)??cameraBackdrop(run);
   const firstSeen=record(perception?.first_seen_s);
   return {decisions,stride:typeof source.stride==='number'?source.stride:1,stored:typeof source.stored==='number'?source.stored:decisions.length,
-    blind,camera:camera&&typeof camera.width==='number'&&typeof camera.height==='number'?{width:camera.width,height:camera.height,
+    blind,backdrop,camera:camera&&typeof camera.width==='number'&&typeof camera.height==='number'?{width:camera.width,height:camera.height,
       rateHz:typeof camera.rate_hz==='number'?camera.rate_hz:undefined,mount:typeof camera.mount==='string'?camera.mount:undefined}:undefined,
     perception:perception?{blind,blindReason:typeof perception.blind_reason==='string'?perception.blind_reason:undefined,
       maxCoastFrames:typeof perception.max_coast_frames==='number'?perception.max_coast_frames:undefined,
@@ -407,9 +480,12 @@ const ordinal=(n:number)=>`${n}${n%100>=11&&n%100<=13?'th':['th','st','nd','rd']
 /** Camera rows for the evidence panel, in the units a person reads. */
 export function cameraRows(trace:CameraTrace):[string,string][]{
   const decisions=trace.decisions;
-  if(!decisions.length)return[];
+  const backdrop=cameraBackdropSummary({camera_backdrop:trace.backdrop});
+  const backdropRows:[string,string][]=backdrop?[['Camera backdrop',backdrop]]:[];
+  if(!decisions.length)return backdropRows;
   const s=cameraSummary(decisions,trace.camera?.rateHz?1/trace.camera.rateHz:undefined);
   const rows:[string,string][]=[
+    ...backdropRows,
     ['Sampled frames',plural(s.total,'frame')+` over ${s.spanS.toFixed(2)} s`+(trace.stride>1?` · every ${ordinal(trace.stride)} camera frame`:'')],
     ['Visible',`${Math.round(s.visibleFraction*100)}% of frames`],
     ['Occluded',plural(s.occluded,'frame')],

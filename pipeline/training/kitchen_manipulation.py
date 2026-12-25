@@ -21,7 +21,8 @@ from .vision_verifier import CameraRun, manipulation_verdict
 DEFAULT_BUDGET = 192
 MAX_SEGMENTS = 18
 MAX_STEPS = 160_000
-MAX_SECONDS = 14.
+# CPU-time safety net. Trials and steps bound the search, so slower machines learn the same skills.
+MAX_SECONDS = 30.
 RECOVERY_STEPS = 2_850
 REPLAY_HOLD = .56
 LIBRARY_NAME = "manipulation-skills.json"

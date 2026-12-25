@@ -1,5 +1,6 @@
 """Physical kitchen manipulation model and per-step evidence."""
 
+from dataclasses import dataclass
 import math
 from xml.etree import ElementTree as ET
 
@@ -16,6 +17,26 @@ COUNTER = .67
 BASE = (1.78, .86)
 ROOT_Z = 1.06
 HOME = (1.43, .86, .99)
+
+
+@dataclass(frozen=True)
+class Station:
+    """A place to work: its surface, and where the head camera sits on the pelvis."""
+    name: str
+    counter: float = COUNTER
+    friction: float = .9
+    rgba: str | None = None
+    camera: tuple | None = None     # forward (m), up (m), downward pitch (degrees)
+    kitchen: bool = True
+
+
+STATIONS = {"kitchen":Station("kitchen"),
+            "workshop":Station("workshop",counter=.715,friction=.6,rgba=".45 .47 .50 1",
+                               camera=(.07,.50,47.),kitchen=False)}
+
+
+def station(variation):
+    return STATIONS[variation.get("station","kitchen")]
 GRIP = .053
 WRIST = "semantic_wrist_yaw"
 HEIGHT = .08
@@ -54,7 +75,13 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
                   solref=".008 1")
     world, actuators = ET.SubElement(root, "worldbody"), ET.SubElement(root, "actuator")
     ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
-    _box(world, "manip_counter", (.72,.53,1.42,1.13), COUNTER-.035, COUNTER)
+    place = station(variation)
+    if cupboard and place.name!="kitchen":
+        raise ValueError("The cupboard is only modelled in the kitchen.")
+    look = {} if place.rgba is None else dict(rgba=place.rgba)
+    if place.friction!=.9:
+        look["friction"] = _vec((place.friction*friction_scale,.008,.001))
+    _box(world, "manip_counter", (.72,.53,1.42,1.13), place.counter-.035, place.counter, **look)
     if cupboard:
         hinge = variation["hinge"]
         side = 1 if hinge["side"]=="left" else -1
@@ -80,7 +107,7 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
     mesh_assets = None
     for i,prop in enumerate(variation.get("semantic_objects",())):
         scale = prop["scale"]
-        body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],COUNTER+.0003)),
+        body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],place.counter+.0003)),
                              euler=_vec((0,0,prop["yaw"])))
         ET.SubElement(body,"freejoint",name=f"prop_free_{i}")
         if "local_mesh" in prop:
@@ -252,7 +279,7 @@ class ManipulationBench:
         return frame
 
     def execute(self, plan, *, record=False, check=None, resolve=None, camera=None, on_blind=None,
-                on_control_step=None):
+                on_control_step=None, before_control_step=None):
         poll(check)
         if self.props and camera is None:
             raise ValueError("Language-selected lifts require camera observations.")
@@ -405,6 +432,8 @@ class ManipulationBench:
                 if step%self.frame_steps==0:
                     poll(check)
                 issued_target = target+(finish-target)*(i/ticks)
+                if before_control_step is not None:
+                    before_control_step()
                 d.ctrl[self.ctrl] = self.signals(issued_target)
                 if on_control_step is not None:
                     on_control_step()

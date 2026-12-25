@@ -1,0 +1,276 @@
+# Manipulation policy
+
+This is the work for issue 25: everything after perception has picked a target. It covers the interface,
+the held-out split and how to reproduce the results.
+
+## Interface
+
+`pipeline/training/policy_interface.py` holds the whole contract. It imports no robot, simulator or model code.
+
+**Input**, 20 times a second (`PolicyInput`):
+
+| Field | Meaning |
+|---|---|
+| `t` | Capture time in seconds. It must increase. |
+| `rgb`, `depth` | Tracking frame, 160 × 120. Depth is in metres and 0 means no reading. |
+| `calibration` | Intrinsics and the pelvis-to-camera transform |
+| `commands` | The last six setpoints that were issued |
+| `position` | Perception's live estimate of the target, or none |
+| `detail` | A 640 × 480 frame, only after the policy asked for one |
+
+At reset the policy receives a `Target`: the selected visible surface, its support height, the other raised points
+and the clear surface. All points are camera depth in the pelvis frame. It also receives a `Rig`: reach, speeds,
+jaw opening and the boxes that bound the hand.
+
+**Output**, one of:
+
+- `Setpoint`: tool position, wrist angle, jaw closure and a phase name. The executor clamps reach and speed.
+- `Look`: capture a detailed frame. The arm stays still.
+- `Done`: the policy believes the task is finished. This is never counted as success by itself.
+- `Stop`: a reason and a code.
+
+**What the policy never receives:** simulator poses, object names or IDs, prop categories, contact forces or the
+physics score. The request text stays with perception.
+
+**Invalid observations.** The executor checks every source frame, on the tracking stream and on the detailed one, before
+it writes the next command. These end the episode with no further command, no retry and no saved skill:
+
+- a wrong shape or type, a blank or black image, or almost no depth
+- non-finite or out-of-range depth, checked before anything cleans it up
+- a source timestamp that did not advance or lies in the future. The source's own time is kept all the way through
+- a picture that did not change although the hand moved where the camera should see it
+
+A camera that is dark at the start may recover while the arm stays still. Two delays remain. A clock that is already
+stuck when the episode starts allows one 0.1 second interval. A picture that freezes while the hand is still or out of
+view is caught at the next movement in view.
+
+**Another robot** needs a `Rig` and one function that turns a `Setpoint` into its own command.
+`pipeline/training/policy_rig.py` is the G1 version. The trained scorer assumes a parallel jaw of similar size, so a
+different hand also needs new training data.
+
+**Verification is separate.** `LiftTelemetry` and `vision_verifier.manipulation_verdict` grade the finished episode.
+Neither was changed. `CameraRun`, the recorder in the same file, gained optional camera pose and backdrop arguments for
+the second station. Its defaults behave as before.
+
+## Evaluation split
+
+`scripts/manipulation-split.json` was committed before any held-out scene was run.
+
+- **Training:** procedural shapes only. No catalogue prop is used.
+- **Development:** fish, apple, water bottle, avocado, lemon, cup and sponge. These were used for tuning.
+- **Held out:** bottle, truck, tape roll, helmet, toy car, lantern, stereo and chair.
+- 192 held-out scenes: 24 object and scene pairings with 8 scenes each. Half are tabletop and half pantry. Half use the
+  catalogue layout and half use any position and any yaw.
+- Both controllers run on the same scenes. A request that perception refuses counts as a failure in the main result.
+- A second track supplies the correct visible surface to both controllers. It isolates manipulation and exists only in
+  the benchmark script.
+
+## How the policy works
+
+1. **Look with the hand out of the way.** The hand draws back before every planning picture, including retries, so it does
+   not hide a neighbour. The surroundings are mapped again each time.
+2. **Choose a grasp.** Candidates cover 12 wrist angles, 9 offsets and 3 heights around the visible surface. The hand
+   must stay 16 mm from every other visible object, because the backs of objects are not visible. The target's own path
+   while it is squeezed must be clear too. Six small networks score the rest from height maps in the grasp frame. The
+   score is their mean minus their spread. A grasp is marked down if a finger would land on the target or if it sits high
+   on the object, where it can slide off.
+3. **Move and keep watching.** Each frame is compared with the remembered surface along the camera's own rays. Seeing
+   past the surface means the target moved, so the arm waits, looks again and picks a new grasp. A target covered by
+   something other than the hand makes the arm wait, then stop after three seconds.
+4. **Lift and check.** The policy watches for a loose or missing object. It lowers a loose one, opens the hand, avoids the
+   grasp that failed and tries again, up to four attempts. If a neighbour has moved, it stops with `neighbour_moved`.
+5. **Hold or place.** A placement goes to the nearest clear patch that was visible, 10 to 34 cm away. The hand and the
+   object must stay 32 mm from anything visible there, which is the furthest a hidden back reached in 324 measured
+   development objects. With no such patch, the object is lowered again and the run ends as `no_space`. If the hand hides
+   the placed object, the hand moves aside and looks again.
+
+The whole request is one episode. The scene is never reset and the physics score is never used to choose an action.
+The older search resets the simulator for up to 48 trials and ranks them by that score.
+
+**Training.** `pipeline.training.train_grasp` lifts procedural shapes in MuJoCo and labels each grasp by whether the
+object stays still in the hand through a carry and a hold. A second round labels the first scorer's favourite grasps,
+because its mistakes there are the ones that reach the robot.
+
+**What counts as a placement.** The verifier needs a sustained grasp from both sides with no other support while the object
+is carried, then a release and a landing slower than 0.6 m/s. A pushed or dropped object fails as `carry_unverified`.
+
+**What is never retried.** The service stops after unsafe contact, unsafe motion or a camera fault. It keeps the evidence and
+does not save.
+
+**Saved skills.** A skill stores the request, the scene it was learned in, the weights' digest and where on the object
+the grasp worked. It replays with the same policy and no search. New weights or a new policy version make old
+skills invalid. The library is `vision-manipulation-skills.json`, separate from the search controller's.
+
+## Held-out results
+
+Weights `f8991a70af16092d`. Each controller ran 192 paired scenes per track. Ranges are 95% Wilson intervals and p-values
+are exact McNemar tests.
+
+**These scenes have been run more than once.** The first run was a clean test: the policy was frozen in commit `3c9470c`
+beforehand. The safety changes for issues 27 and 28 and for neighbour contact came afterwards, and the same scenes were run
+again. The new clearances and grip height were tuned on development objects only. The reruns did expose a bug in the new
+frozen-picture check, which stopped the arm when the hand was out of view. That was fixed with these scenes in sight, so
+treat the "now" column as a regression check and not as a fresh test.
+
+| Track | Result | Policy, first run | Policy, now | Search | Now against search, p |
+|---|---|---|---|---|---|
+| Correct target supplied | Verified lift | 93 | 85 (44%, 37–51%) | 83 (43%, 36–50%) | .85 |
+| Correct target supplied | Lift, then 3/3 unseen starts | 74 | **67 (35%, 29–42%)** | 35 (18%, 13–24%) | < .001 |
+| Correct target supplied | Touched another object | 1 | **0** | 0 | |
+| Full recognition | Verified lift | 23 | 19 (10%, 6–15%) | 22 (11%, 8–17%) | .55 |
+| Full recognition | Lift, then 3/3 unseen starts | 3 | 3 (2%, 1–4%) | 5 (3%, 1–6%) | .50 |
+
+What this supports:
+
+- With the correct target, the policy's lifts repeat from new starts about twice as often. On a single lift there is no
+  measured difference.
+- **The safety changes cost lifts.** With the correct target, 11 single lifts were lost and 3 gained (p = .06), and 7
+  repeatable ones were lost and none gained (p = .02). The policy now refuses 48 scenes for want of a safe grasp, up from 31.
+- End to end there is no measured advantage. Recognition refused 135 of 192 requests (81 absent, 54 ambiguous) and
+  chose the wrong object in 2.
+- The search therefore stays the default controller.
+
+| Correct target supplied | Vision policy, now | Search |
+|---|---|---|
+| Simulator trials per request | 0 | 30.5 (limit 48) |
+| Main failures | no safe grasp 48, slipped after retries 26, slip in the hold 18, missed 14 | lift short 79, grasp missed 13, still supported 8 |
+| Failures on unseen starts | slip 10, slipped 9, no grasp 8, other 7 | touched another object 32, camera lost target 30, lift short 16, other 17 |
+
+Per case with the correct target, as lifts / lifts that also passed 3/3 unseen starts:
+
+| Case | Scenes | Policy, first run | Policy, now | Search |
+|---|---|---|---|---|
+| Bottle | 24 | 24 / 24 | 24 / 24 | 23 / 10 |
+| Tape roll | 24 | 24 / 24 | 24 / 24 | 23 / 16 |
+| Lantern | 24 | 23 / 19 | 23 / 19 | 22 / 9 |
+| Truck | 24 | 12 / 7 | 7 / 0 | 3 / 0 |
+| Helmet | 24 | 5 / 0 | 5 / 0 | 3 / 0 |
+| Chair | 24 | 4 / 0 | 0 / 0 | 6 / 0 |
+| Toy car | 24 | 1 / 0 | 2 / 0 | 3 / 0 |
+| Stereo | 24 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Tabletop | 96 | 43 / 36 | 40 / 33 | 39 / 19 |
+| Pantry | 96 | 50 / 38 | 45 / 34 | 44 / 16 |
+| Catalogue layout | 96 | 48 / 37 | 43 / 36 | 45 / 30 |
+| Any position and yaw | 96 | 45 / 37 | 42 / 31 | 38 / 5 |
+
+On an unseen start the policy looks and chooses its grasp again. The search replays its saved motion without
+replanning, as it does in the app.
+
+**Changes during the first run.** The search's CPU-time limit was raised to 600 seconds in the benchmark, because a busy
+machine was cutting its 48 trials short. Its 12 rows from before that change were discarded and rerun, and the policy's
+rows were kept. The placement distance and the second look were added while the run was in progress. They act only on
+placement requests. The 36 development lifts gave the same 32 successes and the same 4 failures afterwards.
+
+## Development results
+
+- **Lifts, correct target:** 35 of 36. One fish had no safe grasp. The first version managed 32.
+- **Placement, correct target:** 7 of 18, unchanged. On a wider grid of 28 requests per station: kitchen 14, workshop 15.
+  Apple, lemon and fish usually fail, because they roll or slide after release.
+- **Saved skills with full recognition, kitchen.** Pantry, seed 12, props avocado, cup and apple. This setup came from a scan
+  of 56 setups with the first version, of which 3 passed, all with the avocado. It shows the path works and is not a success rate.
+
+  | Request | Unseen starts 907–909 | Saved | Fresh process, starts 4242–4244 |
+  |---|---|---|---|
+  | Pick up the avocado | 3/3 | yes | 3/3 |
+  | Move the avocado forward | 3/3 | yes | 3/3 |
+  | Move the avocado back | 3/3 | yes | 3/3 |
+  | Move the avocado to the right | failed as `carry_unverified` | no | |
+
+  Moving right passed with the first version. The avocado now leans on the palm during the carry, so the fingers alone are not
+  holding it, and the verifier rejects that.
+- **Saved skills with full recognition, workshop.** The workshop has a higher, more slippery bench and a different camera
+  position and angle. Recognition refused 31 of 36 requests. All 5 it accepted were lifted: 2 passed 3/3 unseen starts
+  and were saved, 2 passed 2/3 and 1 passed 1/3. Every failed start was a refusal. A fresh process replayed the two
+  saved skills on 4 of 6 new starts, and the other 2 were refused as ambiguous.
+
+### Neighbouring objects
+
+Correct target supplied, development objects, both stations. "Moved" means a hand contact with a neighbour or a neighbour that
+moved 1.5 cm or more. Half the scenes hold 3 to 5 objects. The reserved seeds were not used for tuning.
+
+| Set | Seeds | First version | Now |
+|---|---|---|---|
+| Lifts, reserved | 85000000–239 | 3 moved, 207 lifted | **0 moved, 216 lifted** |
+| Lifts, tuning | 84000000–239 | 3 moved, 215 lifted | **0 moved, 221 lifted** |
+| Moves in four directions, reserved | 89000000–239 | not run | **3 moved**, 109 completed, 37 refused for lack of space |
+
+The first version hit neighbours that the parked hand had hidden from the camera (seed 84000203), dropped objects held by a
+finger that had landed on them (seed 82000003), dragged long objects into others, and left too little room for backs that the
+camera cannot see (seed 87000091, when putting an object down).
+
+The three moves that remain are slips: a fish that left a weak grasp during the lift (89000054 and 89000129) and an apple that
+slipped while it was set down and pushed a lemon (89000087). None was retried or counted as a success.
+
+## Failure cases
+
+`scripts/stress-manipulation.py` runs 27 cases at both stations with four scenes each. 212 of 216 episodes ended as
+intended, and **none touched or moved a neighbour**. The first version moved one in 128. After every fault, no further command
+was issued. Every case except the missing and duplicate objects is given the correct target, so that each fault is tested on
+its own.
+
+| Case | Kitchen | Workshop | What happened |
+|---|---|---|---|
+| No fault | 4/4 | 3/4 | One slip (82000001) |
+| Dark at the start, then recovers | 4/4 | 3/4 | One slip (82000001) |
+| Dark throughout | 4/4 | 4/4 | The arm never moved |
+| Goes dark in travel, grasp or lift | 12/12 | 12/12 | Stopped |
+| Black picture with valid depth, all or half of it | 8/8 | 8/8 | Stopped |
+| Invalid, half-missing or out-of-range depth | 12/12 | 12/12 | Stopped |
+| Clock stuck, repeated or late | 8/8 | 8/8 | Stopped |
+| Frozen camera or frozen picture | 8/8 | 8/8 | Stopped |
+| Wrong picture shape | 4/4 | 4/4 | Stopped |
+| Black, invalid or repeated detailed picture | 12/12 | 12/12 | Stopped |
+| Target moves | 4/4 | 4/4 | Lifted 7 of 8, one slip |
+| Target removed | 4/4 | 4/4 | Stopped |
+| Target covered briefly | 3/4 | 3/4 | Waited and carried on, two slips (82000002, 82000001) |
+| Target stays covered | 4/4 | 4/4 | Stopped |
+| Pulled from the hand once | 4/4 | 4/4 | Recovered 7 of 8, one slip |
+| Pulled from the hand every time | 4/4 | 4/4 | Never reported as a success |
+| Object missing | 4/4 | 4/4 | Refused, the arm never moved |
+| Two of the same object | 4/4 | 4/4 | Refused, the arm never moved |
+
+Seed 82000000 in the kitchen, the case reported in issue 27, issued 580 more commands after each of its three faults and
+reported a success. It now issues none. The workshop went from 560 to none.
+
+## Limitations
+
+- Recognition limits end-to-end use. Better grasping cannot recover a request that is refused.
+- The policy is unreliable on wide, low or awkward shapes: helmet, chair, toy car and stereo.
+- Round objects cannot be placed reliably.
+- **Neighbours can still be moved when an object slips.** See the neighbour results above. The verifier rejects such a run and
+  it is neither retried nor saved, but the motion has already happened. For the fish, reacting sooner did not prevent it, and refusing weak grasps near neighbours cost 10 lifts in 240.
+- If recognition picks the wrong object and it then slips, that run can still be retried, because identity is only checked on
+  a success.
+- When there is no room to place an object, it is lowered again, but it can roll: in 6 of 36 such runs it ended 6 to 17 cm
+  from where it started.
+- The hold is not checked during the carry, so an object dropped on the way is only caught afterwards.
+- Two objects so close that the camera sees one surface are treated as one.
+- The policy cannot tell when recognition chose the wrong object. The verifier catches that afterwards.
+- A placement with full recognition passed its physics check in the app but only 1/3 unseen starts, so it was not saved.
+- The app preview does not draw the workshop. Its runs are listed, but the 3D view shows the kitchen.
+- The scorer fits this parallel jaw. Another hand needs its own `Rig` and new training data.
+- Everything here is simulation. Nothing has run on a real robot.
+
+## Reproduce
+
+Weights, datasets and run files stay under `.morpheus`, outside Git.
+
+```bash
+python -m pipeline.training.train_grasp
+python scripts/benchmark-manipulation.py --split held_out --out .morpheus/manipulation-held-out.jsonl
+python scripts/stress-manipulation.py --out .morpheus/manipulation-stress.jsonl
+python -m pytest -q tests/test_manipulation_policy.py tests/test_manipulation_service.py
+```
+
+The full Python suite has 1427 passes. These failures remain:
+
+- Also on the base branch: `test_real_held_out_selection`, `test_held_out_set_and_same_colour_false_accepts` and
+  `test_expanded_held_out_set`.
+- On a busy machine only, because of time limits: `test_witness_floor_reference_vetoes_a_shallow_surface_under_shared_drift`,
+  `test_combined_manipulation_returns_evidence_from_the_same_rollout`,
+  `test_actor_data_and_commands_cannot_change_decisions` and
+  `test_real_live_semantic_skill_transfers_to_new_distractors_and_order`. All four pass on an idle one.
+- From the camera integrity work in pull request 24: both cases of
+  `test_track_lock_cli_observes_the_actual_discover_probe`, which also fail there alone, and
+  `test_qa_harness_faults_are_read_only_and_issue_no_later_controls`, because `scripts/qa-camera167-mac.py` pins the hashes of
+  files that this work changes.

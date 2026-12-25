@@ -96,13 +96,14 @@ def test_http_and_qualification_emit_actual_source_and_diagnostics(monkeypatch,t
     spec.loader.exec_module(cli)
     skill = saved_skill()
     diagnostics = dict(executed=source!="frozen_replay",success=source=="visual_transfer")
-    nominal = dict(success=True,frames=[],mode=mode,grasp_transfer=diagnostics,segments=PLAN)
+    nominal = dict(success=True,frames=[],mode=mode,grasp_transfer=diagnostics,segments=PLAN,
+                   camera_backdrop=dict(status="registered_scan",registered_kitchen=True))
     monkeypatch.setattr(lift,"load_skill",lambda *_:skill)
     monkeypatch.setattr(lift,"nominal_lift",lambda *a,**k:(nominal if mode=="search" else skill,nominal,source))
     validated = []
     def revalidate(candidate,**kwargs):
         validated.append(candidate)
-        return dict(passed=3,total=3)
+        return dict(passed=3,total=3,registered_kitchen_passed=3)
     monkeypatch.setattr(lift,"revalidate",revalidate)
     saved = []
     monkeypatch.setattr(lift,"save_skill",lambda _,candidate,**kwargs:saved.append(candidate))

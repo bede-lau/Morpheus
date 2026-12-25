@@ -1,0 +1,18 @@
+{
+  "recorded": "2026-12-24, before any held-out evaluation",
+  "training": {"objects": "procedural shapes from pipeline.training.train_grasp only", "scene_seeds": "40000000 and up"},
+  "development": {
+    "objects": [["fish", "apple", "water bottle"], ["avocado", "lemon", "cup"], ["sponge", "fish", "cup"]],
+    "first_seed": 81000000, "scenes_per_object": 4, "held_starts": [830001, 830002, 830003]
+  },
+  "held_out": {
+    "objects": [["bottle", "truck", "tape roll"], ["helmet", "toy car", "lantern"], ["stereo", "chair", "bottle"],
+                ["truck", "lantern", "helmet"], ["toy car", "tape roll", "chair"], ["stereo", "lantern", "tape roll"],
+                ["bottle", "helmet", "chair"], ["truck", "toy car", "stereo"]],
+    "first_seed": 93000000, "scenes_per_object": 8, "held_starts": [940001, 940002, 940003]
+  },
+  "layouts": ["tabletop", "pantry"],
+  "poses": {"standard": "catalogue layout", "wide": "positions anywhere on the reachable counter and any yaw"},
+  "primary": "Paired success of the vision policy and the bounded search on identical held-out scenes over all requests, exact McNemar",
+  "secondary": ["Success with the correct target supplied", "Three of three unseen starts", "Wrong contacts", "Slips", "Search trials"]
+}

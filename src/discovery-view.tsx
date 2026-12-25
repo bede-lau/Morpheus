@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { Brand } from './brand';
 import { ReuiSelect } from './reui-dropdown';
-import { cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, isManipulationTask, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type Room, type Run, type Scene } from './discovery-player';
+import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, isManipulationTask, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
 import { discoveryScene } from './discovery-scene';
 import { CameraFeed } from './discovery-camera';
 import './training.css';
@@ -9,7 +9,8 @@ import './discovery.css';
 
 const api='/api/training/discovery';
 const titles:Record<Room,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
-type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][]};
+type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
+  camera_backdrop?:CameraBackdrop};
 
 async function request<T>(path:string,options?:RequestInit):Promise<T>{
   const response=await fetch(api+path,options);
@@ -29,6 +30,9 @@ export default function Discovery(){
   const [languageLayouts,setLanguageLayouts]=useState<string[]>([]),[languageLayout,setLanguageLayout]=useState('tabletop');
   const [catalogue,setCatalogue]=useState<string[]>([]),[props,setProps]=useState(['','','']);
   const [propLabels,setPropLabels]=useState<Record<string,string>>({}),[maxProps,setMaxProps]=useState(3);
+  const [controllers,setControllers]=useState<string[]>([]),[controller,setController]=useState<'search'|'vision'>('search');
+  const [stations,setStations]=useState<string[]>([]),[station,setStation]=useState('kitchen');
+  const [policyExamples,setPolicyExamples]=useState<string[]>([]);
   const [custom,setCustom]=useState(false),[seed,setSeed]=useState('0'),[attempt,setAttempt]=useState(-1);
   const [preview,setPreview]=useState<(Preview&{key:string})|null>(null),[previewing,setPreviewing]=useState(false);
   const [error,setError]=useState(''),[sceneError,setSceneError]=useState(''),[submitting,setSubmitting]=useState(false);
@@ -39,8 +43,10 @@ export default function Discovery(){
   const live=submitting||!!id&&(!run||run.status==='refine')&&!error;
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift';
   const hingeSide=run?.evidence?.hinge?.side??run?.variation?.hinge?.side;
-  const manipulationTask=room==='kitchen'&&(manipulating||isManipulationTask(task));
-  const languageTask=room==='kitchen'&&/^(?:pick up|lift)\s+(?!(?:the\s+)?unfamiliar\b)\S/i.test(task.trim());
+  const placementTask=room==='kitchen'&&isPlacementTask(task);
+  const vision=controllers.includes('vision')&&(controller==='vision'||placementTask);
+  const manipulationTask=room==='kitchen'&&(manipulating||isManipulationTask(task)||placementTask);
+  const languageTask=room==='kitchen'&&(placementTask||/^(?:pick up|lift)\s+(?!(?:the\s+)?unfamiliar\b)\S/i.test(task.trim()));
   const customEnabled=room==='kitchen'&&custom;
   const scene=customEnabled?customScene(props,seed,languageLayout,maxProps):null;
   const configuration=scene?{...scene,...customPropRevision(scene.props)}:null;
@@ -52,8 +58,8 @@ export default function Discovery(){
 
   useEffect(()=>{
     const abort=new AbortController();
-    request<{examples:string[];experimental_examples?:string[];language_examples?:string[];language_layouts?:string[];prop_catalogue?:string[];prop_labels?:Record<string,string>;max_props?:number;scene:Scene}>('/examples?room='+room,{signal:abort.signal})
-      .then(data=>{setExamples(data.examples);setExperimental([...(data.experimental_examples??[]),...(data.language_examples??[])]);setLanguageLayouts(data.language_layouts??[]);setCatalogue(data.prop_catalogue??[]);setPropLabels(data.prop_labels??{});setMaxProps(data.max_props??3);setLayout(data.scene);})
+    request<{examples:string[];experimental_examples?:string[];language_examples?:string[];language_layouts?:string[];prop_catalogue?:string[];prop_labels?:Record<string,string>;max_props?:number;controllers?:string[];stations?:string[];policy_examples?:string[];scene:Scene}>('/examples?room='+room,{signal:abort.signal})
+      .then(data=>{setExamples(data.examples);setExperimental([...(data.experimental_examples??[]),...(data.language_examples??[])]);setLanguageLayouts(data.language_layouts??[]);setCatalogue(data.prop_catalogue??[]);setPropLabels(data.prop_labels??{});setMaxProps(data.max_props??3);setControllers(data.controllers??[]);setStations(data.stations??[]);setPolicyExamples(data.policy_examples??[]);setLayout(data.scene);})
       .catch(e=>{if(!abort.signal.aborted)setError(e.message);});
     return ()=>abort.abort();
   },[room]);
@@ -71,6 +77,7 @@ export default function Discovery(){
           history.replaceState(null,'',discoveryUrl(result.room,result.id));
         }
         setRun(result);setTask(result.task);setLanguageLayout(result.layout??'tabletop');
+        setController(result.controller??'search');setStation(result.station??'kitchen');
         if(result.props){setCustom(true);setProps(result.props);setSeed(String(result.seed??0));}
         if(result.status==='refine')timer=window.setTimeout(poll,400);
       }catch(e){if(!abort.signal.aborted&&activeRun.current===id)setError(e instanceof Error?e.message:'Could not read the run.');}
@@ -92,8 +99,12 @@ export default function Discovery(){
   const goals=run?.goals;
   // First-person record of the same run; null for archives saved before the camera was recorded.
   const trace=attempt<0?cameraTrace(run):null;
+  const backdrop=cameraBackdrop(run), backdropSummary=cameraBackdropSummary(run);
+  // The workshop station has no scan behind it.
+  const needsScan=run?.room==='kitchen'&&run.station!=='workshop';
   const recognition=run&&recognitionSummary(run);
   const graspSource=run&&graspSourceSummary(run);
+  const policy=run&&policySummary(run);
   const stopped=run&&stoppedBeforeMotion(run);
   const help=layout&&taskHelp(layout);
   const targets=[...new Set((goals??[]).flatMap(g=>[g.obj,g.object,g.type==='open'&&g.min_angle_deg!==undefined?`door ≥ ${g.min_angle_deg}°`:undefined,g.a,g.b,...(g.objs??[])].filter(Boolean)))];
@@ -139,6 +150,7 @@ export default function Discovery(){
       const started=await request<{id:string;status:'refine'}>('',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           room,task,...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
+          ...(languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
         }),
       });
       activeRun.current=started.id;setId(started.id);
@@ -187,6 +199,19 @@ export default function Discovery(){
               {languageLayouts.map(name=><option key={name} value={name}>{name}</option>)}
             </ReuiSelect>
           </label>}
+          {languageTask&&controllers.length>1&&<label htmlFor="discovery-controller">Controller
+            <ReuiSelect id="discovery-controller" aria-label="Controller" value={vision?'vision':'search'} disabled={sceneControlsLocked||placementTask}
+              onChange={e=>{setController(e.currentTarget.value as 'search'|'vision');editTask(task);}}>
+              <option value="search">Trial search</option>
+              <option value="vision">Vision policy</option>
+            </ReuiSelect>
+          </label>}
+          {languageTask&&vision&&!customEnabled&&stations.length>1&&<label htmlFor="discovery-station">Station
+            <ReuiSelect id="discovery-station" aria-label="Station" value={station} disabled={sceneControlsLocked}
+              onChange={e=>{setStation(e.currentTarget.value);editTask(task);}}>
+              {stations.map(name=><option key={name} value={name}>{name}</option>)}
+            </ReuiSelect>
+          </label>}
           {room==='kitchen'&&catalogue.length>0&&<label className="discover-mixed-toggle"><input type="checkbox" checked={custom}
             disabled={sceneControlsLocked} onChange={e=>{setCustom(e.currentTarget.checked);setPreview(null);editTask(task);}}/> Choose mixed props</label>}
           {customEnabled&&<fieldset className="discover-custom">
@@ -208,7 +233,7 @@ export default function Discovery(){
               {previewing?'Capturing preview…':'Preview first-person camera'}</button>
             {!languageTask&&<p>Ask to pick up one object, for example “Pick up the small metal lantern.” The prompt does not change the scene.</p>}
           </fieldset>}
-          {languageTask&&<p>Describe one object to lift. Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
+          {languageTask&&<p>{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
           <button type="submit" disabled={sceneControlsLocked||!task.trim()||customEnabled&&(!readyPreview||!languageTask)}>Discover</button>
           {help&&<div className="discover-help">
             {manipulationTask
@@ -230,10 +255,13 @@ export default function Discovery(){
         </form>
         {error&&<p role="alert">{error}</p>}
         {run&&<section aria-label="Discovery progress">
-          <h2>{run.status==='passed'?'Verified':run.status==='failed'?(stopped?'Stopped before moving':run.progress.stage==='blind'?'Not verified: camera stopped':run.failure_code==='held_starts_failed'?'Not qualified: unseen starts':'Not verified'):run.paused?'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':'Exploring controls'}</h2>
+          <h2>{run.status==='passed'?(run.kind==='semantic-lift'&&needsScan&&!backdrop?.registered_kitchen?
+            'Archived lift · camera backdrop unverified':'Verified'):run.status==='failed'?(stopped?'Stopped before moving':run.progress.stage==='blind'?'Not verified: camera stopped':run.failure_code==='held_starts_failed'?'Not qualified: unseen starts':'Not verified'):run.paused?'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':policy?'Running the vision policy':'Exploring controls'}</h2>
+          {backdropSummary&&<p role={needsScan&&!backdrop?.registered_kitchen?'alert':undefined}>
+            Camera backdrop: {backdropSummary}</p>}
           {recognition&&<p aria-label={recognition.refused?'Request refusal':'Camera recognition'}>{recognition.text}</p>}
-          <progress max={run.progress.budget} value={run.progress.trial} aria-label="Discovery trials"/>
-          <p role="status">{run.progress.trial} / {run.progress.budget} trials
+          <progress max={run.progress.budget} value={run.progress.trial} aria-label={policy?'Grasp attempts':'Discovery trials'}/>
+          <p role="status">{policy??`${run.progress.trial} / ${run.progress.budget} trials`}
             {run.progress.best!==null&&!stopped&&` · best score ${run.progress.best.toFixed(3)}`}
             {graspSource&&` · ${graspSource}`}
             {run.progress.segments!=null&&` · ${run.progress.segments} control segments`}
@@ -255,7 +283,7 @@ export default function Discovery(){
           <a href={discoveryUrl(room,run.id)}>Link to this run</a>
         </section>}
         <section aria-label="Example requests"><h2>Examples</h2>
-          {[...examples.filter(isManipulationTask),...experimental,...examples.filter(text=>!isManipulationTask(text))].map(text=>
+          {[...examples.filter(isManipulationTask),...experimental,...policyExamples,...examples.filter(text=>!isManipulationTask(text))].map(text=>
             <button className="example" key={text} disabled={live} onClick={()=>editTask(text)}>{text}
               {experimental.includes(text)&&' (experimental)'}</button>)}
           {!examples.length&&<p>No verified examples for this room yet.</p>}</section>
@@ -265,7 +293,9 @@ export default function Discovery(){
           <h2>First-person preview · before motion</h2>
           <p>Scene props: {(run?.props??configuration?.props??props.filter(Boolean)).map(name=>propLabels[name]??name).join(', ')||'None selected'}
             {configuration&&` · ${configuration.layout} · seed ${configuration.seed}`}</p>
-          {readyPreview?<><div className="discover-preview-images">
+          {readyPreview?<>{readyPreview.camera_backdrop&&!readyPreview.camera_backdrop.registered_kitchen&&
+            <p role="alert">Camera backdrop: {cameraBackdropSummary(readyPreview)}. This preview is not from the registered kitchen.</p>}
+          <div className="discover-preview-images">
             <figure><img src={readyPreview.rgb} alt="Initial head camera RGB"/><figcaption>Head camera · RGB</figcaption></figure>
             <figure><img src={readyPreview.depth} alt="Initial head camera depth"/><figcaption>Head camera · depth (mm)</figcaption></figure>
           </div><div className="discover-depth-legend" aria-label="Depth scale in millimeters">
