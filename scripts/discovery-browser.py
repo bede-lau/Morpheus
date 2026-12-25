@@ -151,7 +151,7 @@ def run(browser, args):
     try:
         page.goto(f"{args.url}/?view=discover&room={args.room}", wait_until="domcontentloaded")
         canvas.wait_for()
-        field = page.locator('textarea#discovery-task[aria-label="Task"]')
+        field = page.locator("textarea#discovery-task")
         field.fill(args.task)
         assert field.input_value() == args.task
         page.wait_for_timeout(1200)

@@ -161,6 +161,7 @@ def run(browser, robot, args):
         if args.revisit:
             task=task.rstrip(".")+", then approach the avocado, then return home."
         page.locator("#task").fill(task)
+        page.get_by_text("Use the robot’s camera instead",exact=True).click()
         if args.assisted:
             with page.expect_response(lambda r:r.url.endswith("/vision/interpret"),timeout=125000) as pending:
                 page.get_by_role("button",name="Interpret with OpenAI").click()

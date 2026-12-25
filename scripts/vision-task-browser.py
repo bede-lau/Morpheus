@@ -147,6 +147,7 @@ def run(browser, robot, url, output, block, width, from_training, asset, target,
             choose_menu_option(page,"#robot",robot)
             field=page.locator("#task")
             field.fill("Go to the plate, then approach the avocado.")
+            page.get_by_text("Use the robot’s camera instead",exact=True).click()
             page.get_by_role("button",name="Check camera-guided task").click()
             page.get_by_role("alert").filter(has_text="outside the first-person walking range").wait_for()
             assert not launches
@@ -170,8 +171,8 @@ def run(browser, robot, url, output, block, width, from_training, asset, target,
                 original=PARAPHRASE
                 print(robot,"six reviewed instructions from two API calls",flush=True)
             else:
-                example="Use a two-object example" if two_targets else "Use a moving-object example"
-                page.get_by_role("button",name=example).click()
+                example="Two objects" if two_targets else "Follow a moving object"
+                page.get_by_role("button",name=example,exact=True).click()
                 configure_prompt(field)
                 original=field.input_value()
                 page.get_by_role("button",name="Check camera-guided task").click()
@@ -199,7 +200,7 @@ def run(browser, robot, url, output, block, width, from_training, asset, target,
                 camera_task.fill(original)
                 choices.wait_for()
                 assert not launches
-            page.get_by_role("link",name="Kitchen training").click()
+            page.get_by_role("link",name="Back to the route page").click()
             page.wait_for_url("**/?view=train&room=kitchen&draft=*")
             assert page.locator("#robot").input_value()==robot and page.locator("#task").input_value()==original
             page.get_by_role("button",name="Open first-person view").click()

@@ -412,7 +412,7 @@ if __name__ == "__main__":
                         help="Goals to require; auto reads them from the task words. One mode for every --task")
     parser.add_argument("--view", default="discover", help="Page view name in the URL")
     parser.add_argument("--api", default=API, help="Job API path; POST creates, GET /{id} polls")
-    parser.add_argument("--task-selector", default='aria-label="Task"', help="Attribute selector of the task textarea")
+    parser.add_argument("--task-selector", default='id="discovery-task"', help="Attribute selector of the task textarea")
     parser.add_argument("--submit-label", default="Discover", help="Accessible name of the submit button")
     parser.add_argument("--replay-label", default="Replay", help="Accessible name of the replay button")
     parser.add_argument("--timeout", type=float, default=600, help="Seconds for a run to reach passed")
