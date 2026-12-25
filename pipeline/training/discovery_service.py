@@ -380,11 +380,13 @@ class DiscoveryJobs:
             return vision_manipulation.run(task,skill=saved,progress=lambda p:set_progress(dict(p,**origin)),**scene)
 
         nominal = attempt(skill)
-        # A camera or perception stop is final. Only a failed grasp may be retried without the saved skill.
-        if skill is not None and nominal["failure_code"] in RETRY_WITHOUT_SKILL:
+        # A camera or perception stop is final, and so is an unsafe run. Only a failed grasp may be retried without the saved skill.
+        unsafe = vision_manipulation.hazard(nominal["evidence"],nominal["commanded_control_steps"])
+        if skill is not None and unsafe is None and nominal["failure_code"] in RETRY_WITHOUT_SKILL:
             result["reuse_skip_reason"] = nominal["failure_code"]
             skill,source,nominal = None,"vision_policy",attempt(None)
         result.update({k:nominal[k] for k in ("frames","failure_code","mode","attempts","recoveries")},source=source,
+                      policy_stop=nominal.get("policy_stop"),
                       evidence=semantic_lift.reported_evidence(nominal["evidence"]),recognition=nominal.get("recognition"))
         if "prop_revisions" in nominal:
             result["prop_revisions"] = nominal["prop_revisions"]
@@ -400,10 +402,15 @@ class DiscoveryJobs:
         held = vision_manipulation.revalidate(frozen,**scene)
         result["revalidation"] = held
         if held["passed"]!=3 or held["total"]!=3 or not check():
-            result.update(failure_code="held_starts_failed",error="The policy did not pass all unseen starts.")
+            result.update(failure_code="held_starts_failed",error="The policy did not pass all unseen starts." if held.get("unsafe") is None
+                          else "No further start was run. "+vision_manipulation.UNSAFE[held["unsafe"]])
             return
         if skill is None:
-            vision_manipulation.save_skill(library,nominal,held,check=check,control_counter=control_counter)
+            try:
+                vision_manipulation.save_skill(library,nominal,held,check=check,control_counter=control_counter)
+            except vision_manipulation.ReplayFailed as exc:
+                result.update(failure_code=exc.case["failure_code"],error=str(exc),save_replay=exc.case)
+                return
         result.update(status="passed",error=None)
 
     @staticmethod

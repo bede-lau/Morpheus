@@ -2,21 +2,32 @@
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+import numpy as np
 
 from pipeline.training import semantic_lift, vision_manipulation as V
 from pipeline.training.discovery_service import DiscoveryJobs, register_discovery, run_busy
 from pipeline.training.grasp_model import ModelMissing
+from pipeline.training.policy_interface import Done, Setpoint, Stop
+from pipeline.training.policy_rig import G1
+from test_manipulation_policy import episode
 
 PREFIX = "/api/training/discovery"
 
 
-def outcome(code=None, steps=10):
-    return dict(task="Pick up the cup",success=code is None,failure_code=code,reason=code,frames=[],evidence=None,mode="policy",
+CLEAN = dict(distractor_contact=False,distractor_max_motion_m=.001)
+CONTACT = dict(CLEAN,distractor_contact=True)
+MOTION = dict(CLEAN,distractor_max_motion_m=.02)
+UNVERIFIED = dict(distractor_contact=None,distractor_max_motion_m=None,association_unverified=True)
+
+
+def outcome(code=None, steps=10, evidence=CLEAN):
+    return dict(task="Pick up the cup",success=code is None,failure_code=code,reason=code,frames=[],evidence=evidence,mode="policy",
                 attempts=[dict(outcome=code)],recoveries=[],commanded_control_steps=steps)
 
 
@@ -129,6 +140,202 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((job["status"],job["error"]),("failed","Grasp weights are missing."))
         self.assertEqual(job["commanded_control_steps"],0)
         search.assert_not_called()
+
+    async def runs(self, *results, task="Pick up the cup", saved=True, save=None):
+        """One job in which each simulated episode takes the next result. The last one repeats."""
+        used = []
+
+        def run(asked, **_):
+            used.append(results[min(len(used),len(results)-1)])
+            return used[-1]
+
+        with patch.object(V,"run",side_effect=run), patch.object(V,"save_skill",side_effect=save) as saver, \
+                patch.object(V,"load_skill",return_value=dict(task=task) if saved else None):
+            job = await self.job(task)
+        return job,len(used),saver.call_count
+
+    async def test_an_unsafe_run_is_never_followed_by_another_attempt_or_a_save(self):
+        for name,evidence in (("contact",CONTACT),("motion",MOTION),("unverified",UNVERIFIED),("missing",None),
+                              ("partial",dict(distractor_contact=False))):
+            for saved in (True,False):
+                for code in ("slipped","missed","no_grasp"):
+                    with self.subTest(evidence=name,saved=saved,code=code):
+                        job,runs,saves = await self.runs(outcome(code,evidence=evidence),outcome(),saved=saved)
+                        self.assertEqual((job["status"],runs,saves),("failed",1,0))
+                        if name in ("contact","motion"):
+                            self.assertEqual(job["evidence"],evidence)
+
+    def test_only_a_complete_and_clean_record_is_safe(self):
+        for evidence,moved,expected in ((CLEAN,True,None),(None,False,None),(None,True,"unverified_target"),
+                                        (CONTACT,True,"distractor_contact"),(MOTION,True,"distractor_motion"),
+                                        (UNVERIFIED,True,"unverified_target"),({},True,"unverified_target"),
+                                        (dict(CLEAN,distractor_max_motion_m=float("nan")),True,"distractor_motion")):
+            self.assertEqual(V.hazard(evidence,moved),expected,evidence)
+
+    async def test_a_refusal_before_any_motion_may_still_start_over(self):
+        job,runs,saves = await self.runs(outcome("no_grasp",steps=0,evidence=None),outcome())
+        self.assertEqual((job["status"],runs,saves),("passed",5,1))
+
+    async def test_an_unsafe_held_start_ends_the_job(self):
+        for evidence in (CONTACT,MOTION,UNVERIFIED,None):
+            for safe_first in (0,1):
+                with self.subTest(evidence=evidence,safe_first=safe_first):
+                    job,runs,saves = await self.runs(outcome(),*[outcome()]*safe_first,outcome("slipped",evidence=evidence),
+                                                     outcome(),saved=False)
+                    self.assertEqual((job["status"],job["failure_code"]),("failed","held_starts_failed"))
+                    self.assertEqual((runs,saves),(2+safe_first,0))
+                    self.assertEqual(len(job["revalidation"]["cases"]),1+safe_first)
+                    kept = job["revalidation"]["cases"][-1]["evidence"]
+                    self.assertEqual(kept,{**kept,**(evidence or {})})
+
+    async def test_an_ordinary_held_failure_still_measures_every_start(self):
+        job,runs,saves = await self.runs(outcome(),outcome("slipped"),outcome(),saved=False)
+        self.assertEqual((job["status"],runs,saves,job["revalidation"]["passed"]),("failed",4,0,2))
+
+    async def test_an_unsafe_save_replay_keeps_its_evidence_and_writes_nothing(self):
+        real,skill = V.save_skill,{**dict.fromkeys(V.SAVED),**outcome()}
+        job,runs,_ = await self.runs(*[skill]*4,outcome("slipped",evidence=CONTACT),saved=False,save=real)
+        self.assertEqual((job["status"],runs,job["failure_code"]),("failed",5,"slipped"))
+        self.assertEqual(job["save_replay"]["evidence"],CONTACT)
+        self.assertFalse((Path(self.temp.name)/V.LIBRARY_NAME).exists())
+
+    async def test_the_real_request_path_reports_contact_and_the_policy_stop(self):
+        """Everything but the models and the episode itself is real."""
+        for evidence,code in ((CONTACT,"distractor_contact"),(MOTION,"distractor_motion"),(UNVERIFIED,"unverified_target")):
+            with self.subTest(code=code):
+                run = Mock(return_value=dict(success=False,score=-10.,frames=[],evidence=dict(evidence),telemetry=None,selected=None,
+                                             stop=Stop("The object slipped.","slipped"),commanded=10))
+                with patch.object(V,"run_episode",run), patch.object(V,"save_skill") as save, \
+                        patch.object(V,"load_skill",return_value=dict(task="Pick up the cup")), \
+                        patch.object(V,"_check_skill",return_value=([1.],{},True)), patch.object(V.grasp_model,"load"), \
+                        patch.object(V,"provenance",return_value={}), \
+                        patch.object(V.semantic_model,"load"), patch.object(V.semantic_owl,"load"):
+                    job = await self.job()
+                self.assertEqual((run.call_count,save.call_count,job["status"]),(1,0,"failed"))
+                self.assertEqual((job["failure_code"],job["source"]),(code,"saved_policy"))
+                self.assertEqual(job["evidence"]["distractor_contact"],evidence["distractor_contact"])
+                self.assertEqual(job["evidence"]["distractor_max_motion_m"],evidence["distractor_max_motion_m"])
+                self.assertEqual(job["policy_stop"],dict(code="slipped",reason="The object slipped."))
+                self.assertIn("The object slipped.",job["error"])
+
+
+DT = .005
+
+
+def record(*legs, start=(1.1,.86,.7)):
+    """Telemetry of one object. Each leg is (seconds, rise, distance to the right, left pad N, right pad N, supported)."""
+    samples,at = [],np.array(start)
+    here = at
+    for seconds,rise,right,left_pad,right_pad,supported in legs:
+        goal,ticks = at+(0,right,rise),round(seconds/DT)
+        for i in range(1,ticks+1):
+            samples.append((len(samples)+1,(here+(goal-here)*i/ticks)[None],(0,0,0),
+                            {0:(left_pad,right_pad,supported,left_pad+right_pad>0)}))
+        here = goal
+    peak = max(s[1][0,2] for s in samples)-at[2]
+    return dict(telemetry=SimpleNamespace(samples=samples,starts=at[None]),selected=0,stop=None,
+                evidence=dict(CLEAN,lift_height_max=peak))
+
+
+REST = (.5,0.,.12,0.,0.,True)
+
+
+class PlacementVerdictTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.real,_ = episode(place="right")
+
+    def rejected(self, result, code="carry_unverified"):
+        passed,evidence = V.placement_verdict(result,"right",DT)
+        self.assertFalse(passed,evidence)
+        # Everything else about the placement is fine, so only the grasp can be the reason.
+        self.assertTrue(evidence["released"] and evidence["supported"],evidence)
+        self.assertGreaterEqual(evidence["place_distance_m"],V.PLACE_DISTANCE)
+        self.assertGreaterEqual(result["evidence"]["lift_height_max"],.08)
+        self.assertLess(evidence["place_settle_m"],.003)
+        self.assertEqual(V._failure(dict(result,success=False,evidence=dict(result["evidence"],**evidence)),"right"),code)
+        return evidence
+
+    def changed(self, contact):
+        """The real carry with its contact record rewritten."""
+        telemetry,index = self.real["telemetry"],self.real["selected"]
+        samples = [(step,poses,hand,{**rows,index:contact(i,poses[index]-telemetry.starts[index],rows.get(index,(0.,0.,False,False)))})
+                   for i,(step,poses,hand,rows) in enumerate(telemetry.samples)]
+        return dict(self.real,telemetry=SimpleNamespace(samples=samples,starts=telemetry.starts))
+
+    def test_a_real_carry_passes_with_margin(self):
+        passed,evidence = V.placement_verdict(self.real,"right",DT)
+        self.assertTrue(passed,evidence)
+        self.assertGreater(evidence["carry_hold_s"],2*V.HOLD)
+        self.assertGreater(evidence["carry_distance_m"],V.PLACE_DISTANCE+.01)
+        self.assertLess(evidence["release_height_m"],V.RELEASE_HEIGHT/2)
+        self.assertTrue(V.placement_verdict(record((1.,.12,0,5,5,False),(1.,.12,.12,5,5,False),(1.,.005,.12,5,5,False),REST),"right",DT)[0])
+
+    def test_the_same_motion_without_both_pads_is_rejected(self):
+        for name,contact in (("none",lambda i,d,row:(0.,0.,row[2],False)),("left pad",lambda i,d,row:(row[0],0.,row[2],row[3])),
+                             ("right pad",lambda i,d,row:(0.,row[1],row[2],row[3])),
+                             ("light touch",lambda i,d,row:(min(row[0],.9),min(row[1],.9),row[2],row[3])),
+                             ("supported throughout",lambda i,d,row:(row[0],row[1],True,row[3]))):
+            with self.subTest(name):
+                self.rejected(self.changed(contact))
+
+    def test_a_grasp_lost_during_the_carry_is_rejected(self):
+        lost = lambda i,d,row:(0.,0.,False,False) if .05<d[1]<.07 and d[2]>.08 else row
+        self.assertLess(self.rejected(self.changed(lost))["carry_distance_m"],V.PLACE_DISTANCE)
+
+    def test_bounced_thrown_dropped_and_pushed_objects_are_rejected(self):
+        for name,legs in (
+                ("bounced",((.13,.09,.05,0,0,False),(.13,0,.12,0,0,False))),
+                ("struck",((.05,.02,.01,9,9,False),(.13,.09,.05,0,0,False),(.13,0,.12,0,0,False))),
+                ("held, then thrown",((1.,.12,0,5,5,False),(.3,.12,.04,5,5,False),(.2,0,.12,0,0,False))),
+                ("carried, then dropped",((1.,.12,0,5,5,False),(1.,.12,.12,5,5,False),(.15,0,.12,0,0,False))),
+                ("dropped while lowering",((1.,.12,0,5,5,False),(1.,.12,.12,5,5,False),(.5,.05,.12,5,5,False),(.1,0,.12,0,0,False))),
+                ("snatched",((.1,.09,0,5,5,False),(.2,.09,.12,5,5,False),(.1,0,.12,5,5,False))),
+                ("lifted, put back, then pushed",((1.,.12,0,5,5,False),(1.,0,0,5,5,False),(1.,0,.12,5,5,True)))):
+            with self.subTest(name):
+                self.rejected(record(*legs,REST))
+
+    def test_an_object_moved_without_the_hand_is_rejected_in_real_physics(self):
+        """The reported case: 9 cm up, 10 cm across, set down and settled while the hand stays at home."""
+        class Idle:
+            episode = SimpleNamespace(attempts=[],recoveries=[])
+
+            def reset(self, target, rig):
+                self.acts = 0
+
+            def act(self, seen):
+                self.acts += 1
+                return Done() if self.acts>50 else Setpoint(tuple(G1.home),0.,0.,"start")
+
+        ticks = []
+
+        def bounce(bench, data, phase):
+            ticks.append(1)
+            joint = bench.model.body_jntadr[bench.props[0]]
+            q,v = bench.model.jnt_qposadr[joint],bench.model.jnt_dofadr[joint]
+            if len(ticks)==1:
+                bounce.start = data.qpos[q:q+7].copy()
+            x = min(1.,len(ticks)/100)
+            if len(ticks)<=100:
+                data.qpos[q:q+7] = bounce.start
+                data.qpos[q+1] += .10*x
+                data.qpos[q+2] += .001+.092*4*x*(1-x)
+                data.qvel[v:v+6] = 0.
+
+        result,_ = episode(policy=Idle(),disturb=bounce)
+        self.assertIsNone(result["stop"])
+        self.assertEqual(result["evidence"]["bilateral_contact_s"],0)
+        self.rejected(result)
+
+    def test_an_object_dropped_during_a_real_carry_is_rejected(self):
+        def pull(bench, data, phase):
+            data.xfrc_applied[bench.props[0]] = 0.
+            if phase=="carry":
+                data.xfrc_applied[bench.props[0],2] = -60.
+
+        result,_ = episode(place="right",disturb=pull)
+        self.assertGreater(result["evidence"]["lift_sustained_s"],V.HOLD/2)
+        self.assertFalse(V.placement_verdict(result,"right",DT)[1]["carried"])
 
 
 if __name__=="__main__":
