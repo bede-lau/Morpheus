@@ -232,6 +232,9 @@ def together(split):
     for kind in sorted({n for v in views for n in v["names"]}):
         places = [(v,c) for v in views for c,k in zip(v["found"],v["kinds"]) if k==kind and len(c.grasp_cloud[0])>=100]
         for size in (1,3):
+            if len(places)<=size:
+                tally(f"shown {size}, too few pictures",kind)
+                continue
             chosen = [places[i] for i in rng.choice(len(places),size,replace=False)]
             pictures = [ranking.example(c,*v["seen"],model) for v,c in chosen]
             for v in views:
