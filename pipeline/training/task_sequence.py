@@ -20,10 +20,11 @@ TASK_REPLANS = 3
 SAVED_STARTS = 3
 MAX_SKILLS = 64
 # A failure that a fresh plan may fix, once a new look shows the target alone, at rest and out of the hand.
-RETRY = {"slipped","missed","slip","lift_short","grasp_miss","destination_moved","target_moved","placement_unverified","not_complete"}
+RETRY = {"slipped","missed","loose","slip","lift_short","grasp_miss","destination_moved","target_moved","placement_unverified","not_complete"}
 # Nothing the robot saw can be trusted, or it touched what it should not have.
 NEVER_RESUMED = {"blind","stale_observation","invalid_observation","distractor_contact","distractor_motion","unverified_target",
-                 "neighbour_moved","unstable","wrong_identity","grader_disagrees"}
+                 "neighbour_moved","unstable","wrong_identity","grader_disagrees",
+                 "carry_lost","carry_slipping","identity_conflict"}
 REASONS = {
     "absent":"I cannot find it in view.",
     "ambiguous":"More than one object in view could be it.",
@@ -143,6 +144,15 @@ def load(path):
     except (KeyError,TypeError,ValueError,AssertionError) as exc:
         raise CheckpointError("checkpoint_corrupt") from exc
     return record
+
+
+def brief(record):
+    """What an update or rollback needs to know about a task, without the robot's memory of the room."""
+    states = [s["state"] for s in record["steps"]]
+    left = [i+1 for i,s in enumerate(states) if s!="verified"]
+    return dict(task=record["id"],status=record["status"],next=left[0] if left else None,robot=record["provenance"].get("rig"),
+                scene_revision=record["room"]["revision"],sha256=record["sha256"],
+                steps=[dict(id=p["id"],kind=p["action"],verified=s=="verified") for p,s in zip(record["plan"],states)])
 
 
 # Runner --------------------------------------------------------------------------------------------------------------

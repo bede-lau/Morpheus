@@ -2,7 +2,7 @@
 
 Destinations are camera points in the robot base frame. ``holds`` is the one definition of on, beside and to one side.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -123,7 +123,6 @@ class PlacePolicy(GraspPolicy):
         return clutter[~near|(clutter[:,2]>top_of(points)+RISEN+LAYER)]
 
     def _clear(self, tool, clutter):
-        from dataclasses import replace
         return bool(grasp_model.clear(tool[None],replace(self.target,clutter=clutter),self.rig,margin=BACK)[0])
 
     def _spot_beside(self, surface, middle, radius):

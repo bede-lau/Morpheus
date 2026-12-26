@@ -402,3 +402,12 @@ def test_a_camera_fault_during_any_look_ends_the_task(tmp_path, look):
     with pytest.raises(S.CheckpointError):
         S.resume(path,room)
     assert len(room.log)==moved
+
+
+def test_a_short_summary_says_what_is_left(tmp_path):
+    room = Room()
+    room.kill = 1,"before"
+    drive(room,tmp_path/"c.json")
+    out = S.brief(S.load(tmp_path/"c.json"))
+    assert out["next"]==2 and [s["verified"] for s in out["steps"]]==[True,False,False] and out["scene_revision"]=="r1"
+    assert S.brief(drive(Room(),tmp_path/"d.json"))["next"] is None
