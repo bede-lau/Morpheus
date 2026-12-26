@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pipeline.training import semantic_lift as lift, semantic_perception as perception, vision_verifier
-from pipeline.training.vision_camera import Frame, calibration
+from pipeline.training.vision_camera import Frame, accumulate_backdrop, calibration, merge_backdrops
 from pipeline.training.vision_perception import Estimate
 
 
@@ -32,11 +32,19 @@ def test_track_lock_cli_observes_the_actual_discover_probe(monkeypatch,tmp_path,
         def __init__(self,*args,scale=1,**kwargs):
             self.calibration = calibration(scale)
             self.pixel_scale = scale
+            self._backdrop_info = None
 
         def capture(self,data,*,step,phase):
             shape = self.calibration["height"],self.calibration["width"]
+            info = dict(status="non_kitchen",registered_kitchen=False,fallback=False,sample_free=False,
+                        scan_file=None,expected_sha256=None,actual_sha256=None,expected_bytes=None,
+                        actual_bytes=None,composited_frames=0,total_frames=1,reason=None)
+            self._backdrop_info = accumulate_backdrop(self._backdrop_info,info)
             return Frame(np.full((*shape,3),127,dtype=np.uint8),np.ones(shape,dtype=np.float32),
-                         step*.05,step,phase)
+                         step*.05,step,phase,info)
+
+        def backdrop_provenance(self):
+            return merge_backdrops([self._backdrop_info] if self._backdrop_info else [],sensor=True)
 
     observed = []
 
