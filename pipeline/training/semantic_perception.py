@@ -714,6 +714,31 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
     return selected("primary-only")
 
 
+def _verified_rival_check(prop, evidence, confirm):
+    """Corroborate an uncertain name with live RGB-D on a verified replay."""
+    result = evidence["competition"]
+    conflict = result.get("rgb_conflict")
+    relief = evidence.get("rgb_conflict_relief",{})
+    # Never rebut a strong primary rival or a contradiction in either depth
+    # model. All three RGB leads must be inside the ordinary ambiguity band.
+    if (not conflict or max(conflict["siglip_margin"])>=semantic_competition.agreement_gap()
+            or relief.get("reason")!="not_corroborated"
+            or not relief["request_siglip"]>relief["siglip"]
+            or not relief["request_owl"]>OWL_DISAGREEMENT_RATIO*relief["owl"]
+            or relief["request_owl"]<semantic_owl.MIN_SUPPORT_SCORE):
+        return False
+    requested = np.array([result["target"]["owl"],evidence["wide_owl_confidence"]])
+    if not np.all(requested>=semantic_owl.STRONG_SCORE):
+        return False
+    rival = np.asarray(confirm([prop.foreground,prop.context[-1]], conflict["prompt"]),dtype=float)
+    if rival.shape!=(2,) or not np.all((0.<=rival)&(rival<=1.)):
+        return False
+    evidence["replay_rival_check"] = dict(requested=requested.tolist(),rival=rival.tolist())
+    return bool(np.all(rival<semantic_owl.STRONG_SCORE)
+                and np.all(requested>=rival+semantic_owl.STRONG_MARGIN)
+                and np.all(requested>OWL_DISAGREEMENT_RATIO*rival))
+
+
 def select_visible(candidates, query, score, cache, *, confirm, embed=None, reference=None,
                    supports_clause=None, primary_evidence=None, competition=None, depth_context=None,
                    verified_reference=False):
@@ -771,7 +796,9 @@ def select_visible(candidates, query, score, cache, *, confirm, embed=None, refe
                         prop,depth,camera,query,(rival,),competition,confirm,MIN_PIXELS)
                 relief = evidence.get("rgb_conflict_relief",{})
                 masked_lead = conflict["siglip_margin"][1]
-                if not (relief.get("reason")=="not_corroborated"
+                replay_supported = (verified_reference and evidence.get("branch")=="memory-evidence-consensus"
+                                    and _verified_rival_check(prop,evidence,confirm))
+                if not replay_supported and not (relief.get("reason")=="not_corroborated"
                         and relief["request_siglip"]>=relief["siglip"]+masked_lead
                         and relief["request_owl"]>=semantic_owl.STRONG_SCORE
                         and relief["request_owl"]>=relief["owl"]+semantic_owl.STRONG_MARGIN):
