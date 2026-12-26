@@ -9,7 +9,8 @@ import sys
 os.environ.setdefault("OMP_NUM_THREADS","1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT),str(ROOT/"scripts")]
+CODE = Path(os.environ.get("MORPHEUS_CODE_ROOT",ROOT))      # another checkout, to compare its pipeline on the same scenes
+sys.path[:0] = [str(CODE),str(ROOT/"scripts")]
 import numpy as np
 
 import recognition_props
@@ -31,11 +32,11 @@ def props(kinds):
 
 
 def asset(kind):
-    return kind if kind in CATALOGUE or kind not in {**recognition_props.DEVELOPMENT,**recognition_props.HELD_OUT,
+    return kind if kind in CATALOGUE or kind not in {**recognition_props.DEVELOPMENT,**recognition_props.HELD_OUT,**recognition_props.FRESH,
                                                    **recognition_props.SIMREADY} else recognition_props.asset_id(kind)
 
 
-def development(count=240):
+def development(count=480):
     rng = np.random.default_rng(FIRST_DEVELOPMENT_SEED)
     rows,bag = [],[]
     for i in range(count):
@@ -48,7 +49,7 @@ def development(count=240):
                 group.append(kind)
         rows.append(dict(seed=FIRST_DEVELOPMENT_SEED+i,layout=("tabletop","pantry")[i//2%2],wide=bool(i%2),
                          station="workshop" if i%8==7 else "kitchen",categories=[asset(k) for k in group],
-                         duplicate=group[0] if i%5==4 else None))
+                         duplicate=group[0] if (i%5==4 if i<240 else i%2) else None))
     return rows
 
 

@@ -1,7 +1,7 @@
 """Household objects drawn in code for the recognition benchmark, written as GLB files.
 
 They are original geometry with plain part colours, so no asset licence applies. ``DEVELOPMENT`` kinds may be used for
-tuning. ``HELD_OUT`` kinds, and the SimReady kitchenware listed in ``SIMREADY``, may not.
+tuning. ``HELD_OUT`` and ``FRESH`` kinds, and the SimReady kitchenware listed in ``SIMREADY``, may not.
 Lengths are in metres, z is up and the object rests on z = 0 in a pose it would hold on a table.
 """
 import json
@@ -198,6 +198,63 @@ HELD_OUT = {
     "bell": lambda: [lathe([(.034,0),(.032,.006),(.022,.020),(.020,.042),(.012,.054),(0,.057)],(225,180,50),22),tube([(0,0,.055),(0,0,.072),(0,0,.094)],[.004,.007,.008],BROWN,12)],
 }
 
+# Drawn for the second held-out run. HELD_OUT above was scored in the first one and is now only a regression check.
+FRESH = {
+    "pumpkin": lambda: [*[ball((.017,.022,.025),ORANGE,(.017*math.cos(a),.017*math.sin(a),.025),12) for a in np.arange(8)*math.tau/8],
+                        tube([(0,0,.045),(.003,0,.056),(.010,0,.062)],[.005,.004,.004],GREEN,8)],
+    "crown": lambda: [lathe([(.032,0),(.034,.030),(.031,.030),(.029,0)],YELLOW,24),*[(upright(slab([(-.009,.028),(.009,.028),(0,.056)],.003,YELLOW))[0]@np.array(((math.sin(a),-math.cos(a),0),(math.cos(a),math.sin(a),0),(0,0,1)))
+                                     +(.031*math.cos(a),.031*math.sin(a),0),YELLOW) for a in np.arange(8)*math.tau/8],
+                      *[ball((.004,.004,.004),RED,(.033*math.cos(a),.033*math.sin(a),.015),8) for a in np.arange(8)*math.tau/8]],
+    "boot": lambda: [box((.078,.030,.008),BLACK,(.008,0,.004)),ball((.026,.016,.017),BROWN,(.022,0,.018),14),tube([(-.012,0,.008),(-.014,0,.040),(-.015,0,.085)],[.019,.017,.020],BROWN,16),
+                     *[tube([(.004+.006*i,-.007,.028+.012*(2-i)),(.004+.006*i,.007,.028+.012*(2-i))],.0018,CREAM,6) for i in range(3)]],
+    "turtle": lambda: [ball((.036,.030,.026),(70,95,45),(0,0,.018),14),ball((.013,.010,.010),GREEN,(.043,0,.020),12),
+                       *[ball((.012,.007,.006),GREEN,(x,y,.006),10) for x in (-.024,.024) for y in (-.026,.026)],tube([(-.034,0,.010),(-.048,0,.007)],[.004,.001],GREEN,6)],
+    "snail": lambda: [tube([(-.045,0,.004),(-.015,0,.008),(.020,0,.008),(.036,0,.014),(.044,0,.030)],[.002,.009,.010,.009,.008],CREAM,12),
+                      *[lathe([(0,-.013+.002*i),(r,-.010+.002*i),(r,.010-.002*i),(0,.013-.002*i)],c,20,(x,0,z),"y") for i,(r,c,x,z) in enumerate(((.027,BROWN,-.006,.038),))],
+                      *[tube(arc(r,0,math.tau,18,(-.006,y,.038),"xz"),.0022,CREAM,6) for r in (.010,.019) for y in (-.0135,.0135)],
+                      *[tube([(.045,y,.034),(.052,1.8*y,.050)],[.0018,.0024],CREAM,6) for y in (-.004,.004)]],
+    "teddy bear": lambda: [ball((.022,.024,.026),BROWN,(0,0,.026)),ball((.019,.021,.019),BROWN,(.003,0,.062)),ball((.008,.009,.007),CREAM,(.020,0,.058),10),
+                           *[ball((.006,.009,.009),BROWN,(.001,s*.018,.078),10) for s in (1,-1)],*[ball((.018,.010,.010),BROWN,(.022,s*.018,.010),10) for s in (1,-1)],
+                           *[ball((.010,.008,.017),BROWN,(.010,s*.026,.038),10) for s in (1,-1)],*[ball((.0025,.0025,.0025),BLACK,(.020,s*.008,.067),6) for s in (1,-1)],
+                           ball((.003,.004,.003),BLACK,(.027,0,.060),6)],
+    "robot": lambda: [box((.026,.036,.036),STEEL,(0,0,.038)),box((.024,.026,.022),STEEL,(0,0,.070)),*[box((.014,.012,.020),BLUE,(0,s*.010,.010)) for s in (1,-1)],
+                      *[tube([(0,s*.022,.050),(.004,s*.027,.034),(.014,s*.027,.028)],.0045,BLUE,8) for s in (1,-1)],*[lathe([(.004,0),(0,.001)],YELLOW,10,(.0122,s*.006,.072),"x") for s in (1,-1)],
+                      tube([(0,0,.081),(0,0,.092)],.0015,BLACK,6),ball((.004,.004,.004),RED,(0,0,.094),8),box((.001,.020,.012),BLACK,(.0135,0,.042))],
+    "toy house": lambda: [box((.056,.046,.040),CREAM,(0,0,.020)),(upright(slab([(-.032,.040),(.032,.040),(0,.068)],.054,RED))[0]+(0,.027,0),RED),box((.002,.012,.022),BROWN,(.0285,0,.011)),*[box((.002,.009,.009),BLUE,(.0285,s*.015,.026)) for s in (1,-1)],
+                          box((.009,.009,.022),BROWN,(-.014,.010,.062))],
+    "octopus": lambda: [ball((.023,.023,.027),PINK,(0,0,.045)),*[tube([(.010*math.cos(a),.010*math.sin(a),.028),(.026*math.cos(a),.026*math.sin(a),.012),(.040*math.cos(a+.15),.040*math.sin(a+.15),.005),
+                        (.050*math.cos(a+.4),.050*math.sin(a+.4),.008)],[.008,.007,.005,.002],PINK,8) for a in np.arange(8)*math.tau/8],*[ball((.004,.005,.005),WHITE,(.021,s*.008,.050),8) for s in (1,-1)],
+                        *[ball((.002,.003,.003),BLACK,(.0245,s*.008,.050),6) for s in (1,-1)]],
+    "crab": lambda: [ball((.024,.032,.013),RED,(0,0,.018),14),*[tube([(x,s*.026,.018),(1.3*x,s*.042,.022),(1.5*x,s*.052,.003)],[.0035,.003,.001],RED,6) for s in (1,-1) for x in (-.016,-.005,.006)],
+                     *[tube([(.014,s*.024,.018),(.030,s*.034,.018)],.004,RED,8) for s in (1,-1)],*[ball((.013,.006,.007),RED,(.045,s*(.031+d),.018),10) for s in (1,-1) for d in (-.006,.006)],
+                     *[tube([(.018,s*.007,.026),(.022,s*.008,.036)],[.0015,.003],BLACK,6) for s in (1,-1)]],
+    "bone": lambda: [tube([(-.036,0,.011),(0,0,.010),(.036,0,.011)],[.009,.007,.009],CREAM,12),*[ball((.012,.011,.011),CREAM,(sx*.043,sy*.010,.011),12) for sx in (1,-1) for sy in (1,-1)]],
+    "key": lambda: [tube(arc(.016,0,math.tau,20,(-.032,0,.005),"xy"),.0045,YELLOW,8),tube([(-.017,0,.005),(.050,0,.005)],.004,YELLOW,8),
+                    *[box((.006,.016,.006),YELLOW,(x,.009,.005)) for x in (.032,.045)]],
+    "scissors": lambda: [*[slab([(-.004,-s*.006),(.008,-s*.007),(.056,s*.004),(.004,s*.004)],.004,STEEL,.004+.003*(s>0)) for s in (1,-1)],*[tube([(0,s*.003,.006),(-.022,s*.012,.006)],.004,BLUE,8) for s in (1,-1)],
+                         *[tube(arc(.013,0,math.tau,18,(-.036,s*.017,.006),"xy"),.004,BLUE,8) for s in (1,-1)]],
+    "axe": lambda: [tube([(-.055,0,.010),(0,.002,.010),(.045,0,.010)],[.007,.006,.007],WOOD,10),slab([(.024,-.008),(.044,-.008),(.050,.030),(.038,.036),(.026,.034),(.016,.026)],.010,STEEL,.005)],
+    "saw": lambda: [slab([(-.020,-.016),(.060,-.004),(.060,.008),*[(.060-.008*i-.004*(i%1),.008+.003*(i%2)) for i in range(1,10)],(-.020,.014)],.004,STEEL,.006),
+                    tube([(-.022,.012,.009),(-.046,.014,.009),(-.050,-.006,.009),(-.040,-.018,.009),(-.020,-.012,.009)],.007,WOOD,10)],
+    "croissant": lambda: [tube(arc(.032,-.25,math.pi+.25,19,(0,-.010,.017),"xy"),[.004+.013*math.sin(math.pi*i/18)-.003*(i%3==0) for i in range(19)],(205,140,65),12)],
+    "pretzel": lambda: [tube([(.034*math.sin(t)*(1+.15*math.cos(2*t)),.030*math.cos(t),.009) for t in np.linspace(.35,math.tau-.35,22)],.007,(150,85,40),10),
+                        tube([(.012,.027,.009),(.004,.008,.013),(-.018,-.022,.013)],.006,(150,85,40),10),tube([(-.012,.027,.009),(-.004,.008,.021),(.018,-.022,.013)],.006,(150,85,40),10)],
+    "grapes": lambda: [*[ball((.010,.010,.010),PURPLE,(x,y,z),10) for x,y,z in ((-.034,0,.010),(-.020,-.009,.010),(-.020,.009,.010),(-.004,-.017,.010),(-.004,0,.010),(-.004,.017,.010),(.012,-.010,.010),(.012,.010,.010),
+                        (-.014,0,.024),(.002,-.009,.024),(.002,.009,.024),(.014,0,.022))],tube([(.016,0,.018),(.030,0,.020),(.042,.004,.022)],.0025,BROWN,6)],
+    "anchor": lambda: [tube([(-.040,0,.007),(.036,0,.007)],.0055,BLUE,10),tube(arc(.034,math.pi-1.25,math.pi+1.25,13,(-.008,0,.007),"xy"),.0055,BLUE,10),tube([(.022,-.018,.007),(.022,.018,.007)],.0045,BLUE,8),
+                       tube(arc(.008,0,math.tau,14,(.044,0,.007),"xy"),.0035,BLUE,8),*[slab([(-.026,s*.042),(-.002,s*.037),(-.022,s*.020)],.008,BLUE,.003) for s in (1,-1)]],
+    "candy cane": lambda: [tube(np.r_[[(x,0,.0076) for x in np.linspace(-.055,.020,9)],arc(.018,-math.pi/2+.2,math.pi*.6,10,(.020,.018,.0076),"xy")][i:i+2],.0075,RED if i%2 else WHITE,10) for i in range(18)],
+    "windmill": lambda: [lathe([(0,0),(.024,0),(.015,.060),(0,.060)],CREAM,8),lathe([(.017,.060),(0,.078)],RED,8),box((.002,.010,.018),BROWN,(.0225,0,.010)),
+                         *[(upright(slab([(-.004,.006),(.006,.006),(.006,.040),(-.004,.040)],.002,WOOD))[0]@np.array(((0,1,0),(-1,0,0),(0,0,1)))@np.array(((1,0,0),(0,math.cos(a),math.sin(a)),(0,-math.sin(a),math.cos(a))))
+                            +(.024,0,.062),WOOD) for a in np.arange(4)*math.pi/2+.6],tube([(.010,0,.062),(.027,0,.062)],.003,BLACK,8)],
+    "fire hydrant": lambda: [lathe([(0,0),(.024,0),(.024,.006),(.016,.008),(.016,.054),(.020,.055),(.020,.060),(.015,.070),(.006,.077),(.006,.084),(0,.084)],RED,18),
+                             *[lathe([(0,0),(.008,0),(.008,.012),(.010,.012),(.010,.017),(0,.017)],YELLOW,12,(0,s*.014,.040),"y") if s>0 else (lathe([(0,0),(.008,0),(.008,.012),(.010,.012),(.010,.017),(0,.017)],YELLOW,12,(0,0,0),"y")[0]*(1,-1,1)+(0,-.014,.040),YELLOW) for s in (1,-1)],
+                             lathe([(0,0),(.010,0),(.010,.010),(.012,.010),(.012,.015),(0,.015)],YELLOW,12,(.013,0,.036),"x")],
+    "chess pawn": lambda: [lathe([(0,0),(.024,0),(.024,.007),(.018,.012),(.011,.022),(.008,.046),(.015,.050),(.015,.053),(.008,.056)],BLACK,22),ball((.014,.014,.014),BLACK,(0,0,.068))],
+    "lollipop": lambda: [lathe([(0,-.006),(.018,-.005),(.024,0),(.018,.005),(0,.006)],PINK,22,(.030,0,.008)),tube([(.008,0,.007),(-.060,0,.004)],.003,WHITE,8),
+                         *[tube(arc(r,0,math.tau,18,(.030,0,.0138-.0035*(r>.012)),"xy"),.0014,WHITE,6) for r in (.007,.014)]],
+}
+
 
 def write(parts, path):
     """One mesh with one primitive and one flat material per part."""
@@ -245,7 +302,7 @@ def export(folder, kinds):
     """Write the named kinds as ``<name>.glb`` where MORPHEUS_LOCAL_PROPS can list them."""
     folder = Path(folder)
     folder.mkdir(parents=True,exist_ok=True)
-    known = {**DEVELOPMENT,**HELD_OUT}
+    known = {**DEVELOPMENT,**HELD_OUT,**FRESH}
     for kind in kinds:
         path = folder/(kind.replace(" ","-")+".glb")
         if kind in SIMREADY:

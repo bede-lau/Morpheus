@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Whole requests with the earlier and the calibrated selector on identical scenes. The action policy is the same.
 
-    python scripts/benchmark-recognition.py --split held_out --out held-out.jsonl
+    python scripts/benchmark-recognition.py --split fresh --out fresh.jsonl --selectors calibrated --name new
+    MORPHEUS_CODE_ROOT=<checkout> python scripts/benchmark-recognition.py --split fresh --out fresh.jsonl --selectors calibrated --name before
+    python scripts/benchmark-recognition.py --split fresh --together --out together.json
+
+``--together`` moves nothing. It names all objects of a scene at once, and tests objects that were shown beforehand.
 
 Each kind of object has scenes where it is asked for, the same scenes asked for a lookalike that is not there, and
 scenes with two clear copies. Requests that were refused stay in every count. Truth is read here and nowhere else.
@@ -28,13 +32,23 @@ LOOKALIKES = {"strawberry":"raspberry","pineapple":"coconut","eggplant":"zucchin
               "bowl":"hat","plate":"frisbee","spoon":"fork"}
 
 
-def write_split():
+# The second held-out split. Also written before any recognition model scored these objects.
+SPLIT_FRESH = Path(__file__).with_name("recognition-split-2.json")
+FIRST_FRESH = 95100000
+LOOKALIKES_FRESH = {"pumpkin":"orange","crown":"bowl","boot":"sock","turtle":"frog","snail":"slug","teddy bear":"rabbit",
+                    "robot":"doll","toy house":"mailbox","octopus":"spider","crab":"lobster","bone":"wrench",
+                    "key":"bottle opener","scissors":"pliers","axe":"hammer","saw":"knife","croissant":"banana",
+                    "pretzel":"rope","grapes":"raspberry","anchor":"pickaxe","candy cane":"umbrella","windmill":"fan",
+                    "fire hydrant":"faucet","chess pawn":"salt shaker","lollipop":"magnifying glass"}
+
+
+def write_split(path=SPLIT, first=FIRST, lookalikes=LOOKALIKES):
     """Uses rendered visibility only. No recognition model runs here."""
-    scenes.props(LOOKALIKES)
-    rng = np.random.default_rng(FIRST)
-    rows,seed = [],FIRST
-    for kind in LOOKALIKES:
-        others = [k for k in LOOKALIKES if k!=kind and k!=LOOKALIKES[kind]]
+    scenes.props(lookalikes)
+    rng = np.random.default_rng(first)
+    rows,seed = [],first
+    for kind in lookalikes:
+        others = [k for k in lookalikes if k!=kind and k!=lookalikes[kind]]
         for wanted,duplicate in ((SCENES,None),(COPIES,kind)):
             kept = tried = 0
             while kept<wanted:
@@ -47,17 +61,19 @@ def write_split():
                 seed,tried = seed+1,tried+1
                 if duplicate and not scenes.clear_copies(scenes.frame(job)[4],kind):
                     continue
+                if path!=SPLIT and not duplicate:
+                    job["absent"] = str(rng.choice([k for k in lookalikes if k not in group]))
                 rows.append(job)
                 kept += 1
-    SPLIT.write_text(json.dumps(dict(
+    path.write_text(json.dumps(dict(
         recorded="before any recognition model scored these objects or scenes",objects="scripts/recognition_props.py",
         duplicates="both copies at least half visible and 100 pixels, judged from the render",
-        lookalikes=LOOKALIKES,scenes=rows),indent=0)+"\n")
+        lookalikes=lookalikes,scenes=rows),indent=0)+"\n")
 
 
 def jobs(split):
-    if split=="held_out":
-        plan = json.loads(SPLIT.read_text())
+    if split in ("held_out","fresh"):
+        plan = json.loads((SPLIT if split=="held_out" else SPLIT_FRESH).read_text())
         scenes.props(plan["lookalikes"])
         rows = []
         for job in plan["scenes"]:
@@ -66,6 +82,8 @@ def jobs(split):
             else:
                 rows += [dict(job,query=job["object"],kind="present"),
                          dict(job,query=plan["lookalikes"][job["object"]],kind="lookalike")]
+                if job.get("absent"):
+                    rows.append(dict(job,query=job["absent"],kind="absent"))
         return rows
     if split=="regression":
         plan = json.loads(Path(__file__).with_name("manipulation-split.json").read_text())
@@ -175,26 +193,80 @@ def summarize(rows):
     return out
 
 
+def together(split):
+    """Decisions only: every object of a scene named at once, one of them swapped for an absent one, and shown objects."""
+    from pipeline.training import semantic_model, semantic_perception, semantic_ranking as ranking
+    model,plan = semantic_model.load(),{(j["seed"],j["kind"]):j for j in jobs(split)}
+    views,count,spelled = [],{},lambda asset:asset.removeprefix("local-").replace("-"," ")
+
+    def tally(group, outcome):
+        count.setdefault(group,Counter())[outcome] += 1
+
+    def find(view, names):
+        if hasattr(ranking,"locate"):
+            return {n:c for n,(c,_) in ranking.locate(view["found"],names,*view["seen"],model).items()}
+        return {n:ranking.select(view["found"],n,*view["seen"],model)[0] for n in names}
+
+    for (seed,kind),job in sorted(plan.items()):
+        if kind!="present":
+            continue
+        rgb,depth,shown,camera,truth = scenes.frame(job)
+        found = semantic_perception.discover_candidates(rgb,depth,camera)
+        named = [spelled(n) for n in truth["names"]]
+        view = dict(seen=(rgb,depth,camera),found=found,names=named,seed=seed,
+                    kinds=[named[i] if (i:=scenes.owner(c,shown,camera))>=0 else None for c in found])
+        views.append(view)
+        own = {id(c):k for c,k in zip(found,view["kinds"])}
+        done = find(view,named)
+        right = sum(c is not None and own[id(c)]==n for n,c in done.items())
+        wrong = any(c is not None and own[id(c)]!=n for n,c in done.items())
+        tally("all present","one wrong" if wrong else f"{right} of {len(named)} right")
+        for i in range(len(named)):
+            for name in {plan[seed,"lookalike"]["query"],plan[seed,"absent"]["query"]}:
+                if name not in named:
+                    done = find(view,[*named[:i],name,*named[i+1:]])
+                    tally("one absent","would move" if all(c is not None for c in done.values()) else "refused")
+    if not hasattr(ranking,"example"):
+        return count
+    rng = np.random.default_rng(0)
+    for kind in sorted({n for v in views for n in v["names"]}):
+        places = [(v,c) for v in views for c,k in zip(v["found"],v["kinds"]) if k==kind and len(c.grasp_cloud[0])>=100]
+        for size in (1,3):
+            chosen = [places[i] for i in rng.choice(len(places),size,replace=False)]
+            pictures = [ranking.example(c,*v["seen"],model) for v,c in chosen]
+            for v in views:
+                if v["seed"] not in {u["seed"] for u,_ in chosen}:
+                    c = ranking.select(v["found"],kind,*v["seen"],model,examples=pictures)[0]
+                    got = "refused" if c is None else "right" if dict(zip(map(id,v["found"]),v["kinds"]))[id(c)]==kind else "wrong"
+                    tally(f"shown {size}, "+("present" if kind in v["names"] else "absent"),got)
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","held_out","regression"),default="development")
+    parser.add_argument("--split",choices=("development","held_out","fresh","regression"),default="development")
     parser.add_argument("--selectors",nargs="+",choices=("cascade","calibrated"),default=["cascade","calibrated"])
     parser.add_argument("--out",type=Path,help="JSON lines file; finished cases are kept on restart")
+    parser.add_argument("--name",help="label for these rows, when comparing checkouts")
+    parser.add_argument("--together",action="store_true")
     parser.add_argument("--write-split",action="store_true")
     args = parser.parse_args()
     if args.write_split:
-        return write_split()
+        return write_split(SPLIT_FRESH,FIRST_FRESH,LOOKALIKES_FRESH) if args.split=="fresh" else write_split()
     if args.out is None:
         parser.error("--out is required")
+    if args.together:
+        args.out.write_text(json.dumps(together(args.split),indent=1)+"\n")
+        return print(args.out.read_text())
     key = lambda r:(r["seed"],r["query"],r["selector"])
     rows = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     done = {key(r) for r in rows}
     with args.out.open("a") as stream:
         for job in jobs(args.split):
             for selector in args.selectors:
-                task = dict(job,selector=selector)
+                task = dict(job,selector=args.name or selector)
                 if key(task) not in done:
-                    rows.append(run(task))
+                    rows.append(dict(run(dict(job,selector=selector)),selector=task["selector"]))
                     stream.write(json.dumps(rows[-1])+"\n")
                     stream.flush()
     print(json.dumps(summarize(rows),indent=1))

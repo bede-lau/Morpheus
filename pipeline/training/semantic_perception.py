@@ -32,7 +32,7 @@ OWL_DISAGREEMENT_RATIO = 2.
 MEMORY_SIMILARITY = .80
 MEMORY_MARGIN = .025
 MEMORY_LANGUAGE_RATIO = np.exp(5.)
-SURE = .85              # calibrated confidence that also lets a thin or shallow surface be tracked
+SURE = .99               # calibrated confidence that also lets a thin or shallow surface be tracked
 SELECTOR = "calibrated"     # "cascade" is the earlier two-model selector, kept for paired comparisons
 
 

@@ -1,9 +1,13 @@
 """Pick the requested object with one calibrated score per visible depth proposal.
 
 The camera draws objects in flat colour, so their shape shows only in depth. Each proposal is therefore shaded from its
-own depth before SigLIP2 sees it. The request is scored against a list of rival names for the same crop, and scores are
-centred on what this camera's crops look like in general. ``semantic_ranking.npz`` holds that centre, the encoded rival
-names, a few weights and the threshold. ``scripts/calibrate-recognition.py`` fits them on development objects.
+own depth before SigLIP2 sees it. Scores are centred on what this camera's crops look like in general, and directions in
+which crops of one and the same object vary are damped. The request is then compared with a list of rival names.
+``semantic_ranking.npz`` holds the centre, the damping, the encoded rival names, a few weights and the threshold.
+``scripts/calibrate-recognition.py`` fits them on development objects.
+
+``select`` finds one named object, ``locate`` several in one view. A person can also show an object once or more
+(``example``); it is then found by how it looked, which works for plain shapes that no name describes.
 """
 from functools import lru_cache
 from hashlib import sha256
@@ -23,16 +27,14 @@ GREY = 150
 TEMPLATES = ("{}","a photo of a {}.","a 3D render of a {}.","an icon of a {}.")
 SAME = (("cup","mug"),("bag","purse"),("kettle","teapot"),("box","carton"),("glasses","sunglasses"),
         ("jug","pitcher"),("couch","sofa"),("bucket","pail"),("knife","blade"),("cloth","towel"))  # two names, one thing
-# A second copy of the requested object. Its score is in centred similarity units, where a clear match reaches 7 to 10.
+# Another proposal that could also be the requested object. Units of GAP and JOINT are log odds.
 COPY_PIXELS = 60
-COPY_SCORE = 5.                         # it matches the request by itself
-COPY_LIKENESS = (.60,.20)               # it looks like the chosen object and has this share of its pixels
-COPY_PARTIAL = (3.5,.35)                # it does both, less clearly
-COPY_CONFIDENCE = .30                   # unless it looks the same, no rival name may explain it much better
-ALONE_BONUS = 1.5                       # crops on plain grey score this much lower than crops in context
+COPY_LIKENESS = .30                     # it looks like the chosen object
+COPY_GAP = 2.                           # or it nearly passes for the request itself
+JOINT = 2.                              # one name of several may be this much weaker, if every other name is settled
 # A saved skill's own picture may stand in for a weaker name match, but never for a missing one.
 REMEMBERED = (.90,.025)                 # similarity, and lead over every other proposal
-REMEMBERED_CONFIDENCE = .10
+REMEMBERED_GAP = 2.
 NAMEABLE = 3.                           # below this a proposal is too unlike the request to be worth naming
 MAX_CANDIDATES = 32
 BATCH = 16
@@ -45,8 +47,8 @@ def calibration():
         values = {k:saved[k] for k in saved.files}
     if tuple(values["names"])!=rivals() or tuple(values["templates"])!=TEMPLATES:
         raise ValueError("The recognition calibration is for other rival names. Run scripts/calibrate-recognition.py.")
-    return dict(centre=values["centre"].astype(float),centre_alone=values["centre_alone"].astype(float),
-                rivals=values["rivals"].astype(float),weights=values["weights"],threshold=float(values["threshold"]),
+    return dict({k:values[k].astype(float) for k in ("centre","centre_alone","damping","damping_alone","rivals")},
+                weights=values["weights"],threshold=float(values["threshold"]),shown=values["shown"],
                 digest=sha256(data).hexdigest())
 
 
@@ -119,12 +121,19 @@ def features(similarity, rival_similarity):
     return np.stack((similarity,similarity-rival_similarity.max(axis=1)),axis=1)
 
 
-def copies(best, scores, likeness, pixels, confidence):
+def damp(vectors, centre, damping):
+    """Centre crop embeddings and shrink the directions in which crops of the same object differ."""
+    vectors = vectors-centre
+    return vectors-(vectors@damping.T)@damping
+
+
+def unit(vectors):
+    return vectors/np.maximum(np.linalg.norm(vectors,axis=-1,keepdims=True),1e-9)
+
+
+def copies(best, margins, likeness, pixels):
     """Other proposals that could also be the requested object."""
-    large = pixels>=COPY_PIXELS
-    alike = (likeness>=COPY_LIKENESS[0])&(pixels>=COPY_LIKENESS[1]*pixels[best])
-    partial = (scores>=COPY_PARTIAL[0])&(likeness>=COPY_PARTIAL[1])
-    found = large&(alike|((scores>=COPY_SCORE)|partial)&(confidence>=COPY_CONFIDENCE))
+    found = (pixels>=COPY_PIXELS)&((likeness>=COPY_LIKENESS)|(margins>=-COPY_GAP))
     found[best] = False
     return np.flatnonzero(found)
 
@@ -137,37 +146,45 @@ def remembered(similarity):
     return best if similarity[best]>=REMEMBERED[0] and lead>=REMEMBERED[1] else None
 
 
-def decide(query, request, context, alone, pixels, fitted, *, modifier=None, memory=None):
-    """Choose from image embeddings. Returns the index or None, a status, and the evidence for it.
+def decide(query, request, context, alone, pixels, fitted, *, modifier=None, memory=None, shown=None, slack=0.):
+    """Choose from damped image embeddings. Returns the index or None, a status, and the evidence for it.
 
     ``modifier`` is the text vector of the request without its head noun. It competes like a rival name, so a fish does
-    not pass for a "fish-shaped spoon". ``memory`` is the proposal a saved picture matches.
+    not pass for a "fish-shaped spoon". ``memory`` is the proposal a saved picture matches. ``shown`` holds damped
+    pictures of the object that a person has shown. ``slack`` lowers the bar, in log odds.
     """
     allowed = rival_mask(query,rivals())
     names = [name for name,ok in zip(rivals(),allowed) if ok]
     encoded = fitted["rivals"][allowed]
     if modifier is not None:
         names,encoded = [*names,None],np.vstack((encoded,modifier))
-    context = context-fitted["centre"]
-    alone = alone-fitted["centre_alone"]
     similarity,others = 100.*context@request,100.*context@encoded.T
     rows = features(similarity,others)
-    confidence = 1./(1.+np.exp(-(rows@fitted["weights"][:-1]+fitted["weights"][-1])))
-    order = np.argsort(-confidence,kind="stable")
+    bar = float(np.log(fitted["threshold"]/(1.-fitted["threshold"])))
+    margins = rows@fitted["weights"][:-1]+fitted["weights"][-1]-bar     # log odds above the threshold
+    by_name = margins
+    if shown is not None and len(shown):
+        slope,offset = fitted["shown"]
+        margins = np.maximum(margins,slope*(unit(context)@unit(shown).T).max(axis=1)+offset)
+    order = np.argsort(-margins,kind="stable")
     best = int(order[0])
+    confidence = 1./(1.+np.exp(-np.clip(margins+bar,-50.,50.)))
     evidence = dict(confidence=float(confidence[best]),runner_up=float(confidence[order[1]]) if len(order)>1 else 0.,
                     threshold=fitted["threshold"],similarity=float(similarity[best]),margin=float(rows[best,1]),
                     nearest_name=names[others[best].argmax()] if rows[best,1]<0. and similarity[best]>=NAMEABLE else None)
-    if not confidence[best]>=fitted["threshold"]:
-        if memory!=best or not confidence[best]>=REMEMBERED_CONFIDENCE:
+    if not margins[best]>=0.:
+        if margins[best]>=-slack:
+            evidence["branch"] = "joint"
+        elif memory==best and margins[best]>=-REMEMBERED_GAP:
+            evidence["branch"] = "saved-picture"
+        else:
             return None,"absent",evidence
-        evidence["branch"] = "saved-picture"
-    if modifier is not None and others[best,-1]>=similarity[best]:
+    if margins[best]>by_name[best]:
+        evidence["branch"] = "shown"
+    elif modifier is not None and others[best,-1]>=similarity[best]:
         return None,"absent",evidence       # an avocado is not an "avocado sticker"
-    unit = alone/np.maximum(np.linalg.norm(alone,axis=1,keepdims=True),1e-9)
-    # The parked gripper's crop can contain the object, so a copy must also match on its own.
-    own = np.minimum(similarity,100.*alone@request+ALONE_BONUS)
-    rest = copies(best,own,unit@unit[best],pixels,confidence)
+    look = unit(alone)
+    rest = copies(best,margins,look@look[best],pixels)
     evidence["copies"] = len(rest)
     return (None,"ambiguous",evidence) if len(rest) else (best,"selected",evidence)
 
@@ -188,26 +205,89 @@ def _embed(model, crops):
     return np.concatenate([model.embed(crops[i:i+BATCH]) for i in range(0,len(crops),BATCH)])
 
 
-def select(candidates, query, rgb, depth, camera, model, *, reference=None):
+def _look(candidates, rgb, depth, camera, model, fitted):
+    """Damped embeddings of every proposal: in context, and alone."""
+    crops = [v for c in candidates for v in views(c,rgb,depth,camera)]
+    embedded = _embed(model,crops).reshape(len(candidates),2,-1)
+    return (damp(embedded[:,0],fitted["centre"],fitted["damping"]),
+            damp(embedded[:,1],fitted["centre_alone"],fitted["damping_alone"]))
+
+
+def example(candidate, rgb, depth, camera, model):
+    """What to keep when a person points at a proposal and names it. Pass a list of these as ``examples``."""
+    fitted = calibration()
+    return _look([candidate],rgb,depth,camera,model,fitted)[0][0].tolist()
+
+
+def _shown(examples):
+    if not examples:
+        return None
+    values = np.asarray(examples,dtype=float)
+    if values.ndim!=2 or not np.isfinite(values).all() or not np.linalg.norm(values,axis=1).all():
+        raise ValueError("A shown object needs finite picture vectors from semantic_ranking.example.")
+    return values
+
+
+def _visible(candidates):
+    return [c for c in candidates if c.grasp_cloud is not None and len(c.grasp_cloud[0])]
+
+
+def _base(query, candidates):
+    return dict(query=query,method="calibrated",branch="calibrated",candidates=len(candidates),calibration=digest())
+
+
+def _ask(query, look, pixels, model, fitted, **options):
+    modifier = parts(query)[1]
+    return decide(query,model.describe(query,TEMPLATES),*look,pixels,fitted,
+                  modifier=model.describe(modifier,TEMPLATES) if modifier else None,**options)
+
+
+def select(candidates, query, rgb, depth, camera, model, *, reference=None, examples=None):
     """The chosen proposal and its evidence, or None and the reason. Reads only the camera frame and the request."""
     fitted = calibration()
-    base = dict(query=query,method="calibrated",branch="calibrated",candidates=len(candidates),
-                calibration=digest())
-    visible = [c for c in candidates if c.grasp_cloud is not None and len(c.grasp_cloud[0])]
+    base,visible = _base(query,candidates),_visible(candidates)
     if not visible:
         return None,dict(base,status="absent")
     if len(visible)>MAX_CANDIDATES:
         return None,dict(base,status="ambiguous",confidence=0.,runner_up=0.)
-    crops = [v for c in visible for v in views(c,rgb,depth,camera)]
-    embedded = _embed(model,crops).reshape(len(visible),2,-1)
+    look = _look(visible,rgb,depth,camera,model,fitted)
     pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
-    modifier = parts(query)[1]
     alike = None if reference is None else _embed(model,[c.crop for c in visible])@np.asarray(reference,dtype=float)
-    index,status,evidence = decide(query,model.describe(query,TEMPLATES),embedded[:,0],embedded[:,1],pixels,fitted,
-                                   modifier=model.describe(modifier,TEMPLATES) if modifier else None,
-                                   memory=None if alike is None else remembered(alike))
+    index,status,evidence = _ask(query,look,pixels,model,fitted,shown=_shown(examples),
+                                 memory=None if alike is None else remembered(alike))
     if alike is not None and index is not None:
         rest = np.delete(alike,index)
         rival = float(rest.max()) if len(rest) else -1.
         evidence["memory"] = dict(similarity=float(alike[index]),margin=float(alike[index]-rival))
     return None if index is None else visible[index],dict(base,**evidence,status=status)
+
+
+def settle(ask, names):
+    """Decide several names together. ``ask(name, slack)`` is ``decide`` for one name.
+
+    Two names never share an object. When every other name is settled, the last one may match a little less clearly.
+    """
+    found = {name:ask(name,0.) for name in names}
+    open_names = [name for name in names if found[name][0] is None]
+    if len(names)>1 and len(open_names)==1 and found[open_names[0]][1]=="absent":
+        found[open_names[0]] = ask(open_names[0],JOINT)
+    chosen = [index for index,_,_ in found.values() if index is not None]
+    return {name:(None,"ambiguous",dict(evidence,shared=True)) if index is not None and chosen.count(index)>1
+            else (index,status,evidence) for name,(index,status,evidence) in found.items()}
+
+
+def locate(candidates, names, rgb, depth, camera, model, *, examples=None):
+    """Find several named objects in one view: ``{name: (proposal or None, evidence)}``. Act only if none is None.
+
+    ``examples`` maps a name to a list of ``example`` results.
+    """
+    names,fitted = list(dict.fromkeys(names)),calibration()
+    visible = _visible(candidates)
+    if not visible or len(visible)>MAX_CANDIDATES:
+        return {name:select(candidates,name,rgb,depth,camera,model) for name in names}
+    look = _look(visible,rgb,depth,camera,model,fitted)
+    pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
+    shown = {name:_shown((examples or {}).get(name)) for name in names}
+    found = settle(lambda name,slack:_ask(name,look,pixels,model,fitted,shown=shown[name],slack=slack),names)
+    return {name:(None if index is None else visible[index],{**_base(name,candidates),**evidence,"status":status})
+            for name,(index,status,evidence) in found.items()}
