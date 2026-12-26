@@ -22,6 +22,7 @@ from .discovery_rooms import Object, Room
 
 HEIGHTS = (.40, .95)            # the push tool reaches surfaces in this range
 DEPTH, WIDTH, NARROWEST = .66, .80, .32
+SEAM = .004                     # a gap this narrow between two pieces of a surface is rounding
 STAND = (.14, .70)              # distance from the edge that the robot's body occupies
 MISALIGNED_M, UNEVEN_M = .050, .020
 DIRECTIONS = {"left": (0., -1.), "right": (0., 1.), "forward": (-1., 0.), "back": (1., 0.)}     # the robot faces -X
@@ -130,17 +131,26 @@ def _bounds(position, quaternion, size):
 
 
 def _joined(statics, ground):
-    """The largest rectangle at each height that several boxes cover together. Proposed shapes cut one table top into pieces."""
+    """The largest rectangle that several touching boxes of one height cover together. Proposed shapes cut one table top into pieces."""
     boxes = [_bounds(s["position"], s["quaternion"], s["size"]) for s in statics if s.get("role") != "floor" and rooms.aligned(s) is not None]
     levels = []
     for _, high in boxes:
         if HEIGHTS[0] <= high[2] - ground <= HEIGHTS[1] and not any(abs(high[2] - level) < .003 for level in levels):
             levels.append(float(high[2]))
+    groups = []
     for level in levels:
-        solid = [(low, high) for low, high in boxes if high[2] > level - .003 and low[2] < level - .003]
-        if sum(abs(high[2] - level) < .003 for _, high in solid) < 2:
-            continue
-        xs, ys = (np.unique(np.round([v for low, high in solid for v in (low[k], high[k])], 6)) for k in (0, 1))
+        left = [(low, high) for low, high in boxes if abs(high[2] - level) < .003]
+        while left:                                                     # pieces that touch, so two tables stay two tables
+            group, grew = [left.pop()], True
+            while grew:
+                near = [b for b in left if any((np.minimum(b[1], g[1]) - np.maximum(b[0], g[0]) > -SEAM)[:2].all() for g in group)]
+                left = [b for b in left if not any(b is n for n in near)]
+                group, grew = group + near, bool(near)
+            if len(group) > 1:
+                groups.append((level, group))
+    for level, solid in groups:
+        xs, ys = (np.unique([v for low, high in solid for v in (low[k], high[k])]) for k in (0, 1))
+        xs, ys = (v[np.r_[True, np.diff(v) > SEAM]] for v in (xs, ys))              # pieces meet only up to rounding
         middle_x, middle_y = (xs[1:] + xs[:-1]) / 2, (ys[1:] + ys[:-1]) / 2
         covered = np.zeros((len(middle_x), len(middle_y)), bool)
         for low, high in solid:

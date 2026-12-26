@@ -313,6 +313,13 @@ def test_a_table_cut_into_pieces_is_still_one_surface():
     pieces = [piece(0, .3, 0, 1, .5), piece(.3, .7, 0, .4, .5), piece(.3, .7, .4, 1, .5)]
     (joined,) = scan_room._joined(pieces, 0.)
     assert np.allclose(joined["size"][:2], [.7, 1.]) and np.isclose(joined["position"][2] + joined["size"][2] / 2, .5)
+    # Saved edges differ in the last digit. That is not a gap.
+    (joined,) = scan_room._joined([piece(0, .3, 0, 1, .5), piece(.300001, .7, 0, .4, .5), piece(.300001, .7, .400001, 1, .5)], 0.)
+    assert np.allclose(joined["size"][:2], [.7, 1.], atol=1e-5)
+    # A bigger, taller sofa beside the table is not part of it. A second table is a surface of its own.
+    sofa, other = piece(-2, -1, 0, 2, .8), [piece(3, 3.5, 0, 1, .5), piece(3.5, 4, 0, 1, .5)]
+    sizes = sorted(tuple(np.round(j["size"][:2], 6)) for j in scan_room._joined([sofa, *pieces, *other], 0.))
+    assert sizes == [(.7, 1.), (1., 1.)]
     # A gap is never bridged, and one whole table needs no joining.
     (joined,) = scan_room._joined([pieces[0], piece(.4, .7, 0, 1, .5), piece(.7, .8, 0, 1, .5)], 0.)
     assert np.allclose(joined["size"][:2], [.4, 1.])

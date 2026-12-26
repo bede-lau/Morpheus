@@ -129,7 +129,8 @@ class Tour:
         page = self.page
         page.get_by_label("Suggested tasks").get_by_role("button").first.click()
         page.locator("button[type=submit][form=discovery-form]").click()
-        page.locator(".discover-verdict").wait_for(timeout=300000)
+        self.button("Stop run").wait_for()
+        self.button("Stop run").wait_for(state="hidden", timeout=240000)
         page.wait_for_timeout(2500)
         self.shot("11-learned")
         return page.locator(".discover-verdict").inner_text()
