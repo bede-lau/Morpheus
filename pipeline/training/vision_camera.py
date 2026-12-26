@@ -185,6 +185,7 @@ class HeadCamera:
                                or scan is not None and model.geom(i).name.startswith("env_")
                                or model.geom_type[i]==mj.mjtGeom.mjGEOM_PLANE)
         self._scan_key = self._scan = None
+        self._shapes_key = self._drawn_shapes = None
         self._backdrop_info = None
         self.visuals = visuals
         self.calibration = cal = calibration(scale,self.pose)
@@ -212,6 +213,24 @@ class HeadCamera:
             self._scan_key = key if self._scan is not None else None
         return self._scan
 
+    def _shapes(self, data, origin, axes):
+        """The fixed shapes of a measured room, drawn again only when the camera moved. Rounded like the scan behind them."""
+        eye,right,forward = np.round(origin,3),np.round(axes[:,0],4),np.round(axes[:,2],4)
+        key = (*eye,*right,*forward)
+        if key!=self._shapes_key:
+            right = right/np.linalg.norm(right)
+            forward = forward-(forward@right)*right
+            forward /= np.linalg.norm(forward)
+            to_camera = np.stack((right,np.cross(forward,right),forward),axis=1)
+            rgb = np.zeros((self.height,self.width,3),np.uint8)
+            inverse = np.full((self.height,self.width),1/FAR,np.float32)
+            for i, triangles, color in self.meshes:
+                if i in self.shell:
+                    _draw(triangles @ (to_camera.T @ data.geom_xmat[i].reshape(3,3)).T
+                          + (data.geom_xpos[i]-eye) @ to_camera, color, inverse, rgb, self.projection)
+            self._shapes_key,self._drawn_shapes = key,(rgb,inverse)
+        return self._drawn_shapes
+
     def capture(self, data, *, step, phase):
         mount_rotation = data.xmat[self.mount].reshape(3, 3)
         origin = data.xpos[self.mount] + mount_rotation @ self.pose[:3, 3]
@@ -231,8 +250,12 @@ class HeadCamera:
             vertices = triangles @ (to_camera.T @ rotation).T + (data.xpos[body]-origin) @ to_camera
             _draw(vertices,color,inverse,rgb,self.projection)
         active = inverse > np.float32(1/FAR)
+        if self.scan is not None:
+            room_rgb,room_inverse = self._shapes(data,origin,to_camera)
+            nearer = room_inverse > inverse
+            rgb[nearer],inverse[nearer] = room_rgb[nearer],room_inverse[nearer]
         for i, triangles, color in self.meshes:
-            if i in self.shell:
+            if i in self.shell and self.scan is None:
                 draw(i,triangles,color)
         depth = np.zeros_like(inverse)
         np.divide(1., inverse, out=depth, where=inverse > np.float32(1/FAR))

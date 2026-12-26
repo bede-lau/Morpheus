@@ -257,3 +257,26 @@ def test_upload_save_edit_and_refuse_over_http(tmp_path):
             assert (await client.get(base + "/room-000000000000")).status == 404
             assert (await client.post("/api/training/discovery", json={"room": made["id"], "task": "x"})).status == 400
     asyncio.run(go())
+
+
+def test_keeping_the_drawn_shapes_changes_nothing_the_robot_sees(galley):
+    from pipeline.training.vision_camera import HeadCamera
+    store, record = galley
+    room = store.cell(record)
+    model = build(room)
+    data = mj.MjData(model)
+    data.joint("base_x").qpos[0] = room.surface[2] + .42
+    mj.mj_forward(model, data)
+
+    def nothing(*, width, height, **_):
+        return np.zeros((height, width, 3), np.uint8), np.full((height, width), np.inf)
+    nothing.info = dict(room.scan.info)
+    kept, plain = HeadCamera(model, visuals=room.visuals(model), scan=nothing), HeadCamera(model, visuals=room.visuals(model))
+    address = model.joint(room.objects[0].name + "_free").qposadr[0]
+    for step, (base, across) in enumerate(((0., 0.), (0., .05), (.0117, .05), (.0117, -.03), (0., 0.))):
+        data.joint("base_x").qpos[0] = room.surface[2] + .42 + base
+        data.qpos[address + 1] = room.objects[0].xy[1] + across
+        mj.mj_forward(model, data)
+        a, b = (camera.capture(data, step=step, phase="test") for camera in (kept, plain))
+        assert (a.rgb == b.rgb).all(axis=-1).mean() > .995
+        assert np.quantile(np.abs(a.depth - b.depth), .99) < .003
