@@ -77,7 +77,7 @@ class GraspPolicy:
         rows = rows[grasp_model.clear(rows,self.target,self.rig,margin=UNSEEN)] if len(rows) else rows
         if not len(rows):
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
-        scores = self.model.score(self.target,rows)
+        scores = grasp_model.steady(rows,self.model.score(self.target,rows),self.rig)
         room = .05*grasp_model.clear(rows,self.target,self.rig,margin=.030)
         # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
         top = np.quantile(self.target.points[:,2],.97)

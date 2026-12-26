@@ -25,6 +25,7 @@ SCALARS = 12
 # The jaws are symmetric. Seen in a mirror, left and right swap and the sideways offset changes sign.
 MIRROR = ((0,1,3,2,4,5,6,7,8,9,10,11),(1,1,1,1,1,1,1,1,-1,1,1,1))
 OUTPUTS = 2             # still held after a carry and pushes, held through a calm carry
+NEAR = (.010,.010,.006,.26)     # how far apart two grasps still count as nearly the same: m, m, m, rad
 ROOT = Path(__file__).resolve().parents[2]/".morpheus/assets/manipulation"
 
 
@@ -169,6 +170,24 @@ def squeezes_clear(grasps, target, rig, *, margin=.015):
                 ok[i] = False
                 break
     return ok
+
+
+def steady(grasps, scores, rig):
+    """Each score averaged with those of nearly the same grasps, weighted by closeness.
+
+    The best of a thousand scores is often a lucky one. The hand also never arrives exactly where it was sent, so a
+    grasp is only as good as the ones around it.
+    """
+    if not len(grasps):
+        return scores
+    near = np.array(NEAR)*(*(unit(rig),)*3,1.)
+    result = np.empty(len(grasps))
+    for i,g in enumerate(grasps):
+        d = grasps-g
+        d[:,3] = np.remainder(d[:,3]+math.pi,2*math.pi)-math.pi
+        w = np.exp(-.5*np.sum((d/near)**2,axis=1))
+        result[i] = w@scores/w.sum()
+    return result
 
 
 def _maps(points, grasp, *, lowest, unit=1.):

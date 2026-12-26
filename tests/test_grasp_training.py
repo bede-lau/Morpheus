@@ -142,6 +142,20 @@ class InputTests(unittest.TestCase):
         np.testing.assert_allclose(left[:,list(swap)]*sign,right,atol=.02)
 
 
+class SteadyTests(unittest.TestCase):
+    def test_a_lone_high_score_loses_to_a_good_neighbourhood(self):
+        """The scorer rated single grasps across a cup's handle as high as those around its body, and they slipped."""
+        good = np.array([(.6+.007*i,.007*j,-.15,.26*k) for i in range(3) for j in range(3) for k in range(2)])
+        poor = good+(.10,0.,0.,0.)
+        scores = np.concatenate((np.full(len(good),.7),np.full(len(poor),.3)))
+        scores[len(good)+8] = .9
+        rows = np.concatenate((good,poor))
+        self.assertLess(np.argmax(grasp_model.steady(rows,scores,G1)),len(good))
+        turned = np.array([(.6,0.,-.15,math.pi-.05),(.6,0.,-.15,-math.pi+.05)])      # the same wrist angle, nearly
+        close = grasp_model.steady(turned,np.array([0.,1.]),G1)
+        self.assertGreater(close[0],.4)
+
+
 class VariationTests(unittest.TestCase):
     def test_training_varies_the_grip_the_weight_and_the_balance(self):
         """MuJoCo uses the larger friction of two surfaces, so changing only the objects never weakened a grip."""
