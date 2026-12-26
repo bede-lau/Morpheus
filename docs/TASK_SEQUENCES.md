@@ -50,7 +50,7 @@ These seeds were used to improve the code, so they are not held-out evidence. "G
 
 - No refused request sent a command, and no task was called done when the grader disagreed. There was one wrong move, by a slipping fish; it stopped the task.
 - 120 of 120 failure cases ended as intended, with given names: moved, duplicate, missing, removed, undone, blocked, out of reach, camera blackout, and an interruption in every phase of both steps.
-- Rehearsal of the full proof, given names: 3 requests in 2 demo rooms, each with a first run, three unseen starts and a replay in a new process. 1 of 6 passed all of it (cup on book, sponge beside it, at the workshop bench). Single starts: 14 of 24 done, 7 refused, 3 stopped, no wrong move counted.
+- Rehearsal of the full proof, given names: 3 requests in 2 demo rooms, each with a first run, three unseen starts and a replay in a new process. 1 of 6 passed all of it (cup on book, sponge beside it, at the workshop bench). Single starts: 14 of 24 done, 7 refused, 3 stopped. One of the 3 stopped for safety because the arm touched another object.
 - Reading requests: 41 of 42 unseen ones on the only fair run.
 
 ## Limits
