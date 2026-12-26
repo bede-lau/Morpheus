@@ -121,6 +121,27 @@ class CandidateTests(unittest.TestCase):
         self.assertGreater(rows[:,2].min()-.014,-.178+.028)
 
 
+class InputTests(unittest.TestCase):
+    def ball(self, z, across=0.):
+        """The upper side of a ball of 30 mm radius, gripped at height ``z`` above its widest part."""
+        a,b = (v.ravel() for v in np.meshgrid(np.linspace(0,math.tau,90),np.linspace(0,math.pi/2,40)))
+        points = .03*np.stack((np.cos(a)*np.cos(b),np.sin(a)*np.cos(b),np.sin(b)),axis=1)+(.6,0.,-.148)
+        target = Target(points,-.178,(.6,0.,-.148),np.empty((0,3)),np.empty((0,3)))
+        return grasp_model.features(target,np.array([(.6-G1.boxes[1][0][0],-across,-.148+z,0.)]),G1)
+
+    def test_a_grip_above_the_widest_part_can_be_told_from_one_below(self):
+        above,below = (self.ball(z)[1][0]/10 for z in (.015,-.010))
+        self.assertLess(above[11],0.)
+        self.assertGreater(below[11]-above[11],.02)
+        self.assertGreater(above[9]-above[10],.005)     # narrower at the upper half of the pads
+        self.assertAlmostEqual(self.ball(0.,across=.01)[1][0][8]/10,.01,delta=.002)
+
+    def test_mirroring_the_inputs_is_the_same_as_mirroring_the_object(self):
+        (maps,left),(other,right) = self.ball(0.,.01),self.ball(0.,-.01)
+        swap,sign = grasp_model.MIRROR
+        np.testing.assert_allclose(left[:,list(swap)]*sign,right,atol=.02)
+
+
 class VariationTests(unittest.TestCase):
     def test_training_varies_the_grip_the_weight_and_the_balance(self):
         """MuJoCo uses the larger friction of two surfaces, so changing only the objects never weakened a grip."""
@@ -132,7 +153,7 @@ class VariationTests(unittest.TestCase):
             before = bench.model.body_ipos[bench.props[0]].copy()
             T.vary(bench,items,np.random.default_rng(seed))
             pad = bench.model.geom_friction[bench.jaws[0],0]
-            self.assertTrue(.9<=pad<=1.6)
+            self.assertTrue(1.1<=pad<=1.6)
             grips.add(round(float(pad),3))
             centres.add(tuple(np.round(bench.model.body_ipos[bench.props[0]]-before,5)))
         self.assertEqual((len(grips),len(centres)),(6,6))

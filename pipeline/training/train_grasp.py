@@ -30,7 +30,7 @@ PART = 60               # scenes per file on disk
 CREEP = .020            # every held object sinks a little in this simulator: 4-15 mm in this hold for sound grips
 RECYCLE = 8              # parts per worker before it is replaced
 STALL = 1200             # seconds to wait for one part before giving up
-SHAPES = dict(box=.16,cylinder=.10,ellipsoid=.18,stack=.10,ring=.08,handle=.08,cross=.08,neck=.08,cased=.14)
+SHAPES = dict(box=.14,cylinder=.09,ellipsoid=.28,stack=.09,ring=.08,handle=.08,cross=.07,neck=.08,cased=.09)
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,9 @@ def shape(rng):
     elif kind=="cylinder":
         parts = [_piece("cylinder",(b,h),(0,0,h))]
     elif kind=="ellipsoid":
-        parts = _flat_rest([_piece("ellipsoid",(a,b,h),(0,0,h))])
+        # A wide or flat one cannot be held at all and teaches nothing, so most are the size of a fruit.
+        b,h = rng.uniform(.013,.047),rng.uniform(.018,.055)
+        parts = _flat_rest([_piece("ellipsoid",(min(.072,b*rng.uniform(1.,2.4)),b,h),(0,0,h))])
     elif kind=="stack":
         low,top = h*rng.uniform(.3,.7),rng.uniform(.010,.035)
         r = rng.uniform(.35,.95)
@@ -152,7 +154,7 @@ def vary(bench, items, rng):
     The contact uses the larger friction of its two surfaces, so only a change to the pads makes a grip weaker.
     """
     model = bench.model
-    model.geom_friction[list(bench.jaws),0] = rng.uniform(.9,1.6)
+    model.geom_friction[list(bench.jaws),0] = rng.uniform(1.1,1.6)
     fixed = model.geom_bodyid==0
     model.geom_friction[fixed,0] *= rng.uniform(.6,1.1)
     for body,item in zip(bench.props,items):
@@ -306,7 +308,7 @@ def recipe(robot):
     from .policy_perception import make_target, without_hand
 
     parts = (grasp_model.frame,grasp_model.candidates,grasp_model.clear,grasp_model._maps,grasp_model.features,
-             grasp_model._faces,make_target,without_hand,_touch,rollout,vary,scene,shape,examples)
+             grasp_model._faces,grasp_model._grip,make_target,without_hand,_touch,rollout,vary,scene,shape,examples)
     constants = (grasp_model.SHAPE,float(grasp_model.ALONG[0]),float(grasp_model.ACROSS[0]),grasp_model.YAWS,
                  grasp_model.RISES,PER_OBJECT,NEAR_MISSES,CREEP,sorted(SHAPES.items()),robot.size,robot.rig)
     return sha256("".join(map(getsource,parts)).encode()+repr(constants).encode()).hexdigest()
@@ -381,7 +383,7 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
     device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
     M,S,Y = torch.from_numpy(maps),*(torch.from_numpy(np.asarray(v,np.float32)) for v in (scalars,labels[:,:2]))
     train,test = np.flatnonzero(~holdout),np.flatnonzero(holdout)
-    swap = [0,1,3,2,4,5,6]
+    swap,sign = list(grasp_model.MIRROR[0]),torch.tensor(grasp_model.MIRROR[1],dtype=torch.float32,device=device)
     states,scores = [],[]
     for member in range(members):
         torch.manual_seed(seed+member)
@@ -396,7 +398,7 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
                 at = order[k:k+256]
                 m,s,y = M[at].to(device).float()*STEP,S[at].to(device),Y[at].to(device)
                 if rng.random()<.5:
-                    m,s = m.flip(3),s[:,swap]      # the jaws are symmetric
+                    m,s = m.flip(3),s[:,swap]*sign
                 loss = (F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02,reduction="none").mean(0)).sum()
                 optimizer.zero_grad()
                 loss.backward()
@@ -443,7 +445,7 @@ def _digest(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rollouts",type=int,default=304_000,help="Simulated grasps in all, over both rounds")
-    parser.add_argument("--mined",type=float,default=.33,help="Share of them that also tries the first scorer's favourite grasps")
+    parser.add_argument("--mined",type=float,default=.5,help="Share of them that also tries the first scorer's favourite grasps")
     parser.add_argument("--workers",type=int,default=3)
     parser.add_argument("--data",type=Path,default=grasp_model.ROOT/"training",help="Folder for the reusable datasets")
     parser.add_argument("--out",type=Path,help="Where the weights go; the installed place by default")

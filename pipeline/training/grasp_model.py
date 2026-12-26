@@ -21,7 +21,9 @@ RISES = (.2,.35,.5,.65,.8)      # grip heights as shares of the object's visible
 FAR = -.12
 OPENING = .104          # the jaw these lengths were chosen for; another hand scales them by its own opening
 VERSION = 2
-SCALARS = 7
+SCALARS = 12
+# The jaws are symmetric. Seen in a mirror, left and right swap and the sideways offset changes sign.
+MIRROR = ((0,1,3,2,4,5,6,7,8,9,10,11),(1,1,1,1,1,1,1,1,-1,1,1,1))
 OUTPUTS = 2             # still held after a carry and pushes, held through a calm carry
 ROOT = Path(__file__).resolve().parents[2]/".morpheus/assets/manipulation"
 
@@ -184,10 +186,28 @@ def _maps(points, grasp, *, lowest, unit=1.):
     return grid,bottom
 
 
+def _grip(p, middle, rig, k):
+    """Offsets of the pads from the object's middle, its width at the pads and the height of its widest part."""
+    pad,half = rig.boxes[1]
+    p = p[(p[:,0]>pad[0]-half[0]-.004*k)&(p[:,0]<pad[0]+half[0]+.004*k)]
+    width = lambda q: float(np.ptp(q[:,1])) if len(q)>2 else 0.
+    lower = width(p[(p[:,2]>pad[2]-half[2])&(p[:,2]<=pad[2])])
+    upper = width(p[(p[:,2]>pad[2])&(p[:,2]<=pad[2]+half[2])])
+    widest = 0.
+    if len(p)>2:
+        level = np.floor(p[:,2]/(.006*k)).astype(int)
+        levels = np.unique(level)
+        widths = np.array([width(p[level==v]) for v in levels])
+        widest = (levels[widths>=.92*widths.max()].max()+.5)*.006*k
+    return (middle[0]-pad[0])*10/k,middle[1]*10/k,lower*10/k,upper*10/k,widest*10/k
+
+
 def features(target, grasps, rig):
     """Height maps of the target's top and bottom, where it was seen, and its surroundings, plus the fit in the hand.
 
     The maps have 8 mm cells, too coarse to tell a snug fit from a collision, so the gaps are also given as numbers.
+    So are the offsets from the middle of the object, its width at the lower and upper half of the pads, and how far the
+    widest part lies above the grip: fingers that close above the widest part of something round squeeze it out.
     Every length is relative to the hand's size.
     """
     k = unit(rig)
@@ -203,6 +223,7 @@ def features(target, grasps, rig):
         clutter = clutter[::max(1,len(clutter)//2500)]
     pad,half = rig.boxes[1]
     back,tip,edge = pad[0]-half[0],pad[0]+half[0],rig.boxes[0][0][0]+rig.boxes[0][1][0]
+    middle = (points[:,:2].min(axis=0)+points[:,:2].max(axis=0))/2
     for i,g in enumerate(grasps):
         high,low = _maps(points,g,lowest=True,unit=k)
         other,_ = _maps(clutter,g,lowest=False,unit=k)
@@ -214,7 +235,7 @@ def features(target, grasps, rig):
         left,right = (rig.opening/2-level.max(),rig.opening/2+level.min()) if len(level) else (rig.opening/2,)*2
         near = above[:,0].min() if len(above) else tip
         scalars[i] = (g[2]-target.support)*10/k,(top-target.support)*10/k,left*10/k,right*10/k,(near-edge)*10/k,\
-            (tip-near)*10/k,(top-g[2])/max(top-target.support,1e-3)
+            (tip-near)*10/k,(top-g[2])/max(top-target.support,1e-3),*_grip(p,frame([(*middle,g[2])],g)[0],rig,k)
     return maps,scalars
 
 
