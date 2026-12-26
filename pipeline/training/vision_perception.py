@@ -32,7 +32,7 @@ class Estimate:
 
 
 def visible_points(rgb, depth, calibration, label):
-    color = np.asarray(PALETTE[label]).reshape(-1, 3)
+    color = np.asarray(calibration.get("palette",PALETTE)[label]).reshape(-1, 3)
     mask = np.zeros(depth.shape, bool)
     for c in color:
         mask |= np.all(rgb == c, axis=2)

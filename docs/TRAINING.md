@@ -1,12 +1,12 @@
 # Train a robot in Morpheus
 
-Open **Train a robot** from the room picker, select **Import Gaussian splat**, then [check your room and train a route](ARCHITECTURE_GOAL.md#train-in-a-splat). You can also [import measured JSON](ARCHITECTURE_GOAL.md#try-a-measured-room). Both workflows run locally with G1 or Go2 and require no model key.
+Open **Space → Import a scan**, choose your Gaussian splat, then [check your room and train a route](ARCHITECTURE_GOAL.md#train-in-a-splat). You can also [import measured JSON](ARCHITECTURE_GOAL.md#try-a-measured-room). Both workflows run locally with G1 or Go2 and require no model key.
 
-Choose **Rustic kitchen** for the [mapped kitchen demo](http://127.0.0.1:5197/?view=train&room=kitchen). Use **Practice area** for the original standalone training tasks. Both run locally in MuJoCo 4.1.0. The separate cinematic demo still plays its saved rollouts.
+In **Teach → Walk a route**, choose **Rustic kitchen** for the [mapped kitchen demo](http://127.0.0.1:5197/?view=train&room=kitchen). Use **Practice area** for the original standalone training tasks. Both run locally in MuJoCo 4.1.0. The separate cinematic demo still plays its saved rollouts.
 
 ## SO-101 tabletop
 
-Open [Train SO-101](http://127.0.0.1:5197/?view=train&robot=so101) or select **SO-101 · Tabletop** in the training workbench. Enter “Pick up a cube and place it in a bowl” and choose **Train and watch**. This local task runs on CPU without an API key. The prompt parser accepts variations of that single task and requests clarification for unsupported steps.
+Open [Train SO-101](http://127.0.0.1:5197/?view=train&robot=so101) or select **SO-101 · Tabletop** under **Teach → Tabletop arm**. Enter “Pick up a cube and place it in a bowl” and choose **Train and watch**. This local task runs on CPU without an API key. The prompt parser accepts variations of that single task and requests clarification for unsupported steps.
 
 From a fresh local checkout with the training files, install dependencies and prepare just [the pinned Menagerie SO-101](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101).
 

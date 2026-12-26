@@ -40,10 +40,10 @@ export class SavedObjectLayer{
  /** Put every replacement back at its saved pose. */
  resetPoses(){for(const item of this.items){this.root.attach(item.mesh);item.mesh.position.copy(item.position);item.mesh.quaternion.copy(item.quaternion)}}
  constructor(private view:RoomViewer){view.scene.add(this.root)}
- async load(scene:SavedObjects){
+ async load(scene:SavedObjects,modelUrl=(assetId:string)=>`/api/objects/assets/${encodeURIComponent(assetId)}/model.glb`){
   const token=++this.generation;
   const results=await Promise.allSettled(scene.replacements.map(async item=>{
-   const mesh=(await new GLTFLoader().loadAsync(`/api/objects/assets/${encodeURIComponent(item.assetId)}/model.glb`)).scene;
+   const mesh=(await new GLTFLoader().loadAsync(modelUrl(item.assetId))).scene;
    mesh.position.fromArray(item.position);mesh.quaternion.set(item.quaternion[1],item.quaternion[2],item.quaternion[3],item.quaternion[0]);mesh.scale.setScalar(item.scale);
    const edit=new SplatEdit({rgbaBlendMode:SplatEditRgbaBlendMode.MULTIPLY,softEdge:0});
    const mask=new SplatEditSdf({type:SplatEditSdfType.BOX,opacity:0});mask.position.fromArray(item.selection.position);mask.scale.fromArray(item.selection.size).multiplyScalar(.5);edit.add(mask);edit.updateMatrixWorld(true);

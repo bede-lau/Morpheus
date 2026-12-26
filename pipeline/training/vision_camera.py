@@ -64,7 +64,7 @@ def merge_backdrops(records, *, sensor=False):
     if not records:
         return _backdrop("not_captured",reason="No head-camera RGB-D frames were captured.")
     priority = ("corrupt_scan","missing_scan","mismatched_scan","synthetic_override","uncomposited_scan",
-                "non_kitchen","registered_scan")
+                "non_kitchen","room_scan","registered_scan")
     worst = min(records,key=lambda r:priority.index(r["status"]))
     total = sum(r["total_frames"] for r in records)
     composited = sum(r["composited_frames"] for r in records)
@@ -172,7 +172,8 @@ _Y = np.arange(HEIGHT)[:, None]
 
 
 class HeadCamera:
-    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None):
+    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None, scan=None):
+        self.scan = scan
         self.pose = _MOUNT if pose is None else pose
         self.mount = model.body("pelvis").id
         self.kitchen, self.manipulating = kitchen, manipulating
@@ -181,8 +182,10 @@ class HeadCamera:
                             for i in range(model.ngeom) if model.geom_rgba[i, 3] > 0.)
         self.shell = frozenset(i for i,_,_ in self.meshes
                                if model.geom(i).name in _ROOM_SHELL
+                               or scan is not None and model.geom(i).name.startswith("env_")
                                or model.geom_type[i]==mj.mjtGeom.mjGEOM_PLANE)
         self._scan_key = self._scan = None
+        self._shapes_key = self._drawn_shapes = None
         self._backdrop_info = None
         self.visuals = visuals
         self.calibration = cal = calibration(scale,self.pose)
@@ -210,6 +213,24 @@ class HeadCamera:
             self._scan_key = key if self._scan is not None else None
         return self._scan
 
+    def _shapes(self, data, origin, axes):
+        """The fixed shapes of a measured room, drawn again only when the camera moved. Rounded like the scan behind them."""
+        eye,right,forward = np.round(origin,3),np.round(axes[:,0],4),np.round(axes[:,2],4)
+        key = (*eye,*right,*forward)
+        if key!=self._shapes_key:
+            right = right/np.linalg.norm(right)
+            forward = forward-(forward@right)*right
+            forward /= np.linalg.norm(forward)
+            to_camera = np.stack((right,np.cross(forward,right),forward),axis=1)
+            rgb = np.zeros((self.height,self.width,3),np.uint8)
+            inverse = np.full((self.height,self.width),1/FAR,np.float32)
+            for i, triangles, color in self.meshes:
+                if i in self.shell:
+                    _draw(triangles @ (to_camera.T @ data.geom_xmat[i].reshape(3,3)).T
+                          + (data.geom_xpos[i]-eye) @ to_camera, color, inverse, rgb, self.projection)
+            self._shapes_key,self._drawn_shapes = key,(rgb,inverse)
+        return self._drawn_shapes
+
     def capture(self, data, *, step, phase):
         mount_rotation = data.xmat[self.mount].reshape(3, 3)
         origin = data.xpos[self.mount] + mount_rotation @ self.pose[:3, 3]
@@ -229,8 +250,12 @@ class HeadCamera:
             vertices = triangles @ (to_camera.T @ rotation).T + (data.xpos[body]-origin) @ to_camera
             _draw(vertices,color,inverse,rgb,self.projection)
         active = inverse > np.float32(1/FAR)
+        if self.scan is not None:
+            room_rgb,room_inverse = self._shapes(data,origin,to_camera)
+            nearer = room_inverse > inverse
+            rgb[nearer],inverse[nearer] = room_rgb[nearer],room_inverse[nearer]
         for i, triangles, color in self.meshes:
-            if i in self.shell:
+            if i in self.shell and self.scan is None:
                 draw(i,triangles,color)
         depth = np.zeros_like(inverse)
         np.divide(1., inverse, out=depth, where=inverse > np.float32(1/FAR))
@@ -262,12 +287,21 @@ class HeadCamera:
                 y,x = y[outside],x[outside]
                 rgb[y,x],depth[y,x] = scan_rgb[y,x],scan_depth[y,x]
                 composited = int(y.size > 0)
+        if self.scan is not None:
+            info = self.scan.info
+            scan_rgb,scan_depth = self._background(self.scan,origin,to_camera,asset_key=id(self.scan))
+            valid = np.isfinite(scan_depth) & (scan_depth>=NEAR) & (scan_depth<=FAR)
+            # The scan is noisy by a few centimetres, so it colours a shape just in front of it and hides an object only from well in front.
+            shown = valid & np.where(active,scan_depth<depth-.03,(depth==0.) | (scan_depth<depth+.05))
+            nearer = shown & ((depth==0.) | (scan_depth<depth))
+            rgb[shown],depth[nearer] = scan_rgb[shown],scan_depth[nearer]
+            composited = int(shown.any())
         info = dict(info,total_frames=1,composited_frames=composited,
                     registered_kitchen=info["registered_kitchen"] and bool(composited))
         self._backdrop_info = accumulate_backdrop(self._backdrop_info,info)
         return Frame(rgb, depth, float(data.time), step, phase, info)
 
     def backdrop_provenance(self):
-        if self._backdrop_info is None and not self.kitchen:
+        if self._backdrop_info is None and not self.kitchen and self.scan is None:
             return _backdrop("non_kitchen")
         return merge_backdrops([self._backdrop_info] if self._backdrop_info else [],sensor=True)

@@ -1,10 +1,9 @@
 import {ReuiSelect} from './reui-dropdown';
 import React, {useEffect,useRef,useState} from 'react';
-import { ArrowLeft, ArrowUpRight, Eye, EyeOff, Scan } from 'lucide-react';
-import { Brand } from './brand';
+import { Eye, EyeOff, Scan } from 'lucide-react';
+import { Shell } from './ui/shell';
 import { cameraTaskExample, readCameraDraft } from './camera-task';
 import { api, createView, type Pose } from './vision-scene';
-import './training.css';
 import './vision.css';
 
 type Detection={label:string;score:number|null;votes:number;box:number[]};
@@ -37,6 +36,7 @@ export default function Vision(){
   const [draft]=useState(readCameraDraft);
   const [robot,setRobot]=useState<string>(draft?.robot??'g1'),[query,setQuery]=useState('avocado');
   const [task,setTask]=useState(draft?.task??''),[command,setCommand]=useState('');
+  const [steps,setSteps]=useState(!!draft),kept=useRef('');
   const [commandPending,setCommandPending]=useState(false),[commandError,setCommandError]=useState('');
   const nextCommand=useRef('');
   const deferRequested=useRef(false);
@@ -265,7 +265,7 @@ export default function Vision(){
     distanceLesson&&result?.state==='capturing'?'Checking the second distance':
     result?.cameraDirection==='rear'&&result.state==='tracking'?
       (result.returnTarget?'Returning to the '+result.returnTarget:'Returning along the aisle'):
-    result?states[result.state]:active?'Preparing the policy and camera…':ready?'Ready to track':'Loading kitchen…';
+    result?states[result.state]:active?'Preparing the policy and camera…':ready?'Ready to track':error?'Kitchen not loaded':'Loading kitchen…';
   const target=result?.targetName??(example?'Selected object':query.trim().toLowerCase());
   const reviewReference=lastViews.current.get(result?.targetName??'');
   const lastMove=result?.routeChanges?.filter(change=>change.cause==='camera target moved').at(-1);
@@ -275,17 +275,18 @@ export default function Vision(){
   const canTeach=!multiTeach&&(!task.trim()||/\bselected object\b/i.test(reviewedTask??task));
   const checkedDraft=!active&&!result&&matchesDraft;
   const options=Object.entries(propNames).map(([key,name])=><option key={key} value={key}>{name}</option>);
-  return <main className="train vision">
-    <header><a href="/" aria-label="Morpheus home"><Brand/></a><a href={'/?view=train&room=kitchen'+(draft?'&draft='+draft.id:'')}><ArrowLeft size={16}/>Kitchen training</a></header>
-    <div className="vision-layout">
-      <section>
-        <h1>Follow an object</h1>
-        <p>{checkedDraft?'Your task is ready to review. Show the '+draft.plan.target+' in the aisle, then start when you’re ready.':'Choose what to approach. The robot looks down the kitchen aisle and stops short of the object.'}</p>
-        <form onSubmit={e=>{e.preventDefault();if(!active&&ready)void start();}}>
-          <label htmlFor="vision-robot">Robot</label>
+  const multi=steps||task.length>0;
+  return <Shell section="teach" page="vision" title="Follow an object" className="vision" next={{label:'compare robots',href:'/?view=workspace'}}>
+    <div className="studio three">
+      <form className="panel" aria-label="What to follow" onSubmit={e=>{e.preventDefault();if(!active&&ready&&!(multi&&!task.trim()))void start();}}>
+        <div className="panel-body">
+          <div className="panel-head"><h1>Follow an object</h1>
+          <p>{checkedDraft?'Your task is ready to review. Show the '+draft.plan.target+' in the aisle, then start when you’re ready.':'The robot finds an object on the floor with its camera, walks up to it and stops short.'}</p></div>
+          {draft&&<a href={'/?view=train&room=kitchen&draft='+draft.id}>Back to the route page</a>}
+          <div className="field"><label htmlFor="vision-robot">Robot</label>
           <ReuiSelect id="vision-robot" value={robot} disabled={active} onChange={e=>setRobot(e.target.value)}>
             <option value="g1">Unitree G1</option><option value="go2">Unitree Go2</option>
-          </ReuiSelect>
+          </ReuiSelect></div>
           {active&&example?<div className="vision-help">
             {teaching&&first&&<div className="vision-reference">
               <svg role="img" aria-label="First view of the selected object" viewBox={first.box.join(' ')}>
@@ -297,11 +298,11 @@ export default function Vision(){
               <p>{result?.state==='retry'?'Try another distance or continue with the first view.':'Move the first object 25–95 cm along the aisle. It returns to its first position after you confirm.'}</p>
               <label htmlFor="lesson-distance">Second position <output>{y.toFixed(2)} m</output></label>
               <input id="lesson-distance" type="range" min=".25" max="1.95" step=".05" value={y} disabled={selecting} onChange={e=>setY(+e.target.value)}/>
-              <button className="vision-teach" type="button" disabled={selecting||changedDistance<.249||changedDistance>.951} onClick={()=>angle('capture')}>Check this distance</button>
+              <button type="button" disabled={selecting||changedDistance<.249||changedDistance>.951} onClick={()=>angle('capture')}>Check this distance</button>
             </>:<><p>{result?.state==='retry'?'Try another angle in the same spot, or continue with your first view.':'Turn the first object to show its other side. The robot will wait for you.'}</p>
               <label htmlFor="angle">Second angle <output>{yaw}°</output></label>
               <input id="angle" type="range" min="-180" max="180" step="5" value={yaw} disabled={selecting} onChange={e=>setYaw(+e.target.value)}/>
-              <button className="vision-teach" type="button" disabled={selecting||!first||(yaw-first.yaw)%360===0} onClick={()=>angle('capture')}>Check this angle</button>
+              <button type="button" disabled={selecting||!first||(yaw-first.yaw)%360===0} onClick={()=>angle('capture')}>Check this angle</button>
             </>):<p>{result?.teachingTarget?
               (choosing?'Select the outline for “'+result.teachingTarget.toLowerCase()+'”.':
                 result.selectionChanged?'Check the scene and select the object again to continue.':
@@ -315,20 +316,24 @@ export default function Vision(){
               result?.secondDeferred&&result.views===1?'The robot will stop to learn the second object.':
                 result?.taughtObjects===2?'Using both selected objects for this run.':
                 result?.views===2?'Following both views of your object for this run.':'The robot uses your visual example for this run only.'}</p>}
-            {result?.canDeferSecond&&<button className="vision-teach" type="button" disabled={selecting} onClick={deferSecond}>Teach the second object later</button>}
+            {result?.canDeferSecond&&<button type="button" disabled={selecting} onClick={deferSecond}>Teach the second object later</button>}
             {result?.deferredTeaching&&(choosing||result.state==='adjusting')&&
-              <button className="vision-teach" type="button" disabled={selecting||!ready} onClick={rescanSecond}>
+              <button type="button" disabled={selecting||!ready} onClick={rescanSecond}>
                 {choosing?'Adjust the scene':'Check this view'}
               </button>}
-            {confirmingAngle&&<button className="vision-teach" type="button" disabled={selecting} onClick={()=>angle('adjust')}>{distanceLesson?'Try another distance':'Try another angle'}</button>}
-            {(turning||confirmingAngle)&&<button className="vision-teach" type="button" disabled={selecting} onClick={()=>angle('skip')}>Use first view only</button>}
+            {confirmingAngle&&<button type="button" disabled={selecting} onClick={()=>angle('adjust')}>{distanceLesson?'Try another distance':'Try another angle'}</button>}
+            {(turning||confirmingAngle)&&<button type="button" disabled={selecting} onClick={()=>angle('skip')}>Use first view only</button>}
           </div>:<>
-          {!task.trim()&&<><label htmlFor="query">Walk toward the…</label>
-          <input id="query" required maxLength={48} value={query} disabled={active} onChange={e=>setQuery(e.target.value)}/></>}
-          <details open={task.length>0||undefined}>
-            <summary>Multi-step task</summary>
-            <label htmlFor="camera-task">What should the robot do?</label>
-            <textarea id="camera-task" rows={4} value={task} maxLength={4096} disabled={active} onChange={e=>setTask(e.target.value)}/>
+          <div className="seg" role="group" aria-label="Kind of task">
+            <button type="button" aria-pressed={!multi} disabled={active} onClick={()=>{if(task)kept.current=task;setTask('');setSteps(false);}}>One object</button>
+            <button type="button" aria-pressed={multi} disabled={active} onClick={()=>{setSteps(true);if(!task)setTask(kept.current);}}>Multi-step task</button>
+          </div>
+          {!multi&&<div className="field"><label htmlFor="query">Walk toward the…</label>
+          <input id="query" required maxLength={48} value={query} disabled={active} onChange={e=>setQuery(e.target.value)}/>
+          <small>Use a plain name, or choose the object in the camera picture instead.</small></div>}
+          {multi&&<div className="stack">
+            <div className="field"><label htmlFor="camera-task">What should the robot do?</label>
+            <textarea id="camera-task" rows={5} value={task} maxLength={4096} disabled={active} onChange={e=>setTask(e.target.value)}/></div>
             {checkedDraft&&<p>Start with the target between {draft.plan.targetRange[0].toFixed(2)} and {draft.plan.targetRange[1].toFixed(2)} m.</p>}
             {checkedDraft&&reviewedTask&&<section aria-label="Reviewed instructions">
               <ol className="steps">{draft.plan.instructions.map((line,i)=><li key={i}>
@@ -337,113 +342,24 @@ export default function Vision(){
             </section>}
             <small>Use “selected object” and “second selected object” to teach two targets from the camera.</small>
             {!active&&<button type="button" onClick={()=>{setTask(cameraTaskExample);setY(1.55);}}>Use the six-step example</button>}
-          </details></>}
-          {active?<button key="stop" className="primary" type="button" onClick={e=>{e.preventDefault();generation.current++;lastViews.current.clear();reviewFrames.current=0;setReviewing(false);setFirst(null);setActive(false);setSelecting(false);setPreview('');setResult(null);setFps(0);}}>Stop run</button>:
-            <button key="start" className="primary" type="submit" disabled={!ready}>{task.trim()?'Run kitchen task':'Start tracking'} <ArrowUpRight size={18}/></button>}
-          {!active&&!task.trim()&&<button type="button" className="vision-teach" disabled={!ready} onClick={()=>start(true)}>
+          </div>}
+          {!active&&canTeach&&<div className="section ruled"><h3>Show it from two views</h3>
+            <p className="hint">Helps when the object looks different from another side or further away. You point to it twice, for this run only.</p>
+            <div className="row"><button type="button" className="grow" disabled={!ready} onClick={()=>start(true,'pair')}>Teach two angles</button>
+            <button type="button" className="grow" disabled={!ready} onClick={()=>start(true,'distance')}>Teach two distances</button></div></div>}
+          </>}
+          {error&&<p role="alert">{error}</p>}
+        </div>
+        <div className="panel-foot"><div className="row vision-start">
+          {active?<button key="stop" className="big grow" type="button" onClick={e=>{e.preventDefault();generation.current++;lastViews.current.clear();reviewFrames.current=0;setReviewing(false);setFirst(null);setActive(false);setSelecting(false);setPreview('');setResult(null);setFps(0);}}>Stop run</button>:
+            <button key="start" className="primary big grow" type="submit" disabled={!ready||multi&&!task.trim()}>{multi?'Run kitchen task':'Start tracking'}</button>}
+          {!active&&!task.trim()&&!multi&&<button type="button" className="big grow" disabled={!ready} onClick={()=>start(true)}>
             <Scan size={17}/>Choose in camera
           </button>}
-          {!active&&canTeach&&<button type="button" className="vision-teach" disabled={!ready} onClick={()=>start(true,'pair')}>Teach two angles</button>}
-          {!active&&canTeach&&<button type="button" className="vision-teach" disabled={!ready} onClick={()=>start(true,'distance')}>Teach two distances</button>}
-        </form>
-        {result?.instructions&&<section className="progress" aria-label="Task progress">
-          <h2>Task progress</h2>
-          {active&&!choosing&&!teaching&&result.state!=='scanning'&&result.targetName&&<p>Camera target · {result.targetName}</p>}
-          <ol className="steps">{result.instructions.map((instruction,i)=>{
-            const done=result.completed?.some(row=>row.step===i+1);
-            return <li key={i} aria-current={active&&result.step===i+1?'step':undefined}>
-              <span className={done?'verified':undefined} aria-hidden="true">{done?'✓':i+1}</span>
-              <span>{instruction}{done?' · verified':''}</span>
-            </li>;
-          })}</ol>
-          {lastMove&&<p>Step {lastMove.step} moved the stop from {lastMove.fromY.toFixed(2)} m to {lastMove.toY.toFixed(2)} m.</p>}
-          {active&&!choosing&&!teaching&&!result.deferredTeaching&&result.state!=='scanning'&&<form onSubmit={e=>{
-            e.preventDefault();
-            if(!command.trim()||commandPending||reviewing)return;
-            nextCommand.current=command.trim();
-            setCommand('');setCommandPending(true);setCommandError('');
-          }}>
-            <label htmlFor="camera-command">Change the run</label>
-            <input id="camera-command" value={command} maxLength={120} disabled={reviewing} onChange={e=>setCommand(e.target.value)} placeholder="Try “pause” or “slow down”"/>
-            <button type="submit" disabled={!command.trim()||commandPending||reviewing}>Send command</button>
-            {commandError&&<small role="alert">{commandError}</small>}
-          </form>}
-        </section>}
-        {error&&<p role="alert">{error}</p>}
-        <fieldset className="vision-controls" disabled={choosing||teaching||reviewing}>
-          <h2>Change the scene</h2>
-          <p>Move the object during the walk or hide it to test how the robot responds.</p>
-          <label htmlFor="prop">Object on the floor</label>
-          <ReuiSelect id="prop" value={prop} disabled={!ready} onChange={e=>void choose(e.target.value)}>
-            {custom&&<option value="local">Imported object</option>}
-            {options}
-          </ReuiSelect>
-          <label className="vision-upload">Import a local GLB
-            <input aria-label="Import a local GLB" type="file" accept=".glb" disabled={!canImport} onChange={e=>{
-              const file=e.target.files?.[0];
-              if(file)void choose('local',file);
-              e.currentTarget.value='';
-            }}/>
-          </label>
-          <small>Props are scaled to 36 cm for visibility. The detector receives color and depth images.</small>
-          <label htmlFor="move">Position along the aisle <output>{y.toFixed(2)} m</output></label>
-          <input id="move" type="range" min=".55" max="1.95" step=".05" value={y} onChange={e=>setY(+e.target.value)}/>
-          <label htmlFor="first-crossing">First object across the aisle <output>{firstX===0?'Center':Math.abs(Math.round(firstX*100))+' cm '+(firstX<0?'left':'right')}</output></label>
-          <input id="first-crossing" type="range" min="-.40" max=".40" step=".01" value={firstX} onChange={e=>setFirstX(+e.target.value)}/>
-          <button disabled={!ready} onClick={()=>setHidden(!hidden)}>{hidden?<Eye size={16}/>:<EyeOff size={16}/>}{hidden?'Show object':'Hide object'}</button>
-          <details className="vision-light">
-            <summary>Rotation and lighting</summary>
-            <label htmlFor="yaw">Turn first object <output>{yaw}°</output></label>
-            <input id="yaw" type="range" min="-180" max="180" step="5" value={yaw} onChange={e=>setYaw(+e.target.value)}/>
-            <label htmlFor="exposure">Camera exposure <output>{exposure} EV</output></label>
-            <input id="exposure" type="range" min="-2" max="1" step=".25" value={exposure} onChange={e=>setExposure(+e.target.value)}/>
-            <label htmlFor="light">Light on objects <output>{Math.round(100*2**light)}%</output></label>
-            <input id="light" type="range" min="-2" max="1" step=".25" value={light} onChange={e=>setLight(+e.target.value)}/>
-            <button type="button" onClick={()=>{setYaw(0);setExposure(0);setLight(0);}}>Reset rotation and lighting</button>
-          </details>
-          <label htmlFor="distractor">Second object</label>
-          <ReuiSelect id="distractor" value={second} disabled={!ready} onChange={e=>void choose(e.target.value,undefined,1)}>
-            <option value="">None</option>
-            {custom&&<option value="local">Copy of first import</option>}
-            {customSecond&&<option value="local-second">Second import</option>}
-            {options}
-          </ReuiSelect>
-          <label className="vision-upload">Import a second GLB
-            <input aria-label="Import a second GLB" type="file" accept=".glb" disabled={!canImport} onChange={e=>{
-              const file=e.target.files?.[0];
-              if(file)void choose('local-second',file,1);
-              e.currentTarget.value='';
-            }}/>
-          </label>
-          {second&&<button id="placement" disabled={!ready} onClick={()=>setInPath(!inPath)}>
-            {inPath?'Move to the side':'Move into the path'}
-          </button>}
-          {second&&inPath&&<>
-            <label htmlFor="second-position">Second object along the aisle <output>{secondY.toFixed(2)} m</output></label>
-            <input id="second-position" type="range" min=".55" max="1.95" step=".05" value={secondY} onChange={e=>setSecondY(+e.target.value)}/>
-            <label htmlFor="crossing">Across the aisle <output>{offset===0?'Center':Math.abs(Math.round(offset*100))+' cm '+(offset<0?'left':'right')}</output></label>
-            <input id="crossing" type="range" min="-.40" max=".40" step=".01" value={offset} onChange={e=>setOffset(+e.target.value)}/>
-          </>}
-          <details className="vision-third">
-            <summary>Third object{third?' · '+propNames[third]:''}</summary>
-            <label htmlFor="third-prop">Object in the aisle</label>
-            <ReuiSelect id="third-prop" value={third} disabled={!ready} onChange={e=>void choose(e.target.value,undefined,2)}>
-              <option value="">None</option>
-              {options}
-            </ReuiSelect>
-            {third&&<>
-              <label htmlFor="third-position">Third object along the aisle <output>{thirdY.toFixed(2)} m</output></label>
-              <input id="third-position" type="range" min=".55" max="1.95" step=".05" value={thirdY} onChange={e=>setThirdY(+e.target.value)}/>
-              <label htmlFor="third-crossing">Third object across the aisle <output>{thirdX===0?'Center':Math.abs(Math.round(thirdX*100))+' cm '+(thirdX<0?'left':'right')}</output></label>
-              <input id="third-crossing" type="range" min="-.40" max=".40" step=".01" value={thirdX} onChange={e=>setThirdX(+e.target.value)}/>
-              <button type="button" disabled={!ready} onClick={()=>void choose('',undefined,2)}>Remove third object</button>
-            </>}
-          </details>
-        </fieldset>
-      </section>
-      <section className="vision-feed">
-        <div className="vision-row"><strong>Rustic kitchen · {result?.cameraDirection==='rear'?'Rear camera':'First person'}</strong><span>{active&&fps?fps+' fps':'Simulation'}</span></div>
-        <div className="vision-frame"><div ref={host}/>
+        </div></div>
+      </form>
+      <section className="feed-main" aria-label="Robot camera">
+        <div className="stage"><div className="feed vision-frame"><div ref={host} className="vision-canvas"/>
           {(choosing||reviewing)&&preview&&<img className="vision-preview" alt="Camera view at selection time" src={preview}/>}
           {result?.choices?.map((box,i)=>
             <button type="button" className="vision-choice" key={i} aria-label={confirmingAngle?'Confirm same object':'Follow object '+(i+1)}
@@ -456,9 +372,14 @@ export default function Vision(){
               style={{left:box[0]*100+'%',top:box[1]*100+'%',width:box[2]*100+'%',height:box[3]*100+'%'}}>
               <span>{label}</span>
             </div>)}
-        </div>
-        <div className="vision-row"><strong role="status" data-state={result?.state}>{confirmingAngle?'Confirm the same object':status}</strong>
-          <span>{result?.replans??0} replans</span></div>
+
+          <div className="stage-top"><span className="tape">Simulation</span>
+            <span className="float vision-who">{result?.cameraDirection==='rear'?'Rear camera':'What the '+(robot==='g1'?'G1':'Go2')+' sees'}</span>
+            {active&&fps>0&&<span className="float push">{fps} fps</span>}</div>
+        </div></div>
+        <div className="feed-state">
+        <div className="between"><strong role="status" data-state={result?.state}>{confirmingAngle?'Confirm the same object':status}</strong>
+          {!!result?.replans&&<span className="hint">{result.replans===1?'Changed its path once':`Changed its path ${result.replans} times`}</span>}</div>
         {active&&result?.canInspect&&<div className="vision-review">
           <button type="button" disabled={selecting} onClick={()=>{
             reviewFrames.current=0;inspectRequested.current=true;setInspectionMessage('');setSelecting(true);
@@ -501,10 +422,107 @@ export default function Vision(){
         {result?.state==='occluded'&&<p>Move the objects apart so the camera can see each one clearly.</p>}
         {result?.state==='scanning'&&!result.deferredTeaching&&<p>Bring a floor object into view or reset the lighting.</p>}
         {result?.reason&&<p>{result.reason}</p>}
-        <div className="vision-stats">{[['Robot',result?.robotXY[1]],['Object',result?.estimate?.[1]],['Stop at',result?.goalY]].map(([label,v])=>
-          <div key={label}>{label}<strong>{typeof v==='number'?v.toFixed(2)+' m':'—'}</strong></div>)}</div>
-        <small>Positions along the aisle use the scan’s estimated scale. Camera images stay on this Mac. Floor targets only.</small>
+
+        </div>
       </section>
+      <div className="panel vision-side"><div className="panel-body">
+        {result?.instructions&&<section className="progress section" aria-label="Task progress">
+          <h2>Task progress</h2>
+          {active&&!choosing&&!teaching&&result.state!=='scanning'&&result.targetName&&<p>Camera target · {result.targetName}</p>}
+          <ol className="steps">{result.instructions.map((instruction,i)=>{
+            const done=result.completed?.some(row=>row.step===i+1);
+            return <li key={i} aria-current={active&&result.step===i+1?'step':undefined}>
+              <span className={done?'verified':undefined} aria-hidden="true">{done?'✓':i+1}</span>
+              <span>{instruction}{done?' · verified':''}</span>
+            </li>;
+          })}</ol>
+          {lastMove&&<p>Step {lastMove.step} moved the stop from {lastMove.fromY.toFixed(2)} m to {lastMove.toY.toFixed(2)} m.</p>}
+          {active&&!choosing&&!teaching&&!result.deferredTeaching&&result.state!=='scanning'&&<form onSubmit={e=>{
+            e.preventDefault();
+            if(!command.trim()||commandPending||reviewing)return;
+            nextCommand.current=command.trim();
+            setCommand('');setCommandPending(true);setCommandError('');
+          }}>
+            <label htmlFor="camera-command">Change the run</label>
+            <input id="camera-command" value={command} maxLength={120} disabled={reviewing} onChange={e=>setCommand(e.target.value)} placeholder="Try “pause” or “slow down”"/>
+            <button type="submit" disabled={!command.trim()||commandPending||reviewing}>Send command</button>
+            {commandError&&<small role="alert">{commandError}</small>}
+          </form>}
+        </section>}
+        <fieldset className="vision-controls stack" disabled={choosing||teaching||reviewing} aria-label="Change the scene">
+          <div className="panel-head"><h2>Change the scene</h2>
+          <p>Move or hide the object during the walk to test how the robot responds.</p></div>
+          <label htmlFor="prop">Object on the floor</label>
+          <ReuiSelect id="prop" value={prop} disabled={!ready} onChange={e=>void choose(e.target.value)}>
+            {custom&&<option value="local">Imported object</option>}
+            {options}
+          </ReuiSelect>
+          <label className="vision-upload">Import a local GLB
+            <input aria-label="Import a local GLB" type="file" accept=".glb" disabled={!canImport} onChange={e=>{
+              const file=e.target.files?.[0];
+              if(file)void choose('local',file);
+              e.currentTarget.value='';
+            }}/>
+          </label>
+          <small>Props are scaled to 36 cm for visibility. The detector receives color and depth images.</small>
+          <label htmlFor="move">Position along the aisle <output>{y.toFixed(2)} m</output></label>
+          <input id="move" type="range" min=".55" max="1.95" step=".05" value={y} onChange={e=>setY(+e.target.value)}/>
+          <label htmlFor="first-crossing">First object across the aisle <output>{firstX===0?'Center':Math.abs(Math.round(firstX*100))+' cm '+(firstX<0?'left':'right')}</output></label>
+          <input id="first-crossing" type="range" min="-.40" max=".40" step=".01" value={firstX} onChange={e=>setFirstX(+e.target.value)}/>
+          <button disabled={!ready} onClick={()=>setHidden(!hidden)}>{hidden?<Eye size={16}/>:<EyeOff size={16}/>}{hidden?'Show object':'Hide object'}</button>
+          <details className="vision-light fold">
+            <summary>Rotation and lighting</summary>
+            <label htmlFor="yaw">Turn first object <output>{yaw}°</output></label>
+            <input id="yaw" type="range" min="-180" max="180" step="5" value={yaw} onChange={e=>setYaw(+e.target.value)}/>
+            <label htmlFor="exposure">Camera exposure <output>{exposure} EV</output></label>
+            <input id="exposure" type="range" min="-2" max="1" step=".25" value={exposure} onChange={e=>setExposure(+e.target.value)}/>
+            <label htmlFor="light">Light on objects <output>{Math.round(100*2**light)}%</output></label>
+            <input id="light" type="range" min="-2" max="1" step=".25" value={light} onChange={e=>setLight(+e.target.value)}/>
+            <button type="button" onClick={()=>{setYaw(0);setExposure(0);setLight(0);}}>Reset rotation and lighting</button>
+          </details>
+          <label htmlFor="distractor">Second object</label>
+          <ReuiSelect id="distractor" value={second} disabled={!ready} onChange={e=>void choose(e.target.value,undefined,1)}>
+            <option value="">None</option>
+            {custom&&<option value="local">Copy of first import</option>}
+            {customSecond&&<option value="local-second">Second import</option>}
+            {options}
+          </ReuiSelect>
+          <label className="vision-upload">Import a second GLB
+            <input aria-label="Import a second GLB" type="file" accept=".glb" disabled={!canImport} onChange={e=>{
+              const file=e.target.files?.[0];
+              if(file)void choose('local-second',file,1);
+              e.currentTarget.value='';
+            }}/>
+          </label>
+          {second&&<button id="placement" disabled={!ready} onClick={()=>setInPath(!inPath)}>
+            {inPath?'Move to the side':'Move into the path'}
+          </button>}
+          {second&&inPath&&<>
+            <label htmlFor="second-position">Second object along the aisle <output>{secondY.toFixed(2)} m</output></label>
+            <input id="second-position" type="range" min=".55" max="1.95" step=".05" value={secondY} onChange={e=>setSecondY(+e.target.value)}/>
+            <label htmlFor="crossing">Across the aisle <output>{offset===0?'Center':Math.abs(Math.round(offset*100))+' cm '+(offset<0?'left':'right')}</output></label>
+            <input id="crossing" type="range" min="-.40" max=".40" step=".01" value={offset} onChange={e=>setOffset(+e.target.value)}/>
+          </>}
+          <details className="vision-third fold">
+            <summary>Third object{third?' · '+propNames[third]:''}</summary>
+            <label htmlFor="third-prop">Object in the aisle</label>
+            <ReuiSelect id="third-prop" value={third} disabled={!ready} onChange={e=>void choose(e.target.value,undefined,2)}>
+              <option value="">None</option>
+              {options}
+            </ReuiSelect>
+            {third&&<>
+              <label htmlFor="third-position">Third object along the aisle <output>{thirdY.toFixed(2)} m</output></label>
+              <input id="third-position" type="range" min=".55" max="1.95" step=".05" value={thirdY} onChange={e=>setThirdY(+e.target.value)}/>
+              <label htmlFor="third-crossing">Third object across the aisle <output>{thirdX===0?'Center':Math.abs(Math.round(thirdX*100))+' cm '+(thirdX<0?'left':'right')}</output></label>
+              <input id="third-crossing" type="range" min="-.40" max=".40" step=".01" value={thirdX} onChange={e=>setThirdX(+e.target.value)}/>
+              <button type="button" disabled={!ready} onClick={()=>void choose('',undefined,2)}>Remove third object</button>
+            </>}
+          </details>
+        </fieldset>
+        <div className="section ruled"><h2>Along the aisle</h2><dl className="facts">{[['Robot',result?.robotXY[1]],['Object',result?.estimate?.[1]],['Stop at',result?.goalY]].map(([label,v])=>
+          <div key={label}><dt>{label}</dt><dd>{typeof v==='number'?v.toFixed(2)+' m':'—'}</dd></div>)}</dl>
+        <small>Positions use the scan’s estimated scale. Camera images stay on this Mac. Floor targets only.</small></div>
+      </div></div>
     </div>
-  </main>;
+  </Shell>;
 }

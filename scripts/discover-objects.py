@@ -283,7 +283,7 @@ def apply(args):
                 if det.get('confidence', 1) < args.min_confidence or det['label'] not in SIZES: continue
                 px, py = box['x'] + det['x'], box['y'] + det['y']
                 # After a click that misses the splat the button stays in picking mode with a different label.
-                page.get_by_role('button', name=re.compile('Select object in scan|Click an object in the scan')).click(); time.sleep(0.4)
+                page.get_by_role('button', name=re.compile('Select object in scan|Click an object in the scan|Pick again')).click(); time.sleep(0.4)
                 page.mouse.click(px, py); time.sleep(0.8)
                 if 'Adjust the selection box' not in status(page): print(f'view {v} {det["label"]}: no splat hit'); continue
                 try: pos = [float(page.get_by_label(f'Selection {a}').input_value()) for a in 'XYZ']
