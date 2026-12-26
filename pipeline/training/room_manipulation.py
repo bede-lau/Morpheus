@@ -155,7 +155,7 @@ class Place:
             ET.SubElement(body, "geom", geom)
 
     def actions(self):
-        """What can be asked here, and why the rest cannot. Doors are included: the robot walks up to each one."""
+        """What can be asked here, and why the rest cannot. Doors are included. The robot is put in front of each one; it does not walk there."""
         return [*_actions(self), *door_actions(self.record)]
 
     @property
@@ -322,14 +322,16 @@ def require(place, text):
 
 def named_door(record, text):
     """The door and the angle that “open the fridge door to 60 degrees” asks for, or None if the text is about something else."""
-    match = re.fullmatch(r"open (?:the )?([a-z][a-z -]*?)( to \d+(?:\.\d+)? degrees)?", " ".join(text.lower().strip().removesuffix(".").split()))
+    said, doors = " ".join(text.lower().strip().removesuffix(".").split()), record.get("doors", ())
+    match = re.fullmatch(r"open (?:the )?([a-z][a-z -]*?)( to \d+(?:\.\d+)? degrees)?", said)
+    if re.search(r"\bopen\b", said) and re.search(r"\band\b|\bthen\b|,", said) and not any(match and d["label"] == match[1] for d in doors):
+        raise NoDoor("door_alone", "Opening a door works only on its own for now. Ask for the other steps separately.")
     if match is None:
         return None
-    doors = record.get("doors", ())
     door = next((d for d in doors if d["label"] == match[1]), None)
     if door is None:
         known = ", ".join(d["label"] for d in doors)
-        raise NoDoor("no_door", f"There is no {match[1]} that can open in this room." + (f" You can name: {known}." if known else " Add a door in the Room builder first."))
+        raise NoDoor("no_door", f"There is no {match[1]} that can open in this room." + (f" You can name: {known}." if known else ""))
     return door, "Open the cupboard" + (match[2] or "")
 
 

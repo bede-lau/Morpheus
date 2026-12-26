@@ -272,3 +272,10 @@ def test_a_door_run_can_be_recorded():
     data = b.reset()[0]
     frame = room_manipulation.replay([b.frame(data, 0, 1, "control", 0.)], place, room_manipulation.workplace(record).area)[0]
     assert frame["objects"] == [] and frame["door"]
+
+
+@pytest.mark.parametrize("text", ["Open the fridge door and put the mug on the book", "Put the mug on the book, then open the fridge door"])
+def test_a_door_does_not_mix_with_other_steps(text):
+    """The counter and the door are two simulations; nothing done in one is there in the other."""
+    with pytest.raises(room_manipulation.NoDoor, match="only on its own"):
+        room_manipulation.named_door(furnished(), text)
