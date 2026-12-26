@@ -782,7 +782,9 @@ def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, re
                 require_grounded_wide(wide)
                 return selected("memory-wide")
             evidence.pop("confirmer")
-            if arbitrate_reference:
+            # A weak detector response is not a competing detection. For a
+            # strong language match reserve arbitration for a genuine veto.
+            if arbitrate_reference and (wide_conflict or not strong_language):
                 foreground = read_view("foreground",[c.foreground for c in candidates])
                 minimum_logit = np.log(STRONG_SCORE/(1-STRONG_SCORE))
                 credible = []
@@ -837,6 +839,9 @@ def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, re
             if any(c.context for c in candidates):
                 views.append(read_view("tight",[c.crop for c in candidates]))
                 require_unique(views[-1],"tight")
+            if arbitrate_reference:
+                views.append(read_view("foreground",[c.foreground for c in candidates]))
+                require_unique(views[-1],"foreground")
             for values in views:
                 top = float(np.max(values))
                 if top>=.01 and top-values[best]>=.005 and top>4*values[best]:
