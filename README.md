@@ -229,9 +229,9 @@ uv pip install --python pipeline/.venv/bin/python -r requirements.txt
 ```
 
 ```sh
-npm run dev                                             # http://127.0.0.1:5174
+npm run dev                                             # http://127.0.0.1:5174, also starts the object service
 pipeline/.venv/bin/python -m pipeline.server            # :8000  environments · tasks · MuJoCo
-pipeline/.venv/bin/python -m pipeline.object_server     # :8001  SimReady objects · Decisions
+pipeline/.venv/bin/python -m pipeline.object_server     # :8001  SimReady objects · Decisions (only if npm run dev is not running)
 ```
 
 | URL | What |
