@@ -149,9 +149,9 @@ def _clean(text):
     if not isinstance(text,str) or not 0<len(text.strip())<=MAX_TEXT:
         _no("not_understood")
     text = text.replace("\u2019","'").lower()
-    if not re.fullmatch(r"[a-z ,.;:!'\n-]+",text):
+    if not re.fullmatch(r"[a-z ,.;:!?'\n-]+",text):
         _no("not_understood")
-    text = " ".join(text.replace("'","").replace(":",",").replace("!",".").split())
+    text = " ".join(text.replace("'","").replace(":",",").replace("!",".").replace("?",".").split())
     words = set(_WORDS.findall(text))
     if words&_CONDITION:
         _no("unsupported_condition")
@@ -382,5 +382,4 @@ def validate(proposal, text):
             if not isinstance(name,str) or _name(name)!=name or not re.search(rf"\b{re.escape(name)}\b",spoken):
                 _no("not_understood")
         steps.append(step)
-    plan = _check(steps)
-    return plan
+    return _check(steps)
