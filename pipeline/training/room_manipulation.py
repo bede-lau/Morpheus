@@ -283,7 +283,11 @@ def _actions(place):
             room = None if any(_free(place, spot, radius, (o["ident"],)) for spot in spots) else ("no_space", f"There is no free space beside the {other}.")
             add("beside", name, f"Put the {name} beside the {other}", held or unseen or room, reference=other)
     for o in place.area.fixed:
-        add("lift", o.name, f"Pick up the {o.name}", ("out_of_reach", f"The {o.name} is out of reach of the robot."))
+        far = "out_of_reach", f"The {o.name} is out of reach of the robot."
+        add("lift", o.name, f"Pick up the {o.name}", far)
+        for r in place.items:
+            for action in ("on", "beside"):
+                add(action, r["category"], f"Put the {r['category']} {action} the {o.name}", _hold_problem(place, r) or far, reference=o.name)
     return rows
 
 
