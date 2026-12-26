@@ -103,14 +103,17 @@ class ScanRoom(Room):
         out = []
         for o in self.objects:
             if o.shape == "cylinder" and abs(o.dimensions[0] - o.dimensions[1]) > 1e-6:
-                points = room_physics.prism(o.dimensions)
-                n = len(points) // 2
-                low, high, turn = np.arange(n), np.arange(n) + n, np.roll(np.arange(n), -1)
-                fan = np.arange(1, n - 1)
-                faces = np.concatenate([np.stack([low, turn, high], -1), np.stack([turn, turn + n, high], -1), np.stack([fan * 0, fan + 1, fan], -1),
-                                        np.stack([fan * 0 + n, fan + n, fan + n + 1], -1)])
-                out.append((model.body(o.name).id, points[faces], np.array(self.palette[o.name], np.uint8)))
+                out.append((model.body(o.name).id, prism_triangles(o.dimensions), np.array(self.palette[o.name], np.uint8)))
         return tuple(out)
+
+
+def prism_triangles(dimensions):
+    points = room_physics.prism(dimensions)
+    n = len(points) // 2
+    low, high, turn = np.arange(n), np.arange(n) + n, np.roll(np.arange(n), -1)
+    fan = np.arange(1, n - 1)
+    return points[np.concatenate([np.stack([low, turn, high], -1), np.stack([turn, turn + n, high], -1), np.stack([fan * 0, fan + 1, fan], -1),
+                                  np.stack([fan * 0 + n, fan + n, fan + n + 1], -1)])]
 
 
 def _yaw(quaternion):

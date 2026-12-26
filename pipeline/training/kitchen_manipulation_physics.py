@@ -36,7 +36,9 @@ STATIONS = {"kitchen":Station("kitchen"),
 
 
 def station(variation):
-    return STATIONS[variation.get("station","kitchen")]
+    """A built-in station by name, or a measured room, which brings its own shapes (``room_manipulation.Place``)."""
+    place = variation.get("station","kitchen")
+    return STATIONS[place] if isinstance(place,str) else place
 GRIP = .053
 WRIST = "semantic_wrist_yaw"
 HEIGHT = .08
@@ -76,12 +78,17 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
     world, actuators = ET.SubElement(root, "worldbody"), ET.SubElement(root, "actuator")
     ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
     place = station(variation)
+    measured = hasattr(place,"add_to")
     if cupboard and place.name!="kitchen":
         raise ValueError("The cupboard is only modelled in the kitchen.")
-    look = {} if place.rgba is None else dict(rgba=place.rgba)
-    if place.friction!=.9:
-        look["friction"] = _vec((place.friction*friction_scale,.008,.001))
-    _box(world, "manip_counter", (.72,.53,1.42,1.13), place.counter-.035, place.counter, **look)
+    if measured:
+        place.add_to(root,world)
+        place.add_items(root,world,variation["semantic_objects"])
+    else:
+        look = {} if place.rgba is None else dict(rgba=place.rgba)
+        if place.friction!=.9:
+            look["friction"] = _vec((place.friction*friction_scale,.008,.001))
+        _box(world, "manip_counter", (.72,.53,1.42,1.13), place.counter-.035, place.counter, **look)
     if cupboard:
         hinge = variation["hinge"]
         side = 1 if hinge["side"]=="left" else -1
@@ -105,7 +112,7 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
         _geom(door,"cupboard_handle","sphere",(.073,side*(width-.055),hinge["handle_height"]-SHELF-.01),
               (.025,),mass=".028",friction=_vec((1.5*friction_scale,.01,.001)),rgba=".30 .32 .34 1")
     mesh_assets = None
-    for i,prop in enumerate(variation.get("semantic_objects",())):
+    for i,prop in enumerate(() if measured else variation.get("semantic_objects",())):
         scale = prop["scale"]
         body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],place.counter+.0003)),
                              euler=_vec((0,0,prop["yaw"])))
@@ -157,7 +164,7 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
         _geom(finger,f"{side}_pad","box",(-.011,0,0),(.043,.010,.014),
               mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA))
     model = mj.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
-    if model.neq or model.nmocap or model.nmesh != sum(
+    if model.neq or model.nmocap or not measured and model.nmesh != sum(
             "local_mesh" in prop for prop in variation.get("semantic_objects",())):
         raise ValueError("Expected actuator-only dynamics and validated local collision hulls")
     return model
@@ -183,6 +190,10 @@ class ManipulationBench:
             from .semantic_assets import visual
             visuals = []
             for body,prop in zip(self.props,variation["semantic_objects"]):
+                if "triangles" in prop:         # a measured object brings its own look, in metres
+                    if prop["triangles"] is not None:
+                        visuals.append((body,prop["triangles"],prop["colours"]))
+                    continue
                 if "asset" not in prop:
                     continue
                 if "local_mesh" in prop:
@@ -191,6 +202,11 @@ class ManipulationBench:
                     triangles,colors,_,_ = visual(prop["asset"])
                 visuals.append((body,triangles*prop["scale"]*prop["asset_scale"],colors))
             self.visuals = tuple(visuals)
+        place = station(variation)
+        measured = hasattr(place,"add_to")
+        self.supports = {m.geom(n).id for n in (place.geoms[0] if measured else ("manip_counter",))}
+        self.fixtures = {m.geom(n).id for n in place.geoms[1]} if measured else set()
+        self.stance = place.stance if measured else _STANCE
         self.selected = None
         self.obj = m.geom("manip_object").id if self.lift and not self.props else None
         self.jaws = tuple(m.geom(f"{side}_pad").id for side in ("left","right"))
@@ -208,7 +224,7 @@ class ManipulationBench:
         self.ctrl = np.array([m.actuator(n).id for n in names])
 
     def signals(self, target):
-        return (*np.subtract(target[:3],(*BASE,ROOT_Z)),target[3],target[3],*_STANCE,*target[4:])
+        return (*np.subtract(target[:3],(*BASE,ROOT_Z)),target[3],target[3],*self.stance,*target[4:])
 
     def control_steps(self, ticks):
         return max(1,round(ticks*DT/self.dt))
@@ -252,7 +268,10 @@ class ManipulationBench:
             objects = []
             for j,(body,prop) in enumerate(zip(self.props,self.variation["semantic_objects"])):
                 item = dict(name=f"prop_{j}",pos=d.xpos[body].tolist(),quat=d.xquat[body].tolist())
-                if "asset" in prop:
+                if "dimensions" in prop:
+                    item.update(type=prop["shape"],size=[v/2 for v in prop["dimensions"]],dimensions=list(prop["dimensions"]),
+                                rgba=list(prop["rgba"]),id=prop["ident"],asset=prop["asset"],label=prop["category"])
+                elif "asset" in prop:
                     item.update(asset=prop["asset"],asset_origin=prop["asset_origin"],
                                 asset_scale=prop["scale"]*prop["asset_scale"])
                     if "asset_revision" in prop:

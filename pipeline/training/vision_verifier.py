@@ -56,7 +56,8 @@ class CameraRun:
         # A calibrated scan brings its own backdrop, object colours and reach.
         scan_room = room if hasattr(room,"work_volume") else None
         if scan_room is not None:
-            self.sensor = HeadCamera(model,visuals=(*visuals,*scan_room.visuals(model)),pose=pose,scan=scan_room.scan)
+            self.sensor = HeadCamera(model,visuals=(*visuals,*scan_room.visuals(model)),pose=pose,scan=scan_room.scan,
+                                     manipulating=scene=="manipulation",work_volume=scan_room.work_volume)
         self.calibration = dict(calibration(pose=pose),work_volume=WORK_VOLUMES[scene] if scan_room is None else scan_room.work_volume)
         if scan_room is not None:
             self.calibration["palette"] = scan_room.palette
