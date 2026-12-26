@@ -2,10 +2,39 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from pipeline.training import semantic_lift as lift, semantic_model, semantic_owl
+from pipeline.training.semantic_pinch import depth_pinch
 from pipeline.training.vision_perception import Estimate
 from pipeline.training.vision_policy import Command, Observation
+
+
+def narrow_cloud():
+    return np.array(np.meshgrid(np.linspace(-.06, .06, 31), np.linspace(-.008, .008, 9),
+                                np.linspace(.01, .05, 7))).reshape(3, -1).T
+
+
+@settings(max_examples=20, deadline=None)
+@given(angle=st.floats(-np.pi, np.pi), support=st.floats(-.3, .1))
+def test_narrow_grasp_tracks_surface_orientation_and_support(angle, support):
+    cloud = narrow_cloud()
+    axis = np.array([np.cos(angle), np.sin(angle)])
+    center = np.array([.61, -.04])
+    cloud[:, :2] = cloud[:, :2] @ [axis, [-axis[1], axis[0]]] + center
+    cloud[:, 2] += support
+    x, y, z, yaw = depth_pinch(cloud, support)
+    heading = np.array([np.cos(yaw), np.sin(yaw)])
+    assert abs(heading @ axis) == pytest.approx(1)
+    np.testing.assert_allclose([x, y] + .011 * heading, center, atol=1e-8)
+    assert z == pytest.approx(support + .017)
+
+
+def test_narrow_grasp_rejects_missing_edges_or_unsupported_contact():
+    cloud = narrow_cloud()
+    for invalid in (cloud[:20], cloud * [1, 0, 1], cloud[abs(cloud[:, 0]) > .021],
+                    cloud + [0, 0, .07], cloud[cloud[:, 1] > .001]):
+        assert depth_pinch(invalid, 0.) is None
 
 
 @pytest.mark.parametrize("stop", [None, "budget", "blind", "grip_only", "frozen"])

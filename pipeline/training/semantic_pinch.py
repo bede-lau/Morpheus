@@ -4,6 +4,30 @@ import math
 import numpy as np
 
 
+def _slender_pinch(points, support, axes):
+    """Center the pads on a narrow silhouette when no single depth slice spans it."""
+    projected = points[:, :2] @ axes
+    low, middle, high = np.quantile(projected, (.04, .50, .96), axis=0)
+    width, length = high - low
+    # A thin side view may be wide enough for an antipodal grasp (14 mm)
+    # without a single 18 mm slice. Require a well-determined long axis.
+    if not .014 <= width < .018 or length < 4 * width:
+        return None
+    across, along = (projected - middle).T
+    # The central contact region needs both edges in projection and actual
+    # depth returns within reach of the lower pads. Do not bridge a gap.
+    central = np.abs(along) <= .011
+    z = support + .017
+    if (np.count_nonzero(central & (np.abs(points[:, 2] - z) <= .014)) < 5
+            or min(np.count_nonzero(central & (sign * across >= width / 4))
+                   for sign in (-1, 1)) < 5):
+        return None
+    yaw = math.remainder(math.atan2(axes[1, 1], axes[0, 1]), math.pi)
+    # The pad center is 11 mm forward of the wrist pivot.
+    pivot = axes @ middle - .011 * np.array((math.cos(yaw), math.sin(yaw)))
+    return (*map(float, pivot), float(z), float(yaw))
+
+
 def depth_pinch(points, support):
     points = np.asarray(points)
     if (points.ndim != 2 or points.shape[1] != 3 or len(points) < 24
@@ -54,4 +78,4 @@ def depth_pinch(points, support):
                 score = ((far - near) - .4 * abs(contact - depth) - .4 * abs(lateral)
                          - .05 * palm.sum() / band.sum() - .004 * abs(math.sin(yaw)))
                 sites.append((score, (*map(float, midpoint), float(z), float(yaw))))
-    return max(sites)[1] if sites else None
+    return max(sites)[1] if sites else _slender_pinch(points, support, axes)
