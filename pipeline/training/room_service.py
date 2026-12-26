@@ -13,7 +13,7 @@ import threading
 import time
 
 from .. import calibrated_room as rooms, room_physics, room_scan
-from . import scan_room
+from . import room_manipulation, scan_room
 
 IDENT = re.compile(r"room-[0-9a-f]{12}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -205,11 +205,11 @@ class RoomStore:
                 elif seen["status"] == "uneven":
                     report["warnings"].append(f"The solid shapes are about {seen['medianDepthErrorM'] * 100:.0f} cm away from the scan.")
                 area = dict(cell=list(room.cell), surface=list(room.surface), height=room.height, objects=[o.name for o in room.objects],
-                            outOfReach=[o.name for o in room.fixed], examples=scan_room.examples(room))
+                            outOfReach=[o.name for o in room.fixed], examples=scan_room.examples(room), actions=room_manipulation.workplace(record, area=room).actions())
                 if room.fixed:
                     report["warnings"].append("Out of the robot's reach here, and fixed in place: " + ", ".join(o.name for o in room.fixed) + ".")
-                if not area["examples"]:
-                    problems.append(dict(code="no_workspace", message="No object can be pushed anywhere from here.", fix="Leave at least 10 cm free beside an object."))
+                if not area["examples"] and not any(a["ready"] for a in area["actions"]):
+                    problems.append(dict(code="no_workspace", message="There is nothing the robot can do from here.", fix="Leave at least 10 cm free beside an object."))
             except scan_room.NoWorkArea as exc:
                 problems.append(dict(code="no_workspace", message=str(exc), fix="Move an object, or correct the shapes in the Room builder."))
             except FileNotFoundError:
