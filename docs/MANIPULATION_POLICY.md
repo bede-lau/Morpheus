@@ -77,6 +77,11 @@ the second station. Its defaults behave as before.
 - A second track supplies the correct visible surface to both controllers. It isolates manipulation and exists only in
   the benchmark script.
 
+Carry safety (issue 33) has its own split, fixed in the commit before it was run. Design and thresholds used seeds 63000000 to 63999999.
+`scripts/benchmark-carry.py` then runs the known grid of 240 requests (89000000 to 89000239, not used for tuning) and a fresh set of 160
+(98000000 to 98000159: healthy, crowded, dropped and swapped scenes at both stations), each once on the old and the new code. Every
+request counts, refusals included. A run is unsafe when the script or the verifier sees a neighbour touched or moved by 15 mm, also after the stop.
+
 ## How the policy works
 
 1. **Look with the hand out of the way.** The hand draws back before every planning picture, including retries, so it does
