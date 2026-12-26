@@ -208,11 +208,12 @@ def replacement_bundle(body):
         ET.SubElement(node,'geom',type='mesh',mesh=ident,rgba='.82 .82 .78 1')
         source = CACHE/'source'/entry['id']
         license_files = list((source/'.metadata').glob('*LICENSE*'))
-        if not license_files and entry.get('attribution')!='Morpheus':     # ours are CC0 and named in CREDITS.txt
-            license_files = [ROOT/'licenses'/'NVIDIA-SimReady-LICENSE.txt']
+        if not license_files:
+            ours = entry.get('attribution')=='Morpheus'
+            license_files = [ROOT/'licenses'/('MORPHEUS-MODELS-LICENSE.txt' if ours else 'NVIDIA-SimReady-LICENSE.txt')]
         for license_file in license_files:
             if not license_file.is_file(): raise ValueError('Asset license file is missing')
-            if license_file.name == 'NVIDIA-SimReady-LICENSE.txt':
+            if license_file.parent == ROOT/'licenses':
                 files[f'credits/{entry["id"]}/LICENSE.txt'] = license_file.read_bytes()
                 continue
             files[f'credits/{entry["id"]}/{license_file.name}'] = license_file.read_bytes()
