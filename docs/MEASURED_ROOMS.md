@@ -18,7 +18,7 @@ Teach a robot in your own scan, at its real size. Simulation only: nothing here 
 | "Open the fridge door" | A door in the room record, at most 60 cm wide, with its handle 0.72 to 1.20 m high and room for the robot to stand |
 | "Push the tea box 10 cm to the left" | Free space. Plain shapes work too, because the camera follows their colour. Pushes over 10 cm fail more often |
 
-Discover suggests only what the room allows and lists the reason for everything else. An object without a model is a plain coloured shape: the camera sees it but cannot tell what it is. The robot bends its knees in front of a low table.
+Discover suggests only what the room allows and lists the reason for everything else. An object without a model is a plain coloured shape: the camera sees it but cannot tell what it is. The robot bends its knees in front of a low table. Its hand starts in front of the surface's edge, so that it hides nothing on the surface from the camera.
 
 The robot, the camera, the policies, the checks and their thresholds are the same as in the demo kitchen. If the hand hits something fixed, the run stops counting (`fixture_contact`).
 
