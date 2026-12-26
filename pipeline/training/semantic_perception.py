@@ -5,7 +5,7 @@ import re
 
 import numpy as np
 
-from . import semantic_competition, semantic_owl, semantic_relief
+from . import semantic_competition, semantic_owl, semantic_ranking, semantic_relief
 from .semantic_request import descriptive_base, parts
 from .vision_perception import Estimate, MAX_COAST
 
@@ -32,6 +32,8 @@ OWL_DISAGREEMENT_RATIO = 2.
 MEMORY_SIMILARITY = .80
 MEMORY_MARGIN = .025
 MEMORY_LANGUAGE_RATIO = np.exp(5.)
+SURE = .85              # calibrated confidence that also lets a thin or shallow surface be tracked
+SELECTOR = "calibrated"     # "cascade" is the earlier two-model selector, kept for paired comparisons
 
 
 class SelectionError(RuntimeError):
@@ -794,6 +796,8 @@ def select_visible(candidates, query, score, cache, *, confirm, embed=None, refe
 def _supports_shallow_lock(selection):
     if not selection or selection.get("status")!="selected":
         return False
+    if selection.get("method")=="calibrated":
+        return SURE<=selection.get("confidence",float("nan"))<=1.
     top,runner = (selection.get(key,float("nan")) for key in ("confidence","runner_up"))
     confirmer = selection.get("confirmer") or {}
     owl,margin = (confirmer.get(key,float("nan")) for key in ("confidence","margin"))
@@ -1037,23 +1041,31 @@ class SemanticTracker:
             return
         candidates = discover_candidates(rgb,depth,camera)
         try:
-            estimate,selection = select_visible(candidates,self.query,self.score,self.cache,
-                                                       confirm=self.confirm,embed=self.embed,reference=self.reference,
-                                                       supports_clause=self.supports_clause,
-                                                       primary_evidence=self.primary_evidence,
-                                                       competition=self.competition,depth_context=(depth,camera))
-            selected = next(c for c in candidates if c.estimate is estimate)
+            calibrated = self.competition is not None and SELECTOR=="calibrated"
+            if calibrated:
+                selected,selection = self._select_calibrated(candidates,rgb,depth,camera)
+                estimate = selected.estimate
+            else:
+                estimate,selection = select_visible(candidates,self.query,self.score,self.cache,
+                                                           confirm=self.confirm,embed=self.embed,reference=self.reference,
+                                                           supports_clause=self.supports_clause,
+                                                           primary_evidence=self.primary_evidence,
+                                                           competition=self.competition,depth_context=(depth,camera))
+                selected = next(c for c in candidates if c.estimate is estimate)
             if any(c is not selected and np.linalg.norm(
                     np.subtract(c.estimate.pos_base[:2],estimate.pos_base[:2]))<.035 for c in candidates):
                 raise SelectionError("Camera depth proposals are too close to isolate the requested object.",
                                      status="ambiguous",query=self.query,candidates=len(candidates))
             if self.supports_clause is not None:
                 bare = descriptive_base(self.query)
+                if bare is None and calibrated:
+                    plain = self.query.split(" with ",1)[0].split(" for ",1)[0]
+                    bare = None if plain==self.query else plain
                 if bare is not None and not self.supports_clause((selected.crop,*selected.context),self.query,bare):
                     raise SelectionError("The current camera views do not support the requested description.",
                                          **dict(selection,status="unsupported_description"))
             trusted = {}
-            direct = selection.get("memory") if self.reference is not None else None
+            direct = selection.get("memory") if self.reference is not None and not calibrated else None
             direct_check = None
             if self.verified_reference and selection.get("branch") in (
                     "memory-wide","memory-no-strong-owl-disagreement"):
@@ -1077,7 +1089,7 @@ class SemanticTracker:
                                          **dict(selection,status="ambiguous"))
                 trusted.clear()
                 selection["cross_skill_refuted"] = contradiction
-            if self.competition is not None:
+            if self.competition is not None and not calibrated:
                 if trusted:
                     relief = dict(ran=False,reason="verified_memory",valid_fraction=None)
                 else:
@@ -1110,6 +1122,17 @@ class SemanticTracker:
             self.estimates[LABEL] = estimate
         except SelectionError as exc:
             self.error = exc
+
+    def _select_calibrated(self, candidates, rgb, depth, camera):
+        selected,evidence = semantic_ranking.select(candidates,self.query,rgb,depth,camera,self.competition,
+                                                    reference=self.reference)
+        if selected is None:
+            raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
+        memory = evidence.get("memory")
+        if memory and memory["similarity"]-memory["margin"]>=MEMORY_SIMILARITY and memory["margin"]<=-MEMORY_MARGIN:
+            raise SelectionError("The saved skill's picture matches a different object in view.",
+                                 **dict(evidence,status="ambiguous"))
+        return selected,evidence
 
     def update(self, rgb, depth, time):
         prior = self.estimates[LABEL]

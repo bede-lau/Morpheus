@@ -349,7 +349,8 @@ def run(browser, args, mode):
             query = LANGUAGE_QUERIES[mode]
             assert job["kind"]=="semantic-lift" and job["recognition"]["query"]==query
             assert job["recognition"]["status"]=="selected"
-            assert (job["recognition"].get("confirmer",{}).get("status")=="selected"
+            assert (job["recognition"].get("method")=="calibrated"
+                    or job["recognition"].get("confirmer",{}).get("status")=="selected"
                     or job["recognition"].get("memory"))
             assert job["layout"]==("pantry" if mode=="kitchen-language-pantry" else "tabletop")
             assert job["recognition"]["candidates"]>=2, "No distractors were considered"

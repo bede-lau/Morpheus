@@ -36,6 +36,7 @@ export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refin
   grasp_transfer?:{executed?:boolean;success?:boolean}|null;
   recognition?:{query?:string;model?:string;status?:string;
     confidence?:number;margin?:number;candidates?:number;resolution?:number[];
+    method?:string;nearest_name?:string|null;copies?:number|null;
     confirmer?:{model:string;status:'selected'|'absent';confidence:number;runner_up:number;margin:number;view?:string};
     memory?:{similarity:number;runner_up:number;margin:number};
     cross_view_rival?:{prompt?:string}|null;
@@ -104,6 +105,10 @@ export function stoppedExplanation(match:NonNullable<Run['recognition']>):string
   }
   if(memory?.refuted!==true&&typeof label==='string'&&label)
     return `The camera saw a closer match for ‘${label}’ than for${target||' the requested object'}.`;
+  if(match.method==='calibrated'&&match.status==='absent')
+    return `The camera could not find${target||' the requested object'}.${match.nearest_name?` The closest object looks more like ‘${match.nearest_name}’.`:''} Try its everyday name, or move it into clear view.`;
+  if(match.method==='calibrated'&&match.status==='ambiguous'&&match.copies)
+    return `More than one object in view could be${target||' the requested object'}. Leave one in view, or ask for a detail that only one of them has.`;
   if(match.status==='absent')return `The camera could not find${target||' the requested object'}.`;
   if(match.status==='ambiguous')return 'The camera could not identify a single target.';
   if(match.status==='unsupported_description')
