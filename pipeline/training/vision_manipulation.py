@@ -372,7 +372,7 @@ def load_skill(path, task):
     return entry
 
 
-def save_skill(path, skill, held, *, check=None, control_counter=None):
+def save_skill(path, skill, held, *, check=None, control_counter=None, room=None):
     """Save only a verified lift or carry that passed every held start and passes once more from its saved form."""
     if not skill.get("success") or held["total"]<3 or held["passed"]!=held["total"]:
         raise ValueError("Only skills that pass every held start can be saved.")
@@ -382,7 +382,8 @@ def save_skill(path, skill, held, *, check=None, control_counter=None):
             entry[key] = skill[key]
     entry = json.loads(json.dumps(entry,allow_nan=False))
     replay = run(entry["task"],seed=entry["seed"],layout=entry["layout"],categories=entry["categories"],station=entry["station"],
-                 prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter)
+                 prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter,
+                 **(dict(room=room) if room is not None else {}))
     if not replay["success"]:
         raise ReplayFailed(_case(replay,None))
     path = Path(path)

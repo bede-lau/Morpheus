@@ -120,6 +120,19 @@ def scene_variation(goals, seed, object_seed=None, variation=None):
                                                  .955,1.12,"Handle height")))
 
 
+def _scene(goals, place, seed, object_seed=None, variation=None):
+    """The scene of one start. ``place`` is a door of a measured room, whose own sizes count; None is the kitchen cupboard."""
+    if place is None:
+        return scene_variation(goals,seed,object_seed,variation)
+    if goals!=[g for g in goals if g["type"]=="open"]:
+        raise ValueError("At a door of your own room the robot can only open it.")
+    return place.variation(seed)
+
+
+def _saved_scene(scene):
+    return {k:v for k,v in scene.items() if k!="station"}
+
+
 def _mirror(bench):
     return -1 if bench.open_goal is not None and bench.variation["hinge"]["side"]=="right" else 1
 
@@ -438,14 +451,15 @@ def _discover_plan(bench,seed,budget,check,clock,progress,warm,record):
 
 def discover(task, *, seed=0, variation=None, object_seed=None, budget=DEFAULT_BUDGET,
              check=None, clock=time.thread_time, progress=None, warm=None, physics=None, record=True,
-             observation="camera", frame_hook=None):
+             observation="camera", frame_hook=None, place=None):
     goals,text_seed = parse_task(task) or (None,None)
     if (goals is None or type(budget) is not int or not 1<=budget<=DEFAULT_BUDGET
             or observation not in ("camera","state") or frame_hook is not None and observation!="camera"):
         raise ValueError("Expected a manipulation task and a bounded trial budget")
     object_seed = text_seed if object_seed is None else object_seed
-    scene = scene_variation(goals,seed,object_seed,variation)
+    scene = _scene(goals,place,None if place is not None else seed,object_seed,variation)
     bench = ManipulationBench(goals,scene,**(physics or {}))
+    scene = _saved_scene(scene)
     try:
         if observation=="camera" or frame_hook is not None:
             plan,result,trials,steps = _camera_search(bench,budget=budget,check=check,clock=clock,
@@ -500,14 +514,17 @@ def _verify(skill):
 
 
 def evaluate(skill, *, seed=None, object_seed=None, variation=None, allow_replan=False,
-             record=False, check=None, clock=time.thread_time, physics=None, frame_hook=None, phase="reuse"):
+             record=False, check=None, clock=time.thread_time, physics=None, frame_hook=None, phase="reuse", place=None):
     """Evaluate frozen observation-relative controls by default; optionally search again."""
     goals,_ = _verify(skill)
-    if seed is None and variation is None and object_seed is None:
+    if place is not None:
+        scene = _scene(goals,place,seed)
+    elif seed is None and variation is None and object_seed is None:
         scene = scene_variation(goals,skill["seed"],skill["object_seed"],skill["variation"])
     else:
         scene = scene_variation(goals,skill["seed"] if seed is None else seed,object_seed,variation)
     bench = ManipulationBench(goals,scene,**(physics or {}))
+    scene = _saved_scene(scene)
     if skill["provenance"].get("observation")=="camera":
         frozen,_ = _camera_trial(bench,skill["segments"],phase=phase,record=record,check=check,frame_hook=frame_hook)
         if frozen["success"] or frozen["perception"]["blind"] or not allow_replan:
@@ -528,7 +545,7 @@ def evaluate(skill, *, seed=None, object_seed=None, variation=None, allow_replan
         return dict(frozen,success=False,mode="replanned",variation=scene,frames=[])
 
 
-def revalidate(skill, *, seed=907, starts=3, check=None, clock=time.thread_time, physics=None, record=False):
+def revalidate(skill, *, seed=907, starts=3, check=None, clock=time.thread_time, physics=None, record=False, place=None):
     if type(starts) is not int or not 1<=starts<=8:
         raise ValueError("Revalidation supports one to eight starts")
     seeds = _rng("held-out-manipulation",seed).integers(0,2**32,size=starts)
@@ -536,7 +553,7 @@ def revalidate(skill, *, seed=907, starts=3, check=None, clock=time.thread_time,
     for value in seeds:
         poll(check)
         case = evaluate(skill,seed=int(value),check=check,clock=clock,physics=physics,allow_replan=True,
-                        record=record,phase="validate")
+                        record=record,phase="validate",place=place)
         summary = {k:case[k] for k in ("variation","success","mode")}
         if record and any(goal["type"]=="lift" for goal in skill["goals"]):
             summary.update(lift_hold_s=case["lift_hold"],lift_replay_span_s=lift_replay_span(case["frames"]))
@@ -564,14 +581,15 @@ def _library(path):
     return entries
 
 
-def load_skill(path, task, *, observation="camera"):
+def load_skill(path, task, *, observation="camera", place=None):
     skill = _library(Path(path)).get(_key(task))
     if skill is not None:
         try:
             _verify(skill)
             if skill["provenance"].get("observation","state")!=observation:
                 return None
-            scene_variation(skill["goals"],skill.get("seed"),skill.get("object_seed"),skill.get("variation"))
+            if place is None:
+                scene_variation(skill["goals"],skill.get("seed"),skill.get("object_seed"),skill.get("variation"))
             if _key(skill["task"])!=_key(task):
                 return None
         except ValueError:
@@ -579,8 +597,8 @@ def load_skill(path, task, *, observation="camera"):
     return skill
 
 
-def save_skill(path, skill, *, check=None):
-    if not evaluate(skill,check=check)["success"]:
+def save_skill(path, skill, *, check=None, place=None):
+    if not evaluate(skill,check=check,place=place)["success"]:
         raise ValueError("Manipulation skill failed re-simulation")
     path = Path(path)
     entries = _library(path)

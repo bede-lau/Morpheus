@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
 import math
 import os
+import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -237,6 +238,19 @@ def _actions(place):
     for o in place.area.fixed:
         add("lift", o.name, f"Pick up the {o.name}", ("out_of_reach", f"The {o.name} is out of reach of the robot."))
     return rows
+
+
+def named_door(record, text):
+    """The door and the angle that “open the fridge door to 60 degrees” asks for, or None if the text is about something else."""
+    match = re.fullmatch(r"open (?:the )?([a-z][a-z -]*?)( to \d+(?:\.\d+)? degrees)?", " ".join(text.lower().strip().removesuffix(".").split()))
+    if match is None:
+        return None
+    doors = record.get("doors", ())
+    door = next((d for d in doors if d["label"] == match[1]), None)
+    if door is None:
+        known = ", ".join(d["label"] for d in doors)
+        raise NoDoor("no_door", f"There is no {match[1]} that can open in this room." + (f" You can name: {known}." if known else " Add a door in the Room builder first."))
+    return door, "Open the cupboard" + (match[2] or "")
 
 
 def door_actions(record):
