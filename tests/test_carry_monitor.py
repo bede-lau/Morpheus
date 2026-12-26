@@ -56,6 +56,7 @@ class Bench:
         self.others = [((.6,.2,-.15),(.03,.03,.03),GREEN)]
         self.offset,self.color = np.zeros(3),RED
         self.there = True
+        self.intruder = None        # (offset, color) of another block of the same size
         self.turned = 0.            # share of the block that shows its other, green side
         rgb,depth = draw((.3,-.2,.1),0.,others=[*self.others,(self.start,self.block,RED)])
         self.monitor = C.CarryMonitor(G1)
@@ -71,7 +72,8 @@ class Bench:
         now = Setpoint(tuple(self.tool),0.,self.jaw)
         self.t += .05
         at,_,grip = C.hand_pose((before,now))
-        rgb,depth = draw(at,grip,held=((-.011,0.,0.)+self.offset,self.block,self.color) if self.jaw and self.there else None,others=self.others)
+        rgb,depth = draw(at,grip,held=((-.011,0.,0.)+self.offset,self.block,self.color) if self.jaw and self.there else None,
+                         others=[*self.others,*([(at+(-.011,0.,0.)+self.intruder[0],self.block,self.intruder[1])] if self.intruder else [])])
         side = np.argwhere((rgb==RED).all(axis=-1))
         rgb[tuple(side[np.argsort(side[:,1])][:round(self.turned*len(side))].T)] = GREEN
         return self.monitor.observe(PolicyInput(self.t,rgb,depth,CAMERA,(before,now),None))
@@ -172,14 +174,27 @@ class MonitorTests(unittest.TestCase):
         self.assertIsNone(bench.frame(Bench.start+(0.,0.,.015)))
         self.assertIsNone(bench.monitor.record.armed_t)
 
-    def test_another_side_that_comes_into_view_little_by_little_is_the_same_object(self):
-        bench = Bench()
-        self.assertIsNone(bench.carry())
-        for bench.turned in np.linspace(0.,1.,11):
-            self.assertIsNone(bench.go(1),bench.turned)
-        self.assertLess(bench.monitor.record.least_alike,C.ALIKE)
-        bench.turned,bench.color = 0.,GREY      # and yet another object is still noticed at once
-        self.assertEqual(bench.go(1).code,"identity_conflict")
+    def test_a_slow_exchange_or_drift_onto_a_neighbour_is_noticed(self):
+        """The chosen object leaves the fingers little by little while another one takes its place."""
+        for way in ("pushed","sideways","looks"):
+            for pace in (.03,.06,.12,.25):
+                with self.subTest(way=way,pace=pace):
+                    bench = Bench()
+                    self.assertIsNone(bench.carry())
+                    found = None
+                    for i in range(1,41):
+                        done = min(1.,i*pace)
+                        if way=="looks":        # it comes to look like the other one without moving
+                            bench.turned = done
+                        else:
+                            aside = np.array((0.,0.,-.07) if way=="pushed" else (-.07,0.,0.))
+                            bench.offset,bench.intruder = aside*done,(-aside*(1-done),GREEN)
+                        found = bench.go(1)
+                        if found is not None:
+                            break
+                    self.assertIsNotNone(found)
+                    self.assertIn(found.code,C.LOST)
+                    self.assertLessEqual(i,round(1/pace)+2)
 
     def test_the_object_found_again_must_look_like_the_chosen_one(self):
         for color,code in ((RED,None),(GREEN,"identity_conflict")):

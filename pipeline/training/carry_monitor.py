@@ -29,7 +29,6 @@ CLEARER = .12           # how much better a shifted shape must match before it c
 SHIFTS = np.arange(-20,21)*.003
 UNSEEN_FRAMES = 2       # frames without evidence before the carry ends
 ALIKE = .20             # overlap of two color palettes that can still be the same object
-SAME = .60              # overlap with the last frame's palette when only the angle of view has changed
 PATCH = .02
 PATCH_GONE = .75
 LOST = {"carry_lost","carry_slipping","carry_unseen","identity_conflict","neighbour_moved"}
@@ -325,8 +324,7 @@ class CarryMonitor:
         past = 0. if self.reference is None else self._past(seen)
         gone = past>EMPTY and (share is None or share<LEFT)
         shown = count>=FEW and not gone
-        look = palette(colors) if count>=FEW else None
-        match = None if look is None else alike(self.identity,look)
+        match = alike(self.identity,palette(colors)) if count>=FEW else None
         record.trace.append((round(float(seen.t),3),count,round(slide,4),None if match is None else round(match,3),round(past,3)))
         del record.trace[:-40]
         measured = dict(share=share,past=past,slide_m=slide,sudden_m=sudden,alike=match,rise_m=rise)
@@ -339,9 +337,7 @@ class CarryMonitor:
             return self._stop("carry_unseen","The camera could no longer see the object in the hand, so the robot stopped. "
                               "Clear the view, check the hand, then ask again.",seen.t,**measured)
         self.missing = 0
-        # An object that turns or creeps shows new colors little by little. Another object shows them at once.
-        followed = self.reference is not None and share>=.5 and alike(self.look,look)>=SAME
-        if match<ALIKE and not followed:
+        if match<ALIKE:
             return self._stop("identity_conflict","What shows in the hand does not look like the object that was chosen. "
                               "Check the hand and the surface, then ask again.",seen.t,**measured)
         if self.reference is None:
@@ -350,7 +346,6 @@ class CarryMonitor:
         elif slide>=SLIDE or sudden>=SUDDEN:
             return self._stop("carry_slipping","The object was sliding out of the fingers, so the robot stopped. Take it from the hand or "
                               "clear the surface below, then ask again.",seen.t,**measured)
-        self.look = look
         record.last_seen_t = seen.t
         record.least_share = share if record.least_share is None else min(share,record.least_share)
         record.most_past = max(record.most_past,past)
