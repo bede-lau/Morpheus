@@ -30,6 +30,7 @@ MAX_TEXTURE_SIDE = 1024
 MAX_TEXTURES = 8
 MAX_NODES = 128
 MAX_SPLIT = 60_000
+PLAIN = 40              # of 255: smaller differences of colour do not count as a picture
 DENSITY = 450
 _ID = re.compile(r"local-[a-z]+(?:-[a-z]+)*")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -189,12 +190,18 @@ def _chunks(data, *, max_json=512*1024):
     return doc,memoryview(data)[end+8:end+8+byte_length]
 
 
-def _split(triangles, uv, finest):
-    """Halve long triangles, so that one colour each still shows the printed picture."""
+_SPOTS = np.array([(i,j,6-i-j) for i in range(7) for j in range(7-i)])/6.     # evenly over a triangle, corners included
+
+
+def _split(triangles, uv, finest, colour=None):
+    """Halve long triangles, so that one colour each still shows the printed picture. Those of one plain colour stay whole."""
     done = []
     while len(triangles):
         edges = np.linalg.norm(triangles-np.roll(triangles,-1,axis=1),axis=2)
         long = edges.max(axis=1)>finest
+        if colour is not None and long.any():
+            seen = colour(np.einsum("sc,tcd->tsd",_SPOTS,uv[long]).reshape(-1,2)).reshape(-1,len(_SPOTS),3).astype(int)
+            long[long] = np.ptp(seen,axis=1).max(axis=1)>PLAIN
         done.append((triangles[~long],uv[~long]))
         if not long.any() or sum(len(t) for t,_ in done)+2*long.sum()>MAX_SPLIT:
             done.append((triangles[long],uv[long]))
@@ -324,15 +331,16 @@ def _read_mesh(doc,payload, *, finest=None, max_vertices=MAX_VERTICES, max_trian
                         _invalid("GLB texture coordinates do not match vertices.")
                     transform = tex.get("extensions",{}).get("KHR_texture_transform",{})
                     corners = uv[faces]
-                    if finest is not None:
-                        tris[-1],corners = _split(tri,corners,finest)
-                    centers = corners.mean(axis=1,dtype=float)
-                    centers *= _vector(transform.get("scale",(1,1)),2)
+                    stretch = _vector(transform.get("scale",(1,1)),2)
                     angle = _vector([transform.get("rotation",0)],1)[0]
                     c,s = np.cos(angle),np.sin(angle)
-                    centers = centers@np.array(((c,s),(-s,c)))+_vector(transform.get("offset",(0,0)),2)
-                    xy = ((centers%1)*(image.shape[1],image.shape[0])).astype(int)
-                    rgb = image[xy[:,1],xy[:,0]]
+                    def look(at):
+                        at = (at*stretch)@np.array(((c,s),(-s,c)))+_vector(transform.get("offset",(0,0)),2)
+                        xy = ((at%1)*(image.shape[1],image.shape[0])).astype(int)
+                        return image[xy[:,1],xy[:,0]]
+                    if finest is not None:
+                        tris[-1],corners = _split(tri,corners,finest,look)
+                    rgb = look(corners.mean(axis=1,dtype=float))
                 else:
                     rgb = 255
                 colors.append(np.broadcast_to(rgb*factor,(len(tris[-1]),3)).astype(np.uint8))
