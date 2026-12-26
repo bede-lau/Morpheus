@@ -65,7 +65,7 @@ class Show {
     this.whiten();this.viewer.sourceRoot.visible=false;
     this.raf=requestAnimationFrame(this.frame);
   }
-  private whiten(){this.viewer.scene.background=new THREE.Color('#e7e5e0');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
+  private whiten(){this.viewer.scene.background=new THREE.Color('#e6e7e6');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
   log(text:string,tone:Log['tone']='dim'){const id=++this.logId,at=stamp(this.t);this.set(u=>({...u,logs:[...u.logs.slice(-160),{id,at,text,tone}]}))}
   async loadKitchen(){
     this.set(u=>({...u,stage:'loading',status:'Reading the saved room'}));

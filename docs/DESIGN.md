@@ -27,8 +27,8 @@ On phones the four steps and Home move to a bar at the bottom.
 
 Calm and warm, so the robot and its results stand out more than the controls.
 
-- **Colour**: warm off-white, white panels, near-black ink and one accent, a warm graphite. Graphite marks the main action, the current place and the chosen option. It has no hue on purpose: colour belongs to the logo and to results, where green, amber and red mean verified, uncertain and failed. Soft coral means "live".
-- **Simulation label**: a torn piece of graphite tape names every simulated view, and fine white corner marks frame it.
+- **Colour**: warm off-white, white panels, near-black ink and one accent, navy. Filled buttons, chosen options and the simulation label use a soft navy gradient (`--fill`); lines, links and small marks use flat navy (`--tape`). Green, amber and red are only for verified, uncertain and failed, so the accent must never look like one of them. Soft coral means "live".
+- **Simulation label**: a torn piece of navy tape names every simulated view, and fine white corner marks frame it.
 - **Type**: Familjen Grotesk for headings, Instrument Sans for everything else. Nothing smaller than 13 px. Sentence case.
 
 Tokens and shared styles are in `src/ui/theme.css`, the navigation in `src/ui/shell.tsx`, and shared parts in `src/ui/kit.tsx`. Use these before adding a page style. `src/ui/recent.ts` remembers runs opened in this browser.

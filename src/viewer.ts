@@ -21,7 +21,7 @@ export class RoomViewer {
   constructor(private host:HTMLElement,private hooks:Hooks,options:{crop?:boolean}={}){
     this.cropEnabled=options.crop??false;
     THREE.Object3D.DEFAULT_UP.set(0,0,1); this.camera.up.set(0,0,1);this.camera.position.set(8,-10,8);
-    this.scene.background=new THREE.Color('#e7e5e0');
+    this.scene.background=new THREE.Color('#e6e7e6');
     this.renderer=new THREE.WebGLRenderer({antialias:false});this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.localClippingEnabled=true;this.host.append(this.renderer.domElement);
     const spark=new SparkRenderer({renderer:this.renderer});this.scene.add(spark,this.sourceRoot,this.colliderRoot,this.measureRoot);

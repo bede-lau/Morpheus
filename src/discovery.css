@@ -5,7 +5,7 @@
 .discover-canvas{position:absolute;inset:0}
 .app .discover-stage .seg.push{box-shadow:var(--lift);background:#fff}
 .app .discover-stage .stage .seg button{box-shadow:none}
-.app .discover-stage .stage .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.app .discover-stage .stage .seg button[aria-pressed=true]{background:var(--fill);color:#fff}
 .app .float svg{vertical-align:-2px;margin-right:2px}
 .app .float .dot{margin-right:4px}
 .app small.float{font-size:13px;color:var(--ink)}
@@ -60,7 +60,7 @@
 .discover-feed canvas{image-rendering:pixelated}
 .discover-feed[data-visibility=blackout] img{filter:brightness(.55)}
 .discover-feed[data-visibility=occluded] img{filter:saturate(.75)}
-.discover-feed-note{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:5px;background:#1f1e1ce0;font-size:13px}
+.discover-feed-note{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:5px;background:#181c28e0;font-size:13px}
 .discover-feed figcaption{display:flex;flex-wrap:wrap;gap:3px 12px;padding:8px 12px;font-size:13px}
 .discover-feed figcaption:empty{display:none}
 .discover-action{font-weight:600}

@@ -38,7 +38,7 @@ function Scores({points,total}:{points:Point[];total:number}){
   return <div className="arm-scores">
     <div className="between"><strong>Practice placements</strong><span>{points.at(-1)?.placed} / {points.at(-1)?.trials}</span></div>
     <svg viewBox="0 0 320 78" role="img" aria-label="Placements across PPO updates on eight fixed starts">
-      {[6,38,70].map(y=><path key={y} d={'M5 '+y+'H315'} stroke="#e2dfd9"/>)}
+      {[6,38,70].map(y=><path key={y} d={'M5 '+y+'H315'} stroke="#dfe1e3"/>)}
       <polyline fill="none" stroke="var(--tape)" strokeWidth={2.5} strokeLinejoin="round"
         points={points.map(p=>[5+p.update/total*310,70-p.placed/p.trials*64].join(',')).join(' ')}/>
       {points.map(p=><circle key={p.update} cx={5+p.update/total*310} cy={70-p.placed/p.trials*64} r={2.3} fill="var(--tape)">
