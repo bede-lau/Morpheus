@@ -198,3 +198,36 @@ def test_replayed_frames_are_in_the_frame_the_browser_draws():
         assert drawn["name"] == o.name and np.allclose(drawn["pos"][:2], o.xy, atol=.002)
         assert drawn["pos"][2] == pytest.approx(where.area.height + o.half_height, abs=.002)
     assert frame["selected_object"] == where.area.objects[1].name
+
+
+@pytest.mark.parametrize("text,kind,controller", [("Pick up the mug", "semantic-lift", "vision"), ("Move the mug back", "semantic-lift", "vision"),
+                                                  ("Put the mug on the chopping board", "steps", "steps"), ("Put the mug beside the chopping board", "steps", "steps"),
+                                                  ("Open the fridge door", "manipulation", None), ("Push the mug 10 cm back", "push", None)])
+def test_discover_picks_the_way_from_the_words(tmp_path, monkeypatch, text, kind, controller):
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    import measured_room_actions
+    from pipeline.training.discovery_service import DiscoveryJobs
+    store, record = measured_room_actions.store_with("galley", tmp_path / "rooms")
+    assert store.check(record)["ready"], store.check(record)["problems"]
+    jobs, begun = DiscoveryJobs(tmp_path / "runs", rooms=store), []
+    monkeypatch.setattr(jobs, "_begin", lambda run, seed, scene, place=None: begun.append((run, scene, place)))
+    jobs.launch(record["id"], text, room_digest=record["digest"])
+    (run, scene, place), = begun
+    assert run["kind"] == kind and run.get("controller") == controller and run["room_revision"]["digest"] == record["digest"]
+    assert (place is None) == (kind == "push") and scene.name == record["id"]
+
+
+def test_discover_refuses_what_the_room_cannot_do_before_anything_starts(tmp_path):
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    import measured_room_actions
+    from pipeline.training.discovery_service import DiscoveryJobs, public_room
+    store, record = measured_room_actions.store_with("reading-room", tmp_path / "rooms")
+    jobs = DiscoveryJobs(tmp_path / "runs", rooms=store)
+    refused = [a for a in public_room(record["id"], store)["actions"] if not a["ready"]]
+    assert {a["action"] for a in refused} >= {"lift", "open"}
+    for action in refused:
+        with pytest.raises(ValueError) as problem:
+            jobs.launch(record["id"], action["text"], room_digest=record["digest"])
+        assert str(problem.value) == action["reason"]
