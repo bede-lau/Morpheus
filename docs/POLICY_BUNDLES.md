@@ -144,15 +144,17 @@ Result: 170 of 170 runs made, 0 errors.
 
 What this shows:
 
-- **Nothing passed while blocked:** 0 of 20,000 commands tried after 100 faults, and no actuator target changed. Every rollback left the robot
-  still, and every restarted receiver came back on version 2 with commands off.
+- **Nothing passed while blocked:** 0 of 20,000 commands tried after 100 faults, and no actuator target changed in the second
+  that this was tried. Every restarted receiver came back on version 2 with commands off, and refused a command sent right after the rollback.
 - **A fault takes time to notice.** A lost heartbeat let up to 31 more joint commands through (160 ms), a frozen camera up to 7 (40 ms).
-- **99 of 100 fault runs resumed.** In the other, on the G1, the hand already held something, so the operator script stopped as the runbook says.
+- **99 of 100 fault runs resumed.** In the other, on the G1, the fingers had already begun to close (`hand_not_empty`), so the
+  operator script stopped as the runbook says. It does not know whether anything was held.
 - **94 of 100 then picked the object up.** The other five misses, all on the G1, were in one scene with the camera moved 3 mm, where the G1 also missed
   without a fault. The receiver cannot see this kind of error: it compares calibration files, not the camera.
 - **A camera 30 ms late is refused.** The limit is 25 ms, so arming is never allowed.
-- Recovery runs from the fault to commands being on again, on a shared Mac with a scripted operator who needs no time to look or decide.
-  A person will take longer.
+- **Recovery** runs from the start of the restart to commands being on again: restart, rollback, connect, three fresh frames, checks and arming.
+  It leaves out noticing the fault and the second of blocked attempts. It was measured on a shared Mac with a scripted operator who needs no
+  time to look or decide. A person will take longer.
 
 Five scenes per robot are too few to compare success rates between conditions. Version 2 was made for this rehearsal by keeping half of
 the trained networks. The scene, promotion and checkpoint records were stand-ins, so this is not evidence about a promoted policy.
