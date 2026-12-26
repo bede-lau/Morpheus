@@ -21,7 +21,7 @@ export class RoomViewer {
   constructor(private host:HTMLElement,private hooks:Hooks,options:{crop?:boolean}={}){
     this.cropEnabled=options.crop??false;
     THREE.Object3D.DEFAULT_UP.set(0,0,1); this.camera.up.set(0,0,1);this.camera.position.set(8,-10,8);
-    this.scene.background=new THREE.Color('#e4e9e6');
+    this.scene.background=new THREE.Color('#e6e7e6');
     this.renderer=new THREE.WebGLRenderer({antialias:false});this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.localClippingEnabled=true;this.host.append(this.renderer.domElement);
     const spark=new SparkRenderer({renderer:this.renderer});this.scene.add(spark,this.sourceRoot,this.colliderRoot,this.measureRoot);
@@ -31,7 +31,7 @@ export class RoomViewer {
     this.helper=this.transform.getHelper();this.scene.add(this.helper);
     this.transform.addEventListener('dragging-changed',e=>{this.orbit.enabled=!e.value});
     this.transform.addEventListener('mouseUp',()=>{const o=this.transform.object;if(o&&this.selected)this.hooks.onChange(this.selected,o.position.toArray() as Vec3,o.scale.toArray() as Vec3,[o.quaternion.w,o.quaternion.x,o.quaternion.y,o.quaternion.z]);});
-    const grid=new THREE.GridHelper(30,60,0xaebfb8,0xcbd5cf);grid.rotation.x=Math.PI/2;grid.position.z=-.035;this.scene.add(grid);
+    const grid=new THREE.GridHelper(30,60,0xb5b6b4,0xcfd0cc);grid.rotation.x=Math.PI/2;grid.position.z=-.035;this.scene.add(grid);
     this.scene.add(new THREE.HemisphereLight(0xffffff,0x778a7c,2));const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(3,-5,10);this.scene.add(sun);
     this.renderer.domElement.addEventListener('pointerdown',e=>{this.down={x:e.clientX,y:e.clientY}});
     this.renderer.domElement.addEventListener('pointerup',this.onClick);
@@ -96,7 +96,10 @@ export class RoomViewer {
   getGeometryPoints(useMesh:boolean){return useMesh&&this.mesh?this.points:this.splat?this.sampleSplat(this.splat):this.points}
   visibleSplatHit(ray:THREE.Raycaster){return this.splat?ray.intersectObject(this.splat,false).find(hit=>!this.cutaway?.enabled||hit.point.z<=this.cutaway.height):undefined}
   interior(){if(!this.info||!this.splat)return;this.sourceRoot.updateMatrixWorld(true);const position=new THREE.Vector3(0,0,0).applyMatrix4(this.sourceRoot.matrixWorld),target=new THREE.Vector3(-1,0,1.5).applyMatrix4(this.sourceRoot.matrixWorld);this.camera.position.copy(position);this.orbit.target.copy(target);this.orbit.update()}
-  home(){let center:Vec3,size:Vec3;if(this.points.length){const b=computeBounds(this.points,.008);center=b.center;size=b.size}else if(this.boxes.size){this.colliderRoot.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(this.colliderRoot);center=b.getCenter(new THREE.Vector3()).toArray() as Vec3;size=b.getSize(new THREE.Vector3()).toArray() as Vec3}else return;const r=Math.max(...size,1);this.orbit.target.set(center[0],center[1],size[2]*.35);this.camera.position.copy(this.orbit.target).add(new THREE.Vector3(r*.78,-r*.98,r*.78));this.camera.near=.02;this.camera.far=Math.max(100,r*12);this.camera.updateProjectionMatrix();this.orbit.update()}
+  home(){let center:Vec3,size:Vec3;if(this.points.length){const b=computeBounds(this.points,.008);center=b.center;size=b.size}else if(this.boxes.size){this.colliderRoot.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(this.colliderRoot);center=b.getCenter(new THREE.Vector3()).toArray() as Vec3;size=b.getSize(new THREE.Vector3()).toArray() as Vec3}else return;
+    // Frame the trimmed room, not the loose splats around it.
+    if(this.cropEnabled&&this.points.length){const f=roomFootprintBounds(this.points);center=[(f.min[0]+f.max[0])/2,(f.min[1]+f.max[1])/2,center[2]];size=[f.max[0]-f.min[0],f.max[1]-f.min[1],size[2]]}
+    const r=Math.max(...size,1)*(this.cropEnabled?Math.max(.86,1.05/Math.max(.4,this.camera.aspect)):1);this.orbit.target.set(center[0],center[1],size[2]*.35);this.camera.position.copy(this.orbit.target).add(new THREE.Vector3(r*.78,-r*.98,r*.78));this.camera.near=.02;this.camera.far=Math.max(100,r*12);this.camera.updateProjectionMatrix();this.orbit.update()}
   top(){if(!this.points.length)return;const b=computeBounds(this.points);this.orbit.target.set(b.center[0],b.center[1],0);this.camera.position.set(b.center[0],b.center[1]-.01,Math.max(...b.size)*1.6);this.orbit.update()}
   setLayers(scan:boolean,mesh:boolean,colliders:boolean){if(this.splat)this.splat.visible=scan;if(this.mesh)this.mesh.visible=mesh;this.colliderRoot.visible=colliders;this.showColliders=colliders;if(!colliders)this.transform.detach();else if(this.selected)this.select(this.selected)}
   setBoxes(colliders:Collider[]){

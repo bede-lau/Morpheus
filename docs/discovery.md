@@ -8,7 +8,7 @@ the API. A file named `PaperCup.glb` is listed as **paper cup** with ID
 nouns/adjectives, letters, spaces, underscores or hyphens. Colliding normalized
 names and symlinks are not listed.
 
-In Discover Skills → Kitchen → **Choose mixed props**, add rows, choose the
+In Discover skills → Kitchen → **Choose the objects myself**, add rows, choose the
 local prop, and preview before discovery. Scenes accept up to 24 distinct IDs
 and are checked against available reachable counter space, object clearance,
 and the renderer's 160,000-triangle scene budget. Preview checks those limits but does not
@@ -170,9 +170,9 @@ arrangement with a toy car, lemon and tape roll. An HTTP semantic job can
 also specify `"layout":"pantry"`; omitting the field keeps the default
 tabletop scene.
 
-In Kitchen, enable **Choose mixed props** to choose three distinct catalogue
+In Kitchen, enable **Choose the objects myself** to choose three distinct catalogue
 props and a scene seed before writing a language lift request. **Preview
-first-person camera** shows the stationary 640×480 head-camera RGB and
+robot’s view** shows the stationary 640×480 head-camera RGB and
 colorized depth with a millimeter scale; changing
 the props, seed or layout requires a new preview. The prompt never changes the
 scene. Semantic skill lookup uses the normalized description, not the scene seed,

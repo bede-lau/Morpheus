@@ -59,7 +59,7 @@ Evidence is local under `.morpheus/training/browser/crossing/` in `final.log`, s
 
 ## Train in a splat
 
-1. Open [Train a robot](http://127.0.0.1:5197/?view=train&robot=g1) on this Mac. Choose **Import Gaussian splat**. Use one level of a room, with a visible floor and furniture captured from several sides.
+1. Open [Import a scan](http://127.0.0.1:5197/?view=train&room=custom&robot=g1) on this Mac and choose a Gaussian splat. Use one level of a room, with a visible floor and furniture captured from several sides.
 2. Check the top view. Green marks obstacles and amber marks missing evidence. Check the detected up direction and compare the start-to-goal distance against a measurement. Multiply metres per unit by the real distance divided by the displayed distance. Recheck the new suggested markers after calibration. A wrong scale can make impassable gaps look safe.
 3. Click **Start** or **Goal** and click the map, or focus the map and use the arrow keys. Add up to six named stops. Confirm the scale and orientation, then select **Use this room**. Review **Physics** next to **Original scan** before running. Rescan missing floor or cropped hazards. The editor does not allow declaring unseen space clear.
 4. Choose G1 or Go2. Try “Visit the goal, wait 1 second, then return home.” With an added stop named island, try “Visit the island, wait 1 second, go to the goal, hold for 1 second, visit the island, then return home.” The local parser accepts named visits, holds of 1–5 seconds and returns, up to 12 steps.

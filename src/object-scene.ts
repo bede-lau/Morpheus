@@ -6,7 +6,6 @@ import { RoomViewer } from './viewer';
 export type Selection = {position:[number,number,number];size:[number,number,number]};
 export type Asset = {id:string;name:string;category:string;sourceUrl:string;revision:string;dimensions:[number,number,number];triangles:number;license:string};
 export type Replacement = {id:string;assetId:string;position:number[];quaternion:number[];scale:number;selection:Selection;chosenBy:'manual'|'decisions';decision?:unknown};
-export const assetUrl=(asset:Asset,file='model.glb')=>`/api/objects/assets/${encodeURIComponent(asset.id)}/${file}`;
 export function fitScale(size:number[],dimensions:number[]){
  const scale=Math.max(...size)/Math.max(...dimensions);
  if(!Number.isFinite(scale)||scale<=0)throw new Error('Invalid object dimensions');
@@ -65,10 +64,10 @@ export class ObjectScene {
    return crop.toDataURL('image/jpeg',.87);
   }finally{this.helper.visible=visible;if(this.preview)this.preview.visible=!!previewVisible}
  }
- async loadPreview(asset:Asset){
+ async loadPreview(asset:Asset,url:string){
   if(!this.selection)throw new Error('Select an object first.');
   const token=++this.generation;
-  const group=(await new GLTFLoader().loadAsync(assetUrl(asset))).scene;
+  const group=(await new GLTFLoader().loadAsync(url)).scene;
   if(this.disposed||token!==this.generation){this.free(group);return null}
   if(this.preview){this.root.remove(this.preview);this.free(this.preview)}
   this.preview=group;this.previewAsset=asset;this.root.add(group);

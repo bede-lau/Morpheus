@@ -14,19 +14,19 @@ export function ScanImport({ disabled, onReady }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File>();
   const [revision, setRevision] = useState(0);
-  return <section className="scan-import" aria-label="Import a scan">
+  return <section className="scan-import stack" aria-label="Import a scan">
     <input id="scan-file" type="file" accept=".ply,.spz,.splat,.ksplat" disabled={disabled} ref={input}
       aria-label="Choose a Gaussian splat" onChange={e => {
         const next = e.currentTarget.files?.[0];
         e.currentTarget.value = '';
         if (next) { setFile(next); setRevision(n => n + 1); }
       }}/>
-    <div className="scan-row">
-      <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
+    <div className="scan-row row">
+      <button type="button" className={file ? '' : 'primary wide'} disabled={disabled} onClick={() => input.current?.click()}>
         <Upload size={15}/>{file ? 'Replace scan' : 'Import Gaussian splat'}
       </button>
-      {file && <><span title={file.name}>{file.name}</span>
-        <button type="button" disabled={disabled} aria-label="Close scan setup" onClick={() => setFile(undefined)}><X size={16}/></button></>}
+      {file && <><span className="grow scan-name" title={file.name}>{file.name}</span>
+        <button type="button" disabled={disabled} className="icon" aria-label="Close scan setup" onClick={() => setFile(undefined)}><X size={16}/></button></>}
     </div>
     {!file ? <p className="hint">PLY, SPZ, SPLAT or KSPLAT · Up to 128 MiB · Stays on this device</p> :
       <Review key={revision} file={file} disabled={disabled} onReady={onReady}/>}
@@ -83,16 +83,16 @@ function Review({ file, disabled, onReady }: Props & { file: File }) {
   }, [file, up, scale]);
 
   return <>
-    {collapsed && <button type="button" className="scan-adjust" disabled={disabled}
+    {collapsed && <button type="button" className="link scan-adjust" disabled={disabled}
       onClick={() => { setConfirmed(false); setCollapsed(false); }}>Adjust scale or endpoints</button>}
-    <div hidden={collapsed}>
-    {!failed && <div className="scan-settings">
-      <div><label htmlFor="scan-up">Up axis</label>
+    <div className="stack" hidden={collapsed}>
+    {!failed && <div className="scan-settings pair">
+      <div className="field"><label htmlFor="scan-up">Up axis</label>
       <ReuiSelect id="scan-up" disabled={disabled} value={up}
         onChange={e => setUp(e.target.value as ScanRequest['up'])}>
         {axes.map(a => <option value={a} key={a}>{a === 'auto' ? 'Auto' + (result ? ' · ' + result.up.toUpperCase() : '') : a.toUpperCase()}</option>)}
       </ReuiSelect></div>
-      <label>Metres per unit<input id="scan-scale" type="number" min="0" step="any" disabled={disabled}
+      <label className="field">Metres per unit<input id="scan-scale" type="number" min="0" step="any" disabled={disabled}
         value={scale} onChange={e => setScale(e.target.value)}/></label>
     </div>}
     {error ? <p role="alert">{error}</p> : !result ? <p role="status">Reading the scan and mapping the floor…</p> :
@@ -168,27 +168,27 @@ function FloorPlan({ result, disabled, confirmed, setConfirmed, submit }: {
         const step = selected.xy ? 1 : 4;
         place(a + dx * step, b + dy * step);
       }}>
-      <rect x={x} y={-ymax} width={width} height={height} fill="#f7f9f5"/>
-      {[room.unknown, room.obstacles].map((rects, i) => <g key={i} fill={i ? '#486657' : '#edc897'}>
+      <rect x={x} y={-ymax} width={width} height={height} fill="#fff"/>
+      {[room.unknown, room.obstacles].map((rects, i) => <g key={i} fill={i ? '#565c69' : '#f5c778'}>
         {rects.map(([a,b,c,d], j) => <rect key={j} x={a} y={-d} width={c-a} height={d-b}/>)}
       </g>)}
       {pins.map(({ name, xy }, i) => xy && <g key={i} transform={`translate(${xy[0]} ${-xy[1]})`}>
         <title>{name}</title>
-        <circle r={radius * (i > 1 ? 1.4 : 1)} fill={i === 0 ? '#174bce' : i === 1 ? 'white' : '#126047'}
-          stroke={i === 1 ? '#126047' : 'white'} strokeWidth={radius * (i === 1 ? .48 : .2)}/>
+        <circle r={radius * (i > 1 ? 1.4 : 1)} fill={i === 0 ? '#e0603f' : i === 1 ? 'white' : 'var(--tape)'}
+          stroke={i === 1 ? 'var(--tape)' : 'white'} strokeWidth={radius * (i === 1 ? .48 : .2)}/>
         {i > 1 && <text y={radius * .63} fontSize={radius * 1.85} textAnchor="middle" fill="white">{i - 1}</text>}
       </g>)}
     </svg>
     <div className="scan-legend"><span>Obstacle</span><span>Unknown</span><span>Clear floor</span></div>
-    <div className="scan-positions">
+    <div className="scan-positions chips">
       {pins.map(({ name }, i) => <button id={'scan-' + (i < 2 ? name : 'stop-' + (i - 1))} type="button" key={i}
         disabled={disabled || (pending && i !== editing)} aria-pressed={editing === i} onClick={() => { setEditing(i); setWarning(''); }}>
         {i === 0 ? 'Start' : i === 1 ? 'Goal' : (i - 1) + ' · ' + (name || 'New stop')}
       </button>)}
       {pins.length < 8 && <button id="scan-add" type="button" disabled={disabled || pending || !!invalid} onClick={add}>+ Add stop</button>}
     </div>
-    {editing > 1 && <div className="scan-row scan-edit">
-      <input id="scan-stop-name" aria-label="Stop name" maxLength={32} value={selected.name} disabled={disabled}
+    {editing > 1 && <div className="scan-row scan-edit row">
+      <input id="scan-stop-name" className="grow" aria-label="Stop name" maxLength={32} value={selected.name} disabled={disabled}
         onChange={e => {
           const name = e.target.value.toLowerCase().replace(/\s+/g, '-');
           update(pins.map((pin, i) => i === editing ? { ...pin, name } : pin), editing);
@@ -200,13 +200,13 @@ function FloorPlan({ result, disabled, confirmed, setConfirmed, submit }: {
     {invalid && <p role="alert">Choose a unique stop name such as “desk” or “plant-2”.</p>}
     {warning && <p role="alert">{warning}</p>}
     {(warning || pins[0].xy !== room.start || pins[1].xy !== room.stops.goal) &&
-      <button type="button" disabled={disabled} className="scan-adjust" onClick={() => update(defaults, 1)}>
+      <button type="button" disabled={disabled} className="link scan-adjust" onClick={() => update(defaults, 1)}>
         {pins.length > 2 ? 'Reset points and remove added stops' : 'Restore suggested points'}
       </button>}
     {pins.length > 2 && <p className="hint">Changing the up axis or scale resets all stops.</p>}
-    <label className="scan-check"><input id="scan-confirm" type="checkbox" checked={confirmed} disabled={incomplete}
+    <label className="scan-check check"><input id="scan-confirm" type="checkbox" checked={confirmed} disabled={incomplete}
       onChange={e => setConfirmed(e.target.checked)}/>I checked the room dimensions and up axis against the real room.</label>
-    <button type="button" className="primary" id="scan-use" disabled={incomplete || !confirmed}
+    <button type="button" className="primary wide" id="scan-use" disabled={incomplete || !confirmed}
       onClick={() => submit({ ...room, start: pins[0].xy, stops: Object.fromEntries(pins.slice(1).map(p => [p.name, p.xy])), scaleConfirmed: true })}>
       Use this room
     </button>

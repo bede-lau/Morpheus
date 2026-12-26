@@ -1,6 +1,6 @@
 # Robot library
 
-Run `npm ci` and `npm run dev`, then choose **Robot library** on the home page. The direct route is `/?view=robots&model=so101`. No API keys, backend, sample download or GPU rental are required.
+Run `npm ci` and `npm run dev`, then choose **Robot** in the top bar. The direct route is `/?view=robots&model=so101`. No API keys, backend, sample download or GPU rental are required.
 
 The pinned [MuJoCo Menagerie registry](https://github.com/google-deepmind/mujoco_menagerie/blob/526cc497b73413ecd990200b926be9357c6e6b26/catalog.py) supplies 74 entries. We add 20 physical variants, including mirrored hands, alternate grippers and mobile platforms. The resulting 94 models include 16 end effectors, three biomechanics models and one sensor. The [humanoid list](https://github.com/jk4e/list-ai-humanoid-robots) is a discovery reference. The meshes and model definitions come from Menagerie.
 

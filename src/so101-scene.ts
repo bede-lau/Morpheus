@@ -10,7 +10,7 @@ export const rest = [0,0,-.57,.623,1.557,1.58,.91,.213,.018,.018,1,0,0,0];
 
 export function armScene(host:HTMLDivElement, onError:(msg:string)=>void) {
   const scene=new T.Scene();
-  scene.background=new T.Color(0xe4eee9);
+  scene.background=new T.Color(0xe4e4df);
   const renderer=new T.WebGLRenderer({antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.shadowMap.enabled=true;
@@ -47,9 +47,9 @@ export function armScene(host:HTMLDivElement, onError:(msg:string)=>void) {
     const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({color,roughness:.65}));
     mesh.castShadow=mesh.receiveShadow=true;parent.add(mesh);return mesh;
   }
-  const table=solid(scene,new T.PlaneGeometry(5,5),0xe5ede8);
+  const table=solid(scene,new T.PlaneGeometry(5,5),0xd6d6d1);
   table.castShadow=false;
-  const grid=new T.GridHelper(3,60,0x739388,0x9cb8ac);
+  const grid=new T.GridHelper(3,60,0x8f9095,0xc3c4c2);
   grid.rotation.x=Math.PI/2;grid.position.z=.0001;
   grid.material.transparent=true;grid.material.opacity=.38;scene.add(grid);
   const cube=solid(scene,new T.BoxGeometry(.036,.036,.036),0xf35b26);
