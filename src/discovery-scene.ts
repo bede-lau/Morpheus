@@ -3,7 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { loadRobotModel } from './robot-model';
 import { kitchenLayer, type KitchenMap, type SplatClearBox } from './training-kitchen';
-import { discoveryPose, goalMarkers, manipulationCamera, type AssetProp, type DiscoveryFrame, type Goal, type ManipulationCamera, type Pose, type Prop, type Rect, type Scene } from './discovery-player';
+import { ownRoomLayer } from './discovery-room';
+import { discoveryPose, goalMarkers, ownScene, type MeasuredProp, manipulationCamera, type AssetProp, type DiscoveryFrame, type Goal, type ManipulationCamera, type Pose, type Prop, type Rect, type Scene } from './discovery-player';
 
 function clearBox([west,south,east,north]:Rect,low:number,high:number):SplatClearBox{
   return {center:[(west+east)/2,(south+north)/2,(low+high)/2],half:[(east-west)/2,(north-south)/2,(high-low)/2]};
@@ -14,13 +15,15 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
   let disposed=false, queued=0, latest:DiscoveryFrame|undefined, kitchen:ReturnType<typeof kitchenLayer>|undefined;
   const camera=new THREE.PerspectiveCamera(45,1,.02,20);
   camera.up.set(0,0,1);
+  const own=ownScene(data);
   const [x,y,xx,yy]=data.surface, cx=(x+xx)/2, cy=(y+yy)/2;
   const controls=new OrbitControls(camera,view.domElement);
-  controls.target.set(data.name==='kitchen'?cx:cx+.25,cy,data.height+.08);
+  controls.target.set(data.name==='kitchen'||own?cx:cx+.25,cy,data.height+.08);
   if(manipulating){
     const {eye,target}=manipulationCamera('overview');
     controls.target.set(...target);camera.position.set(...eye);
-  }else if(data.name==='kitchen')camera.position.set(cx+.55,cy-1.12,data.height+1.6);
+  }else if(own)camera.position.set(cx+.75,cy-1.15,data.height+.95);
+  else if(data.name==='kitchen')camera.position.set(cx+.55,cy-1.12,data.height+1.6);
   else camera.position.set(cx-.72,cy-1.68,data.height+1.52);
   controls.maxPolarAngle=Math.PI*.49;
   controls.minDistance=.50;controls.maxDistance=3.5;
@@ -54,19 +57,20 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
     mesh.position.set((a+c)/2,(b+d)/2,(low+high)/2);
     scene.add(mesh);localMeshes.push(mesh);
   }
-  if(data.name!=='kitchen')box([x-.9,y-.9,xx+.9,yy+.9],-.09,-.01,data.name==='workshop'?'#716e62':'#dbc9e8');
-  if(!manipulating)box(data.surface,data.name==='kitchen'?data.support:data.height-.10,data.height,
+  const shell=own&&ownRoomLayer(scene,view,own,invalidate,fail);
+  if(data.name!=='kitchen'&&!own)box([x-.9,y-.9,xx+.9,yy+.9],-.09,-.01,data.name==='workshop'?'#716e62':'#dbc9e8');
+  if(!manipulating&&!own)box(data.surface,data.name==='kitchen'?data.support:data.height-.10,data.height,
     data.name==='kitchen'?'#db9a57':data.name==='workshop'?'#81969c':'#edc291');
   if(data.name==='kitchen'&&!manipulating){
     box([x+.035,y+.035,xx-.035,yy-.035],data.support-.095,data.support+.002,'#89613d');
     for(const a of [x+.08,xx-.08])for(const b of [y+.08,yy-.08])
       box([a-.027,b-.027,a+.027,b+.027],data.support-.32,data.support-.08,'#725036');
   }
-  if(data.name!=='kitchen'){
+  if(data.name!=='kitchen'&&!own){
     for(const a of [x+.09,xx-.09])for(const b of [y+.09,yy-.09])
       box([a-.035,b-.035,a+.035,b+.035],0,data.height-.10,data.name==='workshop'?'#394e53':'#857099');
   }
-  if(!manipulating){
+  if(!manipulating&&!own){
     for(const [rect,height] of data.obstacles)box(rect,data.height,data.height+height,data.name==='workshop'?'#945537':'#674b90');
     for(const [,rect] of data.regions)box(rect,data.height+.0003,data.height+.0011,'#8cca99');
   }
@@ -175,7 +179,8 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
       return body?[{...body,g}]:[];
     }).sort((a,b)=>a.depth-b.depth);
     for(const {node,g} of links)apply(node,g);
-    if(frame)frame.objects.forEach(p=>{
+    if(shell)shell.draw(frame?.objects.filter((p):p is MeasuredProp=>'dimensions' in p));
+    else if(frame)frame.objects.forEach(p=>{
       if('asset' in p)assetProp(p);
       else if(!('rendered_in_geoms' in p))primitive(p);
     });
@@ -199,8 +204,8 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
     draw(latest);
   }).catch(()=>{if(!disposed)fail('The G1 replay mesh is unavailable.');});
   draw();
-  return {draw,setGoals,setCamera,dispose(){
-    disposed=true;kitchen?.dispose();observer.disconnect();controls.dispose();
+  return {draw,setGoals,setCamera,setSolid(on:boolean){shell?.setSolid(on);},dispose(){
+    disposed=true;shell?.dispose();kitchen?.dispose();observer.disconnect();controls.dispose();
     if(queued)cancelAnimationFrame(queued);
     for(const mesh of localMeshes){mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();}
     clearGoals();ringMaterial.dispose();outlineMaterial.dispose();
