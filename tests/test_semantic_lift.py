@@ -335,7 +335,7 @@ def test_compound_evidence_distinguishes_heads_and_modifiers(query,target,modifi
     assert (modifier in searched)==(supported!=target)
 
 
-@pytest.mark.xfail(strict=True,reason="Refused since the zero-wrong-motion threshold; see docs/RECOGNITION.md")
+@pytest.mark.xfail(strict=True,reason="Refused since the stricter threshold of round 2; see docs/RECOGNITION.md")
 def test_real_compound_name_is_recognized(real_model,no_motion):
     result = semantic_lift.discover("Pick up the water bottle",recognition_only=True)
     assert result["recognition"]["status"]=="selected", result["reason"]
@@ -764,7 +764,7 @@ def test_a_ring_that_looks_more_like_a_wheel_is_refused_with_that_reason(real_mo
     assert result["recognition"]["status"]=="absent" and '"wheel"' in result["reason"]
 
 
-@pytest.mark.xfail(strict=True,reason="Refused since the zero-wrong-motion threshold; see docs/RECOGNITION.md")
+@pytest.mark.xfail(strict=True,reason="Refused since the stricter threshold of round 2; see docs/RECOGNITION.md")
 def test_real_cup_beside_a_plain_lemon_is_recognized(real_model,no_motion):
     """A cup in plain view. The looser calibrated threshold accepted it."""
     result = semantic_lift.discover("Pick up the cup",seed=12,categories=("lemon","cup","avocado"),recognition_only=True)
