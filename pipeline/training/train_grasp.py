@@ -373,6 +373,21 @@ def generate(folder, rollouts, workers, first, miner=None, robot="g1"):
 COLUMNS = ("maps","scalars","labels","kinds","objects")
 
 
+def _misordered(logits, truth, objects):
+    """Loss for each pair of grasps on one object where the one that held is not rated above the one that did not.
+
+    The policy compares grasps on one object only. Which object is easier does not matter to it.
+    """
+    import torch
+    from torch.nn import functional as F
+
+    same,total = objects[:,None]==objects[None],0.
+    for c in range(truth.shape[1]):
+        pairs = same&(truth[:,None,c]>truth[None,:,c])
+        total = total+(F.softplus(logits[None,:,c]-logits[:,None,c])*pairs).sum()/pairs.sum().clamp(min=1)
+    return total
+
+
 def fit(data, *, members=3, epochs=14, seed=0, device=None):
     import torch
     from torch.nn import functional as F
@@ -384,22 +399,29 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
     M,S,Y = torch.from_numpy(maps),*(torch.from_numpy(np.asarray(v,np.float32)) for v in (scalars,labels[:,:2]))
     train,test = np.flatnonzero(~holdout),np.flatnonzero(holdout)
     swap,sign = list(grasp_model.MIRROR[0]),torch.tensor(grasp_model.MIRROR[1],dtype=torch.float32,device=device)
+    mean,spread = S[train].mean(0),S[train].std(0).clamp(min=.02)
+    group = np.unique(objects,return_inverse=True)[1]
+    G,own = torch.from_numpy(group),[np.flatnonzero(group==i) for i in np.unique(group[train])]
     states,scores = [],[]
     for member in range(members):
         torch.manual_seed(seed+member)
         rng = np.random.default_rng(seed+member)
-        net = grasp_model.network().to(device)
+        net = grasp_model.network()
+        net.mean.copy_(mean)
+        net.spread.copy_(spread)
+        net = net.to(device)
         steps = epochs*math.ceil(len(train)/256)
         optimizer = torch.optim.AdamW(net.parameters(),1e-3,weight_decay=1e-2)
         schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer,3e-3,total_steps=steps)
         for _ in range(epochs):
-            order = rng.permutation(train)
+            order = np.concatenate([own[i] for i in rng.permutation(len(own))])     # grasps on one object stay together
             for k in range(0,len(order),256):
                 at = order[k:k+256]
                 m,s,y = M[at].to(device).float()*STEP,S[at].to(device),Y[at].to(device)
                 if rng.random()<.5:
                     m,s = m.flip(3),s[:,swap]*sign
-                loss = (F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02,reduction="none").mean(0)).sum()
+                z = net(m,s)
+                loss = F.binary_cross_entropy_with_logits(z,y*.96+.02,reduction="none").mean(0).sum()+_misordered(z,y,G[at].to(device))
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()

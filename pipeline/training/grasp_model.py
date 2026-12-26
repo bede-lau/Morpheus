@@ -244,8 +244,15 @@ def network():
     from torch import nn
 
     class Scorer(nn.Module):
+        """The maps and the numbers each get a branch of equal width.
+
+        Fed in beside the thousand outputs of the convolutions, the few numbers were ignored: the scorer rated every
+        height on a round object alike, although nearly all of its good grips are at half height.
+        """
         def __init__(self):
             super().__init__()
+            self.register_buffer("mean",torch.zeros(SCALARS))       # set from the training data by fit()
+            self.register_buffer("spread",torch.ones(SCALARS))
             layers,width = [],SHAPE[0]
             for out,stride in ((24,1),(32,2),(48,2),(64,2)):
                 layers += [nn.Conv2d(width,out,3,stride,1),nn.BatchNorm2d(out),nn.ReLU()]
@@ -253,11 +260,14 @@ def network():
             self.body = nn.Sequential(*layers,nn.Flatten())
             with torch.no_grad():
                 size = self.body.eval()(torch.zeros(1,*SHAPE)).shape[1]
-            self.head = nn.Sequential(nn.Linear(size+SCALARS,96),nn.ReLU(),nn.Dropout(.2),nn.Linear(96,OUTPUTS))
+            self.look = nn.Sequential(nn.Linear(size,64),nn.ReLU(),nn.Dropout(.2))
+            self.fit = nn.Sequential(nn.Linear(SCALARS,64),nn.ReLU(),nn.Linear(64,64),nn.ReLU())
+            self.head = nn.Sequential(nn.Linear(128,96),nn.ReLU(),nn.Dropout(.1),nn.Linear(96,OUTPUTS))
             self.train()
 
         def forward(self, maps, scalars):
-            return self.head(torch.cat((self.body(maps),scalars),1))
+            numbers = ((scalars-self.mean)/self.spread).clamp(-4,4)
+            return self.head(torch.cat((self.look(self.body(maps)),self.fit(numbers)),1))
 
     return Scorer()
 

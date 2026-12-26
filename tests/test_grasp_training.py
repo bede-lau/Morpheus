@@ -234,6 +234,21 @@ class BudgetTests(unittest.TestCase):
                 T.generate(folder,100,2,T.SEEDS)
 
 
+class NumberTests(unittest.TestCase):
+    def test_the_scorer_learns_from_the_numbers_and_not_only_from_the_maps(self):
+        """Round objects hold at half height. The maps show that badly, and the scorer once ignored the number."""
+        rng = np.random.default_rng(0)
+        n = 4000
+        scalars = rng.normal(0,.2,(n,grasp_model.SCALARS)).astype(np.float32)
+        scalars[:,6] = rng.random(n)
+        good = np.abs(scalars[:,6]-.5)<.15
+        data = [rng.integers(-60,60,(n,*grasp_model.SHAPE)).astype(np.int8),scalars,np.stack((good,good,~good),1),
+                np.full(n,"ball"),np.arange(n)//14*10]
+        with redirect_stdout(io.StringIO()):
+            _,report = T.fit(data,members=1,epochs=8,device="cpu")
+        self.assertGreater(report["auc"],.9)
+
+
 class DeterminismTests(unittest.TestCase):
     def test_a_small_training_run_repeats_exactly_and_learns(self):
         """Six real scenes, simulated and trained on twice."""
