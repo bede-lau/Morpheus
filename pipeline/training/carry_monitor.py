@@ -23,8 +23,6 @@ FEW = 12                # matching pixels: fewer than this show nothing
 EMPTY = .65             # share of the uncovered object that the camera may see past before the hand counts as empty
 SLIDE = .05             # meters an object may settle against the fingers in all
 SUDDEN = .010           # and within three frames. Held objects creep by .008 at most, lost ones jumped by .013 or more
-TURNED = .5             # the camera must see past less than this share for the known side to count as hidden
-OTHER_SIDE = .06        # meters from the known side to the other one
 BESIDE = .015           # meters from a remembered neighbour that still belong to it
 CLOSE = .006            # meters between a seen point and the remembered shape that still match
 CLEARER = .12           # how much better a shifted shape must match before it counts as a slide
@@ -108,16 +106,13 @@ def hand_color(seen, rig, support):
     return middle if np.mean(np.abs(colors-middle).max(axis=1)<14)>.8 else None
 
 
-def _bins(colors):
-    c = np.asarray(colors,float).reshape(-1,3)+1.
-    total = c.sum(axis=1)
-    return tuple(np.clip((np.stack((c[:,0]/total,c[:,1]/total),axis=1)-.15)/.06,0,9).astype(int).T)
-
-
 def palette(colors):
     """Coarse shares of hue and brightness. Shading and a different side of the object change it little."""
+    c = np.asarray(colors,float).reshape(-1,3)+1.
+    total = c.sum(axis=1)
+    index = np.clip((np.stack((c[:,0]/total,c[:,1]/total),axis=1)-.15)/.06,0,9).astype(int)
     grid = np.zeros((10,10))
-    np.add.at(grid,_bins(colors),1.)
+    np.add.at(grid,tuple(index.T),1.)
     # Each share also counts half toward the neighbouring bins, so an edge between bins does not split a color.
     wide = np.pad(grid,1)
     soft = grid+.5*(wide[:-2,1:-1]+wide[2:,1:-1]+wide[1:-1,:-2]+wide[1:-1,2:])
@@ -140,8 +135,8 @@ def colors_of(points, rgb, depth, calibration, margin=.012):
     return rgb[v[ok],u[ok]]
 
 
-def _matches(points, shape, reach=CLOSE):
-    return np.min(np.sum((points[:,None]-shape[None])**2,axis=2),axis=1)<reach**2
+def _matches(points, shape):
+    return np.min(np.sum((points[:,None]-shape[None])**2,axis=2),axis=1)<CLOSE**2
 
 
 def _thin(points, count):
@@ -152,10 +147,11 @@ class Shape:
     """The object as it first showed in the hand, and how far it has moved against the fingers since."""
     def __init__(self, points):
         self.count,self.points = len(points),points
+        self.low,self.high = points.min(axis=0)-.01,points.max(axis=0)+.01
         self.offset = np.zeros(3)
 
-    def match(self, points, familiar):
-        """(movement in the hand in meters, boolean per point that belongs to the object). ``familiar``: has its colors."""
+    def match(self, points):
+        """(movement in the hand in meters, boolean per point that belongs to the object)."""
         shape,some = _thin(self.points,400),_thin(points,150)
         self._settle(some,shape)
         still = _matches(some-self.offset,shape).mean()
@@ -166,21 +162,9 @@ class Shape:
                 self.offset = self.offset+(0.,0.,SHIFTS[best])
                 self._settle(some,shape)
         own = _matches(points-self.offset,shape)
-        if own.sum()>=FEW:                  # turning uncovers another side, which touches the known one and has its colors
-            new = ~own&familiar
-            new[new] = _matches(points[new]-self.offset,shape,2*CLOSE)
-            if len(self.points)<4000:
-                self.points = np.concatenate((self.points,points[new]-self.offset))
-            own = own|new
+        if own.mean()>.9:
+            self._grow(points-self.offset,own)
         return float(np.linalg.norm(self.offset)),own
-
-    def turned(self, points, familiar):
-        """The known side is hidden, not gone. What shows at the same place with the object's colors is its other side."""
-        middle = np.median(self.points,axis=0)+self.offset
-        own = familiar&(np.linalg.norm(points-middle,axis=1)<OTHER_SIDE)
-        if own.sum()>=2*FEW:
-            self.count,self.points = int(own.sum()),points[own]-self.offset
-        return own
 
     def _settle(self, some, shape):
         """Follow a small movement: the mean step from the remembered shape to the points beside it."""
@@ -194,6 +178,12 @@ class Shape:
                 return
             offset = offset+(moved[close]-shape[nearest[close]]).mean(axis=0)
         self.offset = offset
+
+    def _grow(self, points, own):
+        """Turning past the camera uncovers a little more of the object, never something outside its first outline."""
+        new = points[~own&np.all((points>self.low)&(points<self.high),axis=1)]
+        if len(new) and len(self.points)<4000:
+            self.points = np.concatenate((self.points,new))
 
 
 @dataclass
@@ -324,10 +314,7 @@ class CarryMonitor:
         points,colors = in_hand(seen.rgb,seen.depth,seen.calibration,seen.commands,self.support,self.rig,self.skin,self.target.clutter)
         slide = sudden = 0.
         if len(points) and self.reference is not None:
-            familiar = self.identity[_bins(colors)]>.03
-            slide,own = self.reference.match(points,familiar)
-            if own.sum()<FEW and self._past(seen)<TURNED:
-                own = self.reference.turned(points,familiar)
+            slide,own = self.reference.match(points)
             points,colors = points[own],colors[own]
             self.path = [*self.path[-3:],slide]
             sudden = slide-self.path[0]         # away from the first grip only: the surface pushes a settled object back
