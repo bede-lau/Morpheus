@@ -1,0 +1,81 @@
+# Several steps in one request
+
+Morpheus can take a request such as "put the cup on the book, then put the sponge beside it" and carry it out one checked step at a time. Everything here is simulated.
+
+**State:** experimental. The steps work in the demo kitchen and at the workshop bench. The camera often does not recognise every object, and then the robot refuses before it moves.
+
+## Try it
+
+Start the worker and the app as in [TRAINING.md](TRAINING.md). Open **Teach → Discover skills**, choose Kitchen and type the request. The station (kitchen or workshop bench) is under "What is on the counter?".
+
+1. **The plan** appears under the text box. Nothing is looked at and nothing moves. If the request is unclear, a question appears instead.
+2. **Discover** makes the robot look. It checks every step before the first one starts: is the object there, can the arm reach it, is there a safe grasp, is there clear space.
+3. Each step shows its state in words: waiting, doing this now, done and checked by the camera, stopped here, not started.
+4. If all steps hold, the whole task is repeated from three unseen starts. It is saved only if all of them hold too.
+
+## What it understands
+
+| | |
+|---|---|
+| Actions | Move, put, place, or pick up one named object. "Pick up and hold" can only come last |
+| Places | On, beside, left of, right of, in front of or behind another object. Or to the left, to the right, forward, back |
+| Joining | "then", "and then", "after that", new sentences. "It" means the last object |
+| Not supported | In, under, between, amounts, conditions, "or", more than 6 steps |
+
+No paid key is needed. `pipeline/training/task_plan.py` reads the request.
+
+## How it stays safe
+
+- The robot chooses from its head camera, its own commands and its fingers. Simulator truth is used only by a separate grader. The grader can stop a task. It can never start, steer or repeat one.
+- It looks again between steps. A step counts as done only when the camera shows it.
+- A failed step is tried at most twice more, and at most three times in a whole task, and only after a fresh look finds the object at rest with an empty hand.
+- Unsafe contact, unexpected motion and camera faults end the task for good.
+- A step is written to disk as running before the first command. After an interruption, finished steps are looked at again, never repeated blindly. A partly finished task is never saved as a skill.
+- Another policy may continue a task only if an operator names it and it is an approved version. Such a task is never saved as a skill.
+
+Discover starts a fresh scene for every run, so it does not offer to continue an interrupted task. `task_sequence.resume` does that from code.
+
+## Development results
+
+These seeds were used to improve the code, so they are not held-out evidence. "Given names" means the evaluator tells the robot which visible surface each name means. It measures the steps without recognition and does not exist in the app.
+
+| Two steps each | Names | Requests | Refused before motion | Whole task done |
+|---|---|---|---|---|
+| Put on or beside, with a book | given | 36 | 2 | 23 (kitchen 13, workshop 10) |
+| Two moves to a side, 7 kinds | given | 24 | 8 | 7 (kitchen 5, workshop 2) |
+| Sponge beside avocado, then move the cup | given | 16 | 0 | 15 |
+| Put on or beside | **camera** | 24 | 21 | 3 (all kitchen) |
+| Two moves to a side | **camera** | 24 | 23 | 1 (kitchen) |
+| Sponge beside avocado, then move the cup | **camera** | 16 | 16 | 0 |
+
+- No refused request sent a command, and no task was called done when the grader disagreed. There was one wrong move, by a slipping fish; it stopped the task.
+- 120 of 120 failure cases ended as intended, with given names: moved, duplicate, missing, removed, undone, blocked, out of reach, camera blackout, and an interruption in every phase of both steps.
+- Rehearsal of the full proof, given names: 3 requests in 2 demo rooms, each with a first run, three unseen starts and a replay in a new process. 1 of 6 passed all of it (cup on book, sponge beside it, at the workshop bench). Single starts: 14 of 24 done, 7 refused, 3 stopped, no wrong move counted.
+- Reading requests: 41 of 42 unseen ones on the only fair run.
+
+## Limits
+
+- **Recognition.** All objects must be recognised in one view, so misses multiply. In 400 development scenes the best match for a name was the right object in about 9 of 10 cases, but the score is often too low to tell it from a missing object. Using more evidence from the same picture gained at most 4 points, so nothing was changed. A second view would need the robot to move its body: its camera is fixed.
+- **Round things.** Lemons, apples and fish slip or roll.
+- **Rooms you measured.** The robot can only push there. It cannot pick up or place, so Discover refuses these requests with that reason. The two measured rooms in the tests are synthetic. A task sequence in two measured rooms has therefore not been shown.
+
+## Commands
+
+```bash
+python scripts/benchmark-task-sequence.py --requests
+python scripts/benchmark-task-sequence.py --set places --names given --first 66000000 --count 36 --out places.jsonl
+python scripts/benchmark-task-sequence.py --set pairs --names camera --first 66000000 --count 24 --out pairs.jsonl
+python scripts/stress-task-sequence.py --names given --seeds 66100001 66100002 --out stress.jsonl
+python scripts/demonstrate-task-sequence.py --names camera --first 66200000 --out demo.jsonl
+python -m pytest -q tests/test_task_plan.py tests/test_task_sequence.py tests/test_task_world.py tests/test_task_service.py
+```
+
+## Code
+
+| File | Job |
+|---|---|
+| `task_plan.py` | Reads the request into typed steps |
+| `task_sequence.py` | Runs the steps, keeps the checkpoint, saves whole tasks |
+| `task_world.py`, `task_placement.py` | Camera, arm and free space |
+| `task_grader.py` | Checks against simulator truth |
+| `task_service.py`, `src/discovery-steps*.ts*` | Discover |
