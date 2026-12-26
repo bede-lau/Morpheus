@@ -16,6 +16,37 @@
   "missing": ["toy car", "bottle"],
   "held_starts": 62900000
  },
+ "check": {
+  "recorded": "2026-12-26, before the SO-101 was trained with issue 30's fixed trainer (370f561)",
+  "note": "Fresh scenes with development objects. The pilot scenes were seen, so they cannot decide.",
+  "budget": {
+   "rollouts": 76000,
+   "mined": 0.5,
+   "note": "A quarter of the G1's 304218. Both SO-101 scorers use the same simulated grasps: one starts from the G1's networks, one from nothing."
+  },
+  "compare": ["SO-101 with the G1's new weights",
+   "SO-101 adapted",
+   "SO-101 from nothing",
+   "SO-101 pilot weights with their own code (3f5c085)",
+   "G1 with its new weights"],
+  "primary": "Lifts with the correct target supplied, adapted against the G1's weights, paired by request, exact McNemar, every request counted",
+  "secondary": ["Adapted against from nothing",
+   "Full requests with refusals counted",
+   "Three of three unseen starts",
+   "Neighbours touched or moved",
+   "Results per object and per layout"],
+  "go_to_held_out_if": ["Adapted lifts are at least those of the pilot weights with their own code on these scenes",
+   "Adapted lifts are at least those with the G1's weights",
+   "The adapted scorer disturbs a neighbour in at most one more request than the pilot",
+   "No object loses 3 or more of its lifts against the pilot",
+   "It is settled whether issue 33's carry monitor reads this hand correctly"],
+  "otherwise": "Report the loss. The held-out scenes stay unused.",
+  "first_seed": 62700000,
+  "repeats": 4,
+  "scenes": [["avocado", "lemon", "cup"], ["fish", "water bottle", "sponge"], ["apple", "water bottle", "lemon"]],
+  "missing": ["toy car", "helmet"],
+  "held_starts": 62950000
+ },
  "held_out": {
   "first_seed": 97000000,
   "repeats": 4,

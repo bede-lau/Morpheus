@@ -82,8 +82,22 @@ def given(job, robot):
 
 
 def weights_file(name, robot):
+    """The policy refuses weights that were made for another hand. Only this script relabels them, to measure what transfers."""
     from pipeline.training import grasp_model
-    return grasp_model.path() if name=="g1" else grasp_model.path(robot.rig) if name=="own" else Path(name)
+    file = Path(grasp_model.path() if name=="g1" else grasp_model.path(robot.rig) if name=="own" else name)
+    if not file.is_file():
+        return file
+    import tempfile
+    import torch
+    saved = torch.load(file,map_location="cpu",weights_only=True)
+    if saved["rig"]==robot.rig.name:
+        return file
+    copy = Path(tempfile.gettempdir())/f"{hashlib.sha256(file.read_bytes()).hexdigest()[:16]}-on-{robot.rig.name}.pt"
+    if not copy.is_file():
+        part = copy.with_suffix(f".{os.getpid()}")
+        torch.save(dict(saved,rig=robot.rig.name),part)
+        part.replace(copy)
+    return copy
 
 
 def run(job):
@@ -155,7 +169,7 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","pilot","held_out"),default="development")
+    parser.add_argument("--split",choices=("development","pilot","check","held_out"),default="development")
     parser.add_argument("--robots",nargs="+",default=["g1","so101"])
     parser.add_argument("--weights",nargs="+",default=["g1"],help="g1, own, or a weights file")
     parser.add_argument("--tracks",nargs="+",default=["given"])
