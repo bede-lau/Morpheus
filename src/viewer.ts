@@ -7,7 +7,7 @@ import { createSplatCrop, createSplatCutaway, roomCropBounds, suggestedCutawayHe
 import { computeBounds, estimateFloorZ, roomFootprintBounds, transformPoints } from './geometry';
 import type { Collider, SceneInfo, Vec3 } from './types';
 
-type Hooks = {onSelect:(id:string|null)=>void;onChange:(id:string,p:Vec3,s:Vec3,q:[number,number,number,number])=>void;onMeasure:(distance:number)=>void;onStatus:(text:string)=>void};
+type Hooks = {onSelect:(id:string|null)=>void;onChange:(id:string,p:Vec3,s:Vec3,q:[number,number,number,number])=>void;onMeasure:(distance:number,scanPoints:[Vec3,Vec3])=>void;onStatus:(text:string)=>void};
 export class RoomViewer {
   scene=new THREE.Scene(); camera=new THREE.PerspectiveCamera(48,1,.02,250); renderer:THREE.WebGLRenderer;
   orbit:OrbitControls; transform:TransformControls; sourceRoot=new THREE.Group(); colliderRoot=new THREE.Group();
@@ -93,6 +93,8 @@ export class RoomViewer {
   setCrop(enabled:boolean){this.cropEnabled=enabled;this.crop?.setEnabled(enabled)}
   setCutaway(enabled:boolean){this.cutaway?.setEnabled(enabled);this.mesh?.traverse(o=>{if(o instanceof THREE.Mesh){const materials=Array.isArray(o.material)?o.material:[o.material];for(const material of materials){material.clippingPlanes=enabled&&this.cutaway?this.cutaway.planes:[];material.needsUpdate=true;}}})}
   getTransform(){this.sourceRoot.updateMatrixWorld(true);return {matrix:this.sourceRoot.matrixWorld.toArray(),matrixOrder:'column-major',unitsPerSourceUnit:this.scale}}
+  /** Raw scan to a level room with the floor at zero, still in scan units. */
+  getBase(){const {matrix}=this.getTransform();return matrix.map((v,i)=>i%4===3?v:v/this.scale)}
   getGeometryPoints(useMesh:boolean){return useMesh&&this.mesh?this.points:this.splat?this.sampleSplat(this.splat):this.points}
   visibleSplatHit(ray:THREE.Raycaster){return this.splat?ray.intersectObject(this.splat,false).find(hit=>!this.cutaway?.enabled||hit.point.z<=this.cutaway.height):undefined}
   interior(){if(!this.info||!this.splat)return;this.sourceRoot.updateMatrixWorld(true);const position=new THREE.Vector3(0,0,0).applyMatrix4(this.sourceRoot.matrixWorld),target=new THREE.Vector3(-1,0,1.5).applyMatrix4(this.sourceRoot.matrixWorld);this.camera.position.copy(position);this.orbit.target.copy(target);this.orbit.update()}
@@ -114,7 +116,7 @@ export class RoomViewer {
   private onClick=(e:PointerEvent)=>{
     if(Math.hypot(e.clientX-this.down.x,e.clientY-this.down.y)>5||this.transform.dragging||this.transform.axis)return;
     const rect=this.renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),this.camera);
-    if(this.measuring){let hits=this.mesh?ray.intersectObject(this.mesh,true):this.splat?ray.intersectObject(this.splat,false):[];const hit=hits.find(h=>!this.cutaway?.enabled||h.point.z<=this.cutaway.height+.03);if(!hit)return;if(this.measurePoints.length===2)this.clearMeasure();this.measurePoints.push(hit.point.clone());const dot=new THREE.Mesh(new THREE.SphereGeometry(.045),new THREE.MeshBasicMaterial({color:0xe5a33c,depthTest:false}));dot.position.copy(hit.point);dot.renderOrder=100;this.measureRoot.add(dot);if(this.measurePoints.length===2){const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.measurePoints),new THREE.LineBasicMaterial({color:0xe5a33c,depthTest:false}));line.renderOrder=100;this.measureRoot.add(line);this.hooks.onMeasure(this.measurePoints[0].distanceTo(this.measurePoints[1]));}return;}
+    if(this.measuring){let hits=this.mesh?ray.intersectObject(this.mesh,true):this.splat?ray.intersectObject(this.splat,false):[];const hit=hits.find(h=>!this.cutaway?.enabled||h.point.z<=this.cutaway.height+.03);if(!hit)return;if(this.measurePoints.length===2)this.clearMeasure();this.measurePoints.push(hit.point.clone());const dot=new THREE.Mesh(new THREE.SphereGeometry(.045),new THREE.MeshBasicMaterial({color:0xe5a33c,depthTest:false}));dot.position.copy(hit.point);dot.renderOrder=100;this.measureRoot.add(dot);if(this.measurePoints.length===2){const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.measurePoints),new THREE.LineBasicMaterial({color:0xe5a33c,depthTest:false}));line.renderOrder=100;this.measureRoot.add(line);this.hooks.onMeasure(this.measurePoints[0].distanceTo(this.measurePoints[1]),this.measurePoints.map(p=>this.sourceRoot.worldToLocal(p.clone()).toArray()) as [Vec3,Vec3]);}return;}
     if(!this.showColliders)return;const hit=ray.intersectObjects([...this.boxes.values()],false)[0];this.hooks.onSelect(hit?hit.object.userData.id:null);
   }
   private clearSource(){this.transform.detach();this.cutaway?.dispose();this.cutaway=null;this.crop?.dispose();this.crop=null;if(this.splat){this.splat.dispose();this.splat=null}if(this.mesh)this.mesh.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});this.sourceRoot.clear();this.sourceRoot.position.set(0,0,0);this.sourceRoot.scale.setScalar(1);this.sourceRoot.quaternion.identity();this.mesh=null;this.points=new Float32Array();this.basePoints=new Float32Array();this.clearMeasure()}

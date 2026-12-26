@@ -244,3 +244,13 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 }
 @media(max-width:350px){.app .seg>*{padding-inline:6px;font-size:13px}.app .stepper button{padding-inline:3px;gap:4px;font-size:13px}.app .player{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){.app *,.app ::after,.app ::before{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* Measured rooms: the three lengths, and what is left to fix. */
+.app .measure-steps{display:grid;gap:var(--s2,8px);margin:0;padding:0;list-style:none}
+.app .measure-steps>li{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:var(--r)}
+.app .measure-steps>li[aria-current]{border-color:var(--tape)}
+.app .measure-steps>li[data-tone=bad]{border-color:var(--bad)}
+.app .measure-steps span{color:var(--sub);font-size:14px}
+.app .measure-steps>li[data-tone=bad]>span{color:var(--bad)}
+.app .measure-steps svg{vertical-align:-2px;margin-right:4px}
+.app .room-problems{display:grid;gap:6px;margin:6px 0 0;padding-left:18px}

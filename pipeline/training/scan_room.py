@@ -276,6 +276,19 @@ class Backdrop:
         return rgb, depth
 
 
+def scan_view(record, room):
+    """What a browser needs to draw the scan in the work area's frame: one matrix, and the places where the originals are hidden."""
+    cell = np.array(room.cell).reshape(4, 4).T
+    matrix = cell @ np.array(record["calibration"]["matrix"]).reshape(4, 4).T
+    turn = math.atan2(cell[1, 0], cell[0, 0])
+    sites = []
+    for item in record["objects"]:
+        if item["replaces"]:
+            low, high = rooms.site_box(item["replaces"], .010)
+            sites.append(dict(position=(cell @ [*((low + high) / 2), 1])[:3].tolist(), size=(high - low).tolist(), quaternion=list(_turned(turn, (1, 0, 0, 0)))))
+    return dict(matrix=matrix.T.ravel().tolist(), sites=sites, format=record["source"]["format"], fileName=record["source"]["fileName"])
+
+
 def registration(room):
     """Where the robot's camera is in the room, and how well the scan and the solid shapes agree in what it sees."""
     import mujoco as mj

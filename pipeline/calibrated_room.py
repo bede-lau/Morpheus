@@ -251,11 +251,13 @@ def _object(item, calibration_digest):
     return result
 
 
-def objects_from_replacements(replacements, assets=None):
+def objects_from_replacements(replacements, assets=None, taken=()):
     """Read `simready-replacements` version 1, with one scale, three scales or `dimensions` in metres."""
     assets = {} if assets is None else {a["id"]: a for a in assets}
-    objects, used = [], set()
+    objects, used = [], set(taken)
     for item in replacements:
+        if not isinstance(item, dict) or not {"id", "assetId", "position", "quaternion"} <= set(item):
+            raise ValueError("A saved object is missing its model or place.")
         asset = assets.get(item.get("assetId")) or item.get("asset")
         if not isinstance(asset, dict):
             raise ValueError("A saved object uses a model that is not in the library.")

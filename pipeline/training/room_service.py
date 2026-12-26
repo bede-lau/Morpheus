@@ -151,11 +151,18 @@ class RoomStore:
 
     def change(self, ident, data):
         """Save the next revision. `baseDigest` names the one the caller was looking at."""
-        allowed = {"baseDigest", "name", "calibration", "environment", "objects", "rest"}
+        allowed = {"baseDigest", "name", "calibration", "environment", "objects", "replacements", "rest"}
         if not isinstance(data, dict) or not {"baseDigest"} < set(data) <= allowed:
             raise ValueError("Say which version you changed, and what.")
         record = self.load(ident, data["baseDigest"] or "")
         scan = self._measured_scan(record)
+        if "replacements" in data:              # new models from “Swap in objects”, added to the ones already here
+            from ..simready import prepared_assets
+            if not isinstance(data["replacements"], list):
+                raise ValueError("Expected a list of objects.")
+            kept = data.get("objects", record["objects"])
+            added = rooms.objects_from_replacements(data["replacements"], prepared_assets(), [o.get("label") for o in kept if isinstance(o, dict)])
+            data = dict(data, objects=[*kept, *added])
         if set(data) & {"name", "calibration", "environment", "objects"}:
             record = rooms.update(record, scan=scan, **{k: data[k] for k in ("name", "calibration", "environment", "objects") if k in data})
         if "rest" in data:

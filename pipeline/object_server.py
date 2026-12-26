@@ -21,6 +21,17 @@ from .export import validate_manifest, export_files
 
 SCENE_LOCK = threading.Lock()
 
+def axis_scale(item, asset):
+    """Mesh scale per axis: one number, three numbers, or a finished size in metres. The size wins when both are given."""
+    scale = item.get('scale')
+    if item.get('dimensions') is not None:
+        size = vector(item['dimensions'],3,'object dimensions')
+        if any(not .003 <= v <= 6 for v in size): raise ValueError('Object dimensions must be 0.003–6 metres')
+        return [s/d for s,d in zip(size,asset['dimensions'])]
+    scales = vector(scale,3,'object scale') if isinstance(scale,list) else vector([scale],1,'object scale')*3
+    if any(not .01 <= v <= 100 for v in scales): raise ValueError('Object scale must be 0.01–100')
+    return scales
+
 def normalize_object_scene(body):
     if not isinstance(body,dict) or body.get('version')!=1 or body.get('kind')!='simready-replacements':
         raise ValueError('Expected version 1 simready-replacements scene')
@@ -44,8 +55,7 @@ def normalize_object_scene(body):
         length=math.hypot(*q)
         if length<1e-10: raise ValueError('Zero quaternion')
         item['quaternion']=[v/length for v in q]
-        scale=item.get('scale');vector([scale],1,'object scale')
-        if not .01<=scale<=100: raise ValueError('Invalid object scale')
+        axis_scale(item,prepared[item['assetId']])
         selection=item.get('selection',{})
         vector(selection.get('position'),3,'selection position')
         size=vector(selection.get('size'),3,'selection size')
@@ -181,9 +191,7 @@ def replacement_bundle(body):
         entry = prepared[item['assetId']]
         pos = vector(item.get('position'),3,'position')
         q = vector(item.get('quaternion'),4,'quaternion WXYZ')
-        scale = item.get('scale')
-        vector([scale],1,'scale')
-        if not .01 <= scale <= 100: raise ValueError('Asset scale must be 0.01–100')
+        scale = axis_scale(item,entry)
         length = math.hypot(*q)
         if length < 1e-10: raise ValueError('Zero quaternion')
         q = [v/length for v in q]
@@ -193,7 +201,7 @@ def replacement_bundle(body):
         mesh = folder/'visual.obj'
         files[mesh_path] = mesh.read_bytes() if mesh.is_file() else gzip.decompress(mesh.with_suffix('.obj.gz').read_bytes())
         files[f'assets/{ident}.glb'] = (folder/'model.glb').read_bytes()
-        ET.SubElement(asset_xml,'mesh',name=ident,file=mesh_path,scale=' '.join([str(scale)]*3))
+        ET.SubElement(asset_xml,'mesh',name=ident,file=mesh_path,scale=' '.join(map(str,scale)))
         node = ET.SubElement(world,'body',name=ident,pos=' '.join(map(str,pos)),quat=' '.join(map(str,q)))
         # Static visual and convex-hull collision approximation. No fabricated mass
         # or articulation: real robot interaction requires engine-specific assets.
