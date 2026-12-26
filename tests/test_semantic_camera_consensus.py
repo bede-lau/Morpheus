@@ -119,3 +119,12 @@ def test_oblique_projection_requires_both_prompts_and_confirming_camera(fault):
         selected,report = perception.choose(*args,confirm=confirm)
         assert report["branch"]=="oblique-consensus"
         assert selected.pos_base[0]==0
+
+
+@pytest.mark.parametrize("masked,peak",[((.8,.8),.6),((.8,.7),.6),((.8,.8),.05)])
+def test_dominant_rival_or_masked_tie_blocks_duplicate_recovery(masked,peak):
+    score = scorer([(.8,.001)]*3+[masked,(.001,.8)])
+    confirm = scorer([(.2,.001),(.5,.01),(.2,.16),(.01,peak),(.001,.6)])
+    with pytest.raises(perception.SelectionError) as refused:
+        perception.choose([candidate(0),candidate(1)],"object",score,{},confirm=confirm)
+    assert refused.value.evidence["ambiguity"]=="duplicate_targets"

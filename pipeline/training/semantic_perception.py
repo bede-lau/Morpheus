@@ -498,7 +498,11 @@ def _recheck_views(candidates,query,score,confirm,ambiguity):
             and rgb[local,3]>=STRONG_SCORE and owl[local,3]>=semantic_owl.MIN_SCORE
             and primary_lead(rgb[:,3],MIN_SCORE,MIN_RATIO) in (local,None)
             and owl[local,1]>OWL_DISAGREEMENT_RATIO*np.max(np.delete(owl[:,1],local))
-            and np.count_nonzero(owl[:,0]>=semantic_owl.STRONG_SCORE)==1):
+            and np.count_nonzero(owl[:,0]>=semantic_owl.STRONG_SCORE)==1
+            # No competing detection may be comparable at its best scale.
+            and owl[local].max()>OWL_DISAGREEMENT_RATIO*np.delete(owl,local,axis=0).max()
+            and not np.any((np.arange(len(owl))!=local) & (rgb[:,3]==rgb[local,3])
+                           & (owl[:,3]>=semantic_owl.STRONG_SCORE))):
         return selected(local,rgb[:,0],owl[:,0],"tight-context-consensus")
 
     if ambiguity or np.any(np.sum(owl>=semantic_owl.STRONG_SCORE,axis=0)>1):
