@@ -1,0 +1,254 @@
+# Everyday things small enough to stand on a table. The selector compares a request with these as rival names.
+# One name per line. The list is general on purpose and was fixed before the held-out objects were scored.
+airplane
+alarm clock
+apple
+avocado
+axe
+backpack
+bag
+bagel
+ball
+balloon
+banana
+baseball
+basket
+bear
+bell
+belt
+bicycle
+binoculars
+bird
+boat
+book
+boot
+bottle
+bowl
+bowling pin
+box
+bread
+brick
+broccoli
+brush
+bucket
+burger
+bus
+butterfly
+cabbage
+cable
+cactus
+cake
+calculator
+camera
+can
+candle
+car
+card
+carrot
+carton
+cat
+chair
+cheese
+chess piece
+chisel
+clock
+cloth
+coin
+comb
+compass
+cookie
+corn
+couch
+cow
+crayon
+croissant
+crown
+cucumber
+cup
+cupcake
+deer
+dice
+dinosaur
+dog
+doll
+dolphin
+donut
+dress
+drill
+drum
+duck
+dumbbell
+egg
+eggplant
+elephant
+eraser
+fan
+figurine
+fish
+flag
+flashlight
+flower
+flower pot
+football
+fork
+frog
+frying pan
+funnel
+game controller
+glasses
+globe
+glove
+glue stick
+grape
+guitar
+hair dryer
+hammer
+hat
+headphones
+helmet
+horse
+hot dog
+house
+ice cream
+iron
+jar
+jug
+kettle
+key
+keyboard
+kite
+knife
+ladder
+ladle
+lamp
+lantern
+laptop
+lemon
+light bulb
+lighter
+lime
+lion
+lipstick
+lock
+magnet
+magnifying glass
+marker
+mask
+matchbox
+microphone
+milk carton
+mirror
+monkey
+motorcycle
+mouse
+mug
+mushroom
+necklace
+notebook
+nut
+onion
+orange
+paintbrush
+pan
+paper
+peach
+pear
+pen
+pencil
+penguin
+phone
+piano
+pie
+pig
+pillow
+pineapple
+pizza
+plant
+plate
+pliers
+pot
+potato
+pumpkin
+purse
+rabbit
+radio
+remote control
+ring
+robot
+rock
+rocket
+roll of tape
+rope
+rubber duck
+ruler
+salt shaker
+sandwich
+saucepan
+saw
+scissors
+screw
+screwdriver
+shark
+sheep
+shoe
+shovel
+skateboard
+snake
+snowman
+soap
+sock
+soda can
+spatula
+speaker
+sponge
+spoon
+spray bottle
+stapler
+stopwatch
+strawberry
+suitcase
+sunglasses
+sword
+table
+tape measure
+teapot
+teddy bear
+telescope
+television
+tennis ball
+tennis racket
+tie
+tiger
+toaster
+tomato
+toothbrush
+top hat
+towel
+tower
+toy airplane
+toy block
+toy boat
+toy car
+toy train
+toy truck
+traffic cone
+train
+trash can
+tree
+trophy
+trumpet
+turtle
+umbrella
+vase
+violin
+wallet
+watch
+water bottle
+watering can
+watermelon
+wheel
+whistle
+wine bottle
+wine glass
+wrench
+yo-yo

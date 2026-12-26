@@ -10,7 +10,7 @@ import time
 
 import numpy as np
 
-from . import discovery_backdrop, semantic_grasp_transfer, semantic_model, semantic_owl, semantic_scene
+from . import discovery_backdrop, semantic_grasp_transfer, semantic_model, semantic_owl, semantic_ranking, semantic_scene
 from .discovery_physics import Cancelled, poll
 from .kitchen_manipulation import (
     MAX_SEGMENTS, MAX_STEPS, lift_replay_span, parse_task, _library, _seed,
@@ -31,7 +31,8 @@ SEARCH_SECONDS = 30
 LIBRARY_NAME = "semantic-camera-skills.json"
 PROMPT = re.compile(r"(?:pick up|lift) (?:the |an? )?(.+)")
 PROVENANCE = dict(schema=SCHEMA,mode="semantic-camera",model=semantic_model.MODEL,revision=semantic_model.REVISION,
-                  confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION)
+                  confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION,
+                  selector=semantic_ranking.digest())
 LAYOUTS = semantic_scene.LAYOUTS
 
 
@@ -115,10 +116,17 @@ def _valid_reference_evidence(query, reference, evidence):
     if (not isinstance(physical,dict) or set(physical)!=set(floors)
             or not all(finite(physical[k]) and physical[k]+1e-9>=v for k,v in floors.items())):
         return False
-    if not isinstance(selection,dict) or set(selection)!={"status","confidence","runner_up","confirmer"}:
+    if not isinstance(selection,dict):
         return False
-    owl = selection["confirmer"]
-    if (not isinstance(owl,dict) or set(owl)!={"status","confidence","margin"}
+    calibrated = set(selection)=={"status","confidence","runner_up","method"}
+    if not calibrated and set(selection)!={"status","confidence","runner_up","confirmer"}:
+        return False
+    owl = selection.get("confirmer")
+    if calibrated:
+        if (selection["method"]!="calibrated" or not finite(selection["confidence"]) or not finite(selection["runner_up"])
+                or not _supports_shallow_lock(selection)):
+            return False
+    elif (not isinstance(owl,dict) or set(owl)!={"status","confidence","margin"}
             or not all(finite(v) for v in (selection["confidence"],selection["runner_up"],
                                           owl["confidence"],owl["margin"]))
             or not _supports_shallow_lock(selection)):
@@ -141,8 +149,11 @@ def _capture_reference_evidence(query, reference, crop, result):
     for side in ("left","right"):
         physical[side+"_force"] = (forces.get(side) or {}).get("min")
     selection = {k:recognition.get(k) for k in ("status","confidence","runner_up")}
-    selection["confirmer"] = {k:(recognition.get("confirmer") or {}).get(k)
-                              for k in ("status","confidence","margin")}
+    if recognition.get("method")=="calibrated":
+        selection["method"] = "calibrated"
+    else:
+        selection["confirmer"] = {k:(recognition.get("confirmer") or {}).get(k)
+                                  for k in ("status","confidence","margin")}
     payload = dict(physical=physical,selection=selection,crop_sha256=sha256(crop.tobytes()).hexdigest())
     try:
         bound = dict(payload,sha256=_reference_digest(query,reference,payload))
