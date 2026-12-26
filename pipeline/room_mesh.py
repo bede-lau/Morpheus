@@ -140,8 +140,6 @@ def floor_surface(mesh, matrix, plane, xs, ys):
 
 
 def build(scene, glb=GLB, count=SAMPLES, seed=SEED):
-    from scipy import ndimage
-
     matrix = source_matrix(scene)
     floor = floor_rect(scene)
     xs, ys = axes(floor)

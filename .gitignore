@@ -38,6 +38,7 @@ COORDINATION.md
 # Pinned simulation dependencies and local training evidence
 .morpheus/assets/
 .morpheus/training/
+.morpheus/qa/
 .venv-training/
 
 .hypothesis/
