@@ -12,6 +12,7 @@
 .home-workspace{display:flex;align-items:center;gap:20px;font-size:12px;padding:11px 16px;border:1px solid #c4d2c8;border-radius:30px;transition:background .2s,border-color .2s}
 .home-workspace:hover{background:#e2eae4;border-color:#8da597}
 .home-workspace span{font-size:19px;line-height:1}
+.home-tag{font-size:9px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--home-muted);border:1px solid var(--home-line);border-radius:20px;padding:3px 7px}
 .home-hero{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:30px;padding:56px 0 54px;flex:1}
 .home-eyebrow{font-family:var(--mono);font-size:9px;letter-spacing:.17em;color:#668171}
 .home h1{font-family:Manrope,sans-serif;font-weight:500;font-size:clamp(36px,4.35vw,60px);line-height:1.12;letter-spacing:-.055em;margin:16px 0 22px}

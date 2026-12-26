@@ -7,6 +7,7 @@ The pinned [MuJoCo Menagerie registry](https://github.com/google-deepmind/mujoco
 - Search by name, manufacturer directory or category. Drag to orbit, scroll to zoom and use Reset to restore the home pose. Each model is framed independently. Use the XYZ measurements in millimetres to compare home poses.
 - Sliders cover named, limited single-axis hinges and slides on single-joint links. They preview kinematics without enforcing contacts, coupled joints or balance. Geometry is simplified and uses material colours. The downloadable GLBs contain visual geometry only. The source link opens the corresponding MJCF.
 - **Play arm motion** replays the six SO-101 joint positions recorded at 25 Hz in native MuJoCo. Five position commands exercise reach, gripper closure, lateral motion, release and return. Each endpoint must be within 0.025 radians of its command. This is an unloaded actuator check without a grasped object or learned policy.
+- **Train pick and place** opens the [SO-101 training workbench](TRAINING.md#so-101-tabletop). This separate task uses a free cube, a physical bowl and a learned PPO controller.
 - **Kitchen tasks** filters for Stretch 3, Go2 and G1. Only these profiles have saved kitchen rollouts. Individual tasks may use an alternate robot configuration. New models require their own controllers, task data and validation before being linked to kitchen results.
 
 ## Rebuild the assets

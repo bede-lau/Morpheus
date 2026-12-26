@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build && cp -R public/. dist/
+RUN VITE_MORPHEUS_HOSTED=1 npm run build && cp -R public/. dist/
 
 FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 MUJOCO_GL=egl MORPHEUS_COLLIDER_PATH=/app/output/kitchen/collider.glb

@@ -33,4 +33,19 @@ output/discovery/*
 .openai/
 COORDINATION.md
 *.tsbuildinfo
+.claude/
+
+# Pinned simulation dependencies and local training evidence
+.morpheus/assets/
+.morpheus/training/
+.morpheus/qa/
+.venv-training/
+
+.hypothesis/
 .vercel
+
+# Local scan imports, simulation logs and generated previews
+.morpheus/inputs/
+MUJOCO_LOG.TXT
+outputs/
+public/policies/

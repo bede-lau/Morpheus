@@ -1,0 +1,5 @@
+numpy==2.2.6
+Pillow==12.3.0
+scipy==1.15.3
+trimesh==5.2.6
+fast_simplification==0.2.0

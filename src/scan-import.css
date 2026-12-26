@@ -1,0 +1,29 @@
+.train .scan-import{margin-top:15px;padding:14px 0;border-block:1px solid var(--line);min-width:0}
+.train #scan-file{display:none}
+.train .scan-import p{margin-top:7px;font-size:13px}
+.train .scan-row,.train .scan-legend,.train .scan-positions{display:flex;align-items:center;gap:9px}
+.train .scan-row span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.train .scan-row button,.train .scan-adjust,.train .scan-positions button{min-height:38px;padding:7px 12px;font-size:13px;white-space:nowrap}
+.train .scan-row button:last-child:not(:only-child){padding:8px;border:0}
+.train .scan-adjust{margin-top:8px}
+.train .scan-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.train .scan-settings label{font-size:13px;margin:10px 0 0;min-width:0}
+.train .scan-settings .mor-menu{margin-top:4px}
+.train .scan-settings input{margin-top:4px;padding:7px 10px;height:44px;border-radius:9px}
+.train #scan-preview{display:block;width:100%;height:clamp(160px,25vh,265px);margin:8px 0;border:1px solid var(--line);background:#e3ebe5;cursor:crosshair;border-radius:8px}
+.train .scan-legend{font-size:12px;color:var(--sub);flex-wrap:wrap;gap:6px 14px}
+.train .scan-legend span,.train .scan-positions button{display:flex;gap:6px;align-items:center}
+.scan-legend span::before,.scan-positions button::before{content:"";display:inline-block;width:10px;height:10px;background:#486657;border-radius:2px}
+.scan-legend span:nth-child(2)::before{background:#edc897}
+.scan-legend span:last-child::before{background:#f7f9f5;border:1px solid var(--line)}
+.train .scan-positions{margin-top:10px;flex-wrap:wrap;gap:6px}
+.train .scan-positions button{flex:1 0 auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:5px 9px}
+.train .scan-positions button[aria-pressed=true]{background:#e8f3ea;border-color:var(--green)}
+.scan-positions button::before{display:none}
+.scan-positions #scan-start::before{display:block;border-radius:50%;background:#174bce}
+.scan-positions #scan-goal::before{display:block;border-radius:50%;background:white;border:2px solid var(--green);box-sizing:border-box}
+.train .scan-edit{margin-top:7px}
+.train #scan-stop-name{height:38px;border-radius:9px;padding:6px 10px}
+.train label.scan-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;font-weight:500;margin:12px 0}
+.train #scan-confirm{width:17px;height:17px;flex-shrink:0;accent-color:var(--green);margin:1px 0 0}
+.train #scan-use{width:100%}

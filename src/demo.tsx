@@ -11,6 +11,7 @@ import { currentEvent, ROBOTS, type Replay, type RobotId, type Verdict } from '.
 import { computeBounds, roomFootprintBounds } from './geometry';
 import { suggestedCutawayHeight } from './cutaway';
 import { AMBER, GREEN, backOut, captureAround, createFlash, createRing, createScanPlane, createSphereReveal, easeInOutCubic, easeOutCubic, fadeColliders, loadAsset, progress, project } from './demo-fx';
+import { HOSTED } from './hosted';
 import './demo.css';
 import './landing.css';
 
@@ -318,7 +319,7 @@ export default function Demo(){
     </div>
     {ui.stage!=='empty'&&<header className="d-brand"><Brand/></header>}
     {ui.stage==='empty'&&<main className="home">
-      <header className="home-header"><a className="home-brand" href="/" aria-label="Morpheus home"><Brand/><span>Home robotics, in perspective.</span></a><nav className="home-actions"><a className="home-workspace" href="/?view=robots">Robot library</a><a className="home-workspace" href="/?view=workspace">Open workspace <span aria-hidden="true">↗</span></a></nav></header>
+      <header className="home-header"><a className="home-brand" href="/" aria-label="Morpheus home"><Brand/><span>Home robotics, in perspective.</span></a><nav className="home-actions"><a className="home-workspace" href="/?view=robots">Robot library</a><a className="home-workspace" href="/?view=train&robot=g1">Train a robot{HOSTED&&<small className="home-tag">local</small>}</a><a className="home-workspace" href="/?view=workspace">Open workspace <span aria-hidden="true">↗</span></a></nav></header>
       <section className="home-hero" aria-labelledby="home-title">
         <div className="home-intro"><span className="home-eyebrow">A NEW PERSPECTIVE</span><h1 id="home-title">See your home<br/>through new eyes.</h1><p>Turn a kitchen scan into a simulation,<br className="home-wide-break"/> then see how each robot moves through it.</p></div>
         <div className="home-glasses"><Brand large/><span>Same room. Different possibilities.</span></div>
@@ -333,7 +334,7 @@ export default function Demo(){
       <footer className="home-footer"><span><i aria-hidden="true"/>Start with a space. Find what fits.</span><nav aria-label="Preparation tools"><a href="/?view=objects">Object library</a><a href="/?view=builder">Environment builder <span aria-hidden="true">↗</span></a></nav></footer>
     </main>}
     {ui.stage==='loading'&&<div className="d-loading"><span className="d-spin"/>{ui.status||'loading'}</div>}
-    {ui.stage==='ready'&&(d?<div className="d-cta"><button onClick={()=>show.current?.startMorph()}>MORPH TO SIM <span>→</span></button><small>{d.office?'scan → terra → luna':'scan → objects → physics → robots'}</small></div>
+    {ui.stage==='ready'&&(d?<div className="d-cta">{!d.office&&<button onClick={()=>location.assign('/?view=train&room=kitchen')}>{HOSTED?'TRAIN LOCALLY IN KITCHEN →':'TRAIN IN KITCHEN →'}</button>}<button onClick={()=>show.current?.startMorph()}>MORPH TO SIM <span>→</span></button><small>{d.office?'scan → terra → luna':'scan → objects → physics → robots'}</small></div>
       :<div className="d-cta"><small>{ui.room} · scan preview</small><button onClick={back}>← HOME</button><small>pipeline demo runs on the rustic kitchen</small></div>)}
     {ui.stage==='morph'&&d&&<>
       <nav className="d-phases">{PHASES.slice(0,d.office?3:PHASES.length).map((p,i)=><span key={p} className={i===phase?'on':i<phase?'past':''}><b>{pad(i+1)}</b>{p}</span>)}</nav>

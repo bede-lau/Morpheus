@@ -1,3 +1,4 @@
+import {ReuiSelect} from './reui-dropdown';
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUpRight, ChevronRight, Download, Pause, Play, RotateCcw, Search} from 'lucide-react';
 import {Brand} from './brand';
@@ -6,6 +7,7 @@ import catalog from './catalog/index.json';
 import trace from './catalog/arm-motion.json';
 import notices from './catalog/licenses.txt?url';
 import './robot-library.css';
+import { HOSTED } from './hosted';
 
 const labels: Record<string,string> = {
   ARM:'Arms', DUAL_ARM:'Dual arms', HUMANOID:'Humanoids', QUADRUPED:'Quadrupeds',
@@ -85,10 +87,10 @@ export default function RobotLibrary(){
       <aside className="lib-browser">
         <div className="lib-heading"><h1>Models</h1><small>{visible.length} / {models.length}</small></div>
         <label className="lib-search"><Search size={16}/><input type="search" placeholder="Search models" aria-label="Search models" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-        <select aria-label="Filter models" value={filter} onChange={e=>setFilter(e.target.value)}>
+        <ReuiSelect aria-label="Filter models" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="">All categories</option><option value="tasks">Kitchen tasks</option>
           {Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v} ({models.filter(m=>m.category===k).length})</option>)}
-        </select>
+        </ReuiSelect>
         <div className="lib-list">
           {visible.map(m=><button key={m.id} aria-pressed={m.id===model.id} onClick={()=>{
             if(m!==model){history.pushState(null,'','/?view=robots&model='+m.id);select(m);}
@@ -113,7 +115,8 @@ export default function RobotLibrary(){
           <dt>Cameras</dt><dd>{Object.keys(meta.cameras).length}</dd></dl>}
         {model.id==='so101'?<><button className="lib-action" disabled={!meta} onClick={()=>play(!playing)}>
           {playing?<Pause size={16}/>:<Play size={16}/>}{playing?'Pause motion':frame.current?'Resume motion':'Play arm motion'}</button>
-          <p>6 s · Recorded in MuJoCo. Watch the arm reach, close its gripper and return home.</p></>:
+          <p>6 s · Recorded in MuJoCo. Watch the arm reach, close its gripper and return home.</p>
+          <a className="lib-action" href="/?view=train&robot=so101">{HOSTED?'Train pick and place · local':'Train pick and place'} <ArrowUpRight size={16}/></a></>:
           model.task?<a className="lib-action" href={'/?view=workspace&robot='+model.task}>Open kitchen tasks <ArrowUpRight size={16}/></a>:
           <p>3D inspection only. No kitchen trials recorded for this model.</p>}
         {!!joints.length&&<section className="lib-joints"><div className="lib-heading"><h3>Pose joints</h3><button onClick={home}>Reset</button></div>
