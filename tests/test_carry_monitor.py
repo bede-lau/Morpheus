@@ -235,12 +235,12 @@ class EpisodeTests(unittest.TestCase):
         for station in STATIONS:
             for phase,after in (("lift",6),("hold",3),("carry",6)):
                 with self.subTest(station=station,phase=phase):
-                    self.assert_ended(Watch(pull,phase,after,station=station),{"carry_lost","carry_slipping"})
+                    self.assert_ended(Watch(pull,phase,after,station=station),{"carry_lost","carry_slipping","carry_unseen"})
 
     def test_a_swapped_object_ends_the_request(self):
         for station in STATIONS:
             with self.subTest(station=station):
-                self.assert_ended(Watch(swap,"carry",6,station=station),{"carry_lost","carry_slipping","identity_conflict","neighbour_moved"})
+                self.assert_ended(Watch(swap,"carry",6,station=station),{"carry_lost","carry_slipping","carry_unseen","identity_conflict","neighbour_moved"})
 
     def test_a_dropped_object_leaves_the_neighbours_alone(self):
         for station in STATIONS:
@@ -257,7 +257,7 @@ class EpisodeTests(unittest.TestCase):
         self.assertEqual(run.result["stop"].code,"stale_observation")
         self.assertIsNone(run.at)
         run = Watch(pull,"lift",6,hook=stale("place"))
-        self.assert_ended(run,{"carry_lost","carry_slipping"})
+        self.assert_ended(run,{"carry_lost","carry_slipping","carry_unseen"})
 
     def test_the_arm_waits_on_a_frame_without_evidence(self):
         real,calls,asked = C.in_hand,[0],[]
@@ -267,13 +267,13 @@ class EpisodeTests(unittest.TestCase):
             points,colors = real(*a,**k)
             return (points[:0],colors[:0]) if calls[0]==8 else (points,colors)
 
-        class Asked(Centered):
+        class Asked(GraspPolicy):
             def act(self, observation):
                 asked.append(observation.t)
                 return super().act(observation)
 
         with patch.object(C,"in_hand",blink):
-            result,_ = episode(place="right",policy=Asked(place="right"))
+            result,_ = episode(place="right",policy=Asked(Centered(),place="right"))
         self.assertIsNone(result["stop"])
         self.assertEqual(int((np.diff(asked)>.075).sum()),1)        # one frame was not the policy's to answer
         self.assertTrue(V.placement_verdict(result,"right",.005)[0])

@@ -21,7 +21,8 @@ ARM = .02               # rise of the closed hand that starts a carry
 LEFT = .30              # share of the first in-hand picture; a loss leaves less than this
 FEW = 12                # matching pixels: fewer than this show nothing
 EMPTY = .65             # share of the uncovered object that the camera may see past before the hand counts as empty
-SLIDE = .03             # meters an object may move against the fingers; completed development carries stay below .025
+SLIDE = .05             # meters an object may settle against the fingers in all
+SUDDEN = .010           # and within three frames. Held objects creep by .008 at most, lost ones jumped by .013 or more
 CLOSE = .006            # meters between a seen point and the remembered shape that still match
 CLEARER = .12           # how much better a shifted shape must match before it counts as a slide
 SHIFTS = np.arange(-20,21)*.003
@@ -300,10 +301,12 @@ class CarryMonitor:
         if self._neighbour_gone(seen):
             return self._stop("neighbour_moved","Another object moved while the target was carried. Check the surface, then ask again.",seen.t)
         points,colors = in_hand(seen.rgb,seen.depth,seen.calibration,seen.commands,self.support,self.rig,self.skin)
-        slide = 0.
+        slide = sudden = 0.
         if len(points) and self.reference is not None:
             slide,own = self.reference.match(points)
             points,colors = points[own],colors[own]
+            self.path = [*self.path[-3:],slide]
+            sudden = slide-self.path[0]         # away from the first grip only: the surface pushes a settled object back
         count = len(points)
         share = None if self.reference is None else count/self.reference.count
         # The hand can come to cover the object. Seeing past the place where it should be is what shows a loss.
@@ -313,7 +316,7 @@ class CarryMonitor:
         match = alike(self.identity,palette(colors)) if count>=FEW else None
         record.trace.append((round(float(seen.t),3),count,round(slide,4),None if match is None else round(match,3),round(past,3)))
         del record.trace[:-40]
-        measured = dict(share=share,past=past,slide_m=slide,alike=match,rise_m=rise)
+        measured = dict(share=share,past=past,slide_m=slide,sudden_m=sudden,alike=match,rise_m=rise)
         if not shown:
             self.missing += 1
             if self.missing<UNSEEN_FRAMES and not gone:
@@ -327,9 +330,9 @@ class CarryMonitor:
             return self._stop("identity_conflict","What the hand holds does not look like the object that was chosen. "
                               "Check what it picked up before asking again.",seen.t,**measured)
         if self.reference is None:
-            self.reference = Shape(points)
+            self.reference,self.path = Shape(points),[0.]
             share = 1.
-        elif rise>ARM and abs(slide)>=SLIDE:
+        elif slide>=SLIDE or sudden>=SUDDEN:
             return self._stop("carry_slipping","The object was sliding out of the fingers, so the robot stopped. Take it from the hand or "
                               "clear the surface below, then ask again.",seen.t,**measured)
         record.last_seen_t = seen.t

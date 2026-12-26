@@ -50,7 +50,7 @@ perception selected. The episode ends with no further command, no retry and no s
 
 - `carry_lost`: the camera sees past the place where the object was held
 - `carry_unseen`: the object cannot be seen in the hand for two frames
-- `carry_slipping`: it has moved 3 cm or more against the fingers
+- `carry_slipping`: it has moved 1 cm against the fingers within three frames, or 5 cm in all
 - `identity_conflict`: what is in the hand does not have the colours of the selected object
 - `neighbour_moved`: the camera sees past a neighbour that was there
 

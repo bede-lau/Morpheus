@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from . import grasp_model
-from .carry_monitor import hand_color, in_hand
+from .carry_monitor import hand_color, hand_pose, in_hand
 from .policy_interface import Done, Episode, Look, Setpoint, Stop
 from .policy_perception import clusters, make_target, seen_past, visibility, without_hand
 from .semantic_perception import discover_candidates, point_image
@@ -324,10 +324,10 @@ class GraspPolicy:
         return self._look("open_hand")
 
     def _between(self, seen):
-        """Middle and top of what shows between the fingers, in the tool frame. None when too little shows."""
+        """Middle and top of what shows between the fingers, in the tool frame, and the tool's height. None when too little shows."""
         view = seen.detail
         points,_ = in_hand(view.rgb,view.depth,view.calibration,seen.commands,self.target.support,self.rig,self.skin)
-        return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)))
+        return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)),float(hand_pose(seen.commands)[0][2]))
 
     def _after_open_hand(self, seen, now):
         self.before = self._between(seen)
@@ -344,7 +344,7 @@ class GraspPolicy:
         self.closed = self._between(seen)
         if self.closed is None:
             return self._loosen("missed",seen)
-        if self.before is not None and self.closed[1]-self.before[1]>CLIMB:
+        if self._climbed(self.closed)>CLIMB:
             return self._loosen("loose",seen)
         self._enter("test")
         return None
@@ -361,9 +361,10 @@ class GraspPolicy:
 
     def _after_test(self, seen, now):
         held = self._between(seen)
-        if held is None or held[0][2]-self.closed[0][2]<-STAYED:
+        # The top edge is compared: raising an object also uncovers its lower part, which moves the middle of what shows.
+        if held is None or held[1]-self.closed[1]<-STAYED:
             return self._loosen("missed",seen)
-        if np.linalg.norm(held[0]-self.closed[0])>CLIMB or self._climbed(held)>CLIMB:
+        if np.linalg.norm(held[0][:2]-self.closed[0][:2])>CLIMB or self._climbed(held)>CLIMB:
             return self._loosen("loose",seen)
         self.held = held
         self._enter("lift")
@@ -371,7 +372,8 @@ class GraspPolicy:
 
     def _climbed(self, held):
         """How far the object has moved up the fingers since before they closed."""
-        return held[1]-(self.before or self.closed)[1]
+        squeezed = 0. if self.before is None else self.closed[1]+self.closed[2]-self.before[1]-self.before[2]    # the hand sinks as it closes
+        return squeezed+held[1]-self.closed[1]
 
     def _loosen(self, kind, seen):
         """The object is still where it was. Put it back, then try another grasp."""
