@@ -322,6 +322,33 @@ def workplace(record, scan=None, area=None):
     return Place(area, record, items, round(min(CROUCH, max(0., COUNTER - area.height)), 9))
 
 
+def replay(frames, place, area):
+    """The recorded frames in the frame of the room's work area, where the browser draws the room."""
+    matrix = _matrix(area.cell) @ np.linalg.inv(_matrix(place.cell))
+    turn = _quaternion(math.atan2(matrix[1, 0], matrix[0, 0]))
+
+    def moved(part):
+        w, x, y, z = part["quat"]
+        a, _, _, b = turn
+        return dict(part, pos=(matrix[:3, :3] @ part["pos"] + matrix[:3, 3]).tolist(), quat=[a * w - b * z, a * x - b * y, a * y + b * x, a * z + b * w])
+
+    result = []
+    for frame in frames:
+        frame = dict(frame, geoms=[moved(g) for g in frame["geoms"]],
+                     objects=[dict(moved(o), name=o["label"]) if "label" in o else moved(o) for o in frame["objects"]])
+        if frame.get("selected_object") is not None:
+            frame["selected_object"] = next((o["name"] for i, o in enumerate(frame["objects"]) if f"prop_{i}" == frame["selected_object"]), frame["selected_object"])
+        if "door" in frame:
+            frame["door"] = moved(frame["door"])
+        middle = moved(dict(pos=frame["bowl"], quat=frame["quat"]))
+        result.append(dict(frame, bowl=middle["pos"], quat=middle["quat"]))
+    return result
+
+
+def _matrix(cell):
+    return np.array(cell).reshape(4, 4).T
+
+
 # --- doors --------------------------------------------------------------------------------------------------------------
 
 DOOR_X, KNOB, STEM = 1.184, .025, .024     # the front of a door in the bench, and the grip that the hand knows how to hold

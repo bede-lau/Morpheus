@@ -362,6 +362,8 @@ class DiscoveryJobs:
             result.update(failure_code="prop_revision_mismatch",error=str(exc))
         except Exception:
             result.update(status="failed",error="Discovery could not verify or save a simulated program.")
+        if place is not None:
+            result["frames"] = room_manipulation.replay(result["frames"],place,scene)
         if self._room_changed(run):
             result.update(status="failed",failure_code="stale_revision",
                           error="The room was changed during this run, so its result no longer counts. Start again with the newest version.")

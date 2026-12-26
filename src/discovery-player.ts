@@ -14,6 +14,19 @@ export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop
 export function discoveryPose(p:Pose):[number,number,number,number]{
   return [p.quat[1],p.quat[2],p.quat[3],p.quat[0]];
 }
+/** What can be asked in a measured room. `reason` says why it cannot. */
+export type RoomAction={action:'lift'|'move'|'on'|'beside'|'open';target:string;text:string;ready:boolean;code:string|null;reason:string|null;reference?:string;side?:string};
+/** One request of each kind that works, so the suggestions show everything the robot can do here. */
+export function suggestActions(actions:RoomAction[]=[],pushes:string[]=[]){
+  const kinds=(['lift','move','on','beside','open'] as const).flatMap(kind=>actions.filter(a=>a.ready&&a.action===kind).slice(0,1).map(a=>a.text));
+  return [...kinds,...pushes.slice(0,1)];
+}
+/** Every reason once, with the kinds of request it stops. */
+export function refusedActions(actions:RoomAction[]=[]){
+  const found=new Map<string,string[]>();
+  for(const a of actions)if(!a.ready&&a.reason)found.set(a.reason,[...(found.get(a.reason)??[]),a.text]);
+  return [...found].map(([reason,texts])=>({reason,texts}));
+}
 /** An object from a measured room. Sizes are exact, per axis, in metres. */
 export type MeasuredObject={dimensions:[number,number,number];shape:'box'|'cylinder'|'ellipsoid';rgba:number[];asset?:string|null};
 export type MeasuredProp=Prop&{dimensions:[number,number,number];id:string;asset:string|null};
@@ -278,7 +291,7 @@ export function goalMarkers(goals:Goal[]=[]){
 export function taskHelp(scene:Pick<Scene,'name'|'surface'|'regions'|'obstacles'> & {objects:{name:string}[]}){
   const [west,south,east,north]=scene.surface;
   if(isOwnRoom(scene.name))return {objects:scene.objects.map(({name})=>name).join(', '),bounds:`X ${west} to ${east} m; Y ${south} to ${north} m`,
-    patterns:['Push the A d cm to the left or right','Push the A d cm forward or back','Push A to (x, y)']};
+    patterns:['Pick up the A','Move the A to the left, to the right, forward or back','Open the A, for a door','Push the A d cm to the left or right','Push the A d cm forward or back','Push A to (x, y)']};
   const patterns=['Push A to (x, y)', 'Put A left or right of B by d m', 'Separate A and B by at least d m',
     'Line up A, B and C along x or y spaced d m'];
   const regions=scene.regions.map(([name])=>name==='zone'?'marked zone':name);
