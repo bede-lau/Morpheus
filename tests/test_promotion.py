@@ -228,6 +228,12 @@ def test_evidence_that_is_missing_or_unequal_gives_no_verdict(change, code):
     refused(code,P.decide,manifest,sheet,RULE)
 
 
+def test_too_little_evidence_on_earlier_tasks_is_not_called_a_fall():
+    manifest,sheet = sheet_of("better")
+    verdict = P.decide(manifest,sheet,P.Rule(least_target=20,least_earlier=20,margin=.01))
+    assert verdict["reasons"]==["earlier_fall_not_ruled_out"]
+
+
 def test_the_verdict_does_not_depend_on_the_order_of_the_rows():
     manifest,sheet = sheet_of("regressing")
     first = P.decide(manifest,sheet,RULE)

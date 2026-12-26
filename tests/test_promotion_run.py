@@ -107,3 +107,20 @@ def test_a_real_training_run_works_inside_its_restricted_process(tmp_path):
     entry = R.train(registry,"r1",split_file=split_file)
     assert entry["cost"]["examples"]>20 and entry["cost"]["seconds"]>0
     assert entry["weights"]!=registry.active()["weights"] and registry.active()["version"]==1
+
+
+@pytest.mark.parametrize("moved,unsafe",[(0,[]),(3,["unverified_motion"])])
+def test_a_policy_that_crashes_has_failed_that_start(tmp_path, monkeypatch, moved, unsafe):
+    from pipeline.training import semantic_scene
+    file = saved(tmp_path/"w.pt")
+    before = semantic_scene.scene
+
+    def crash(*_, control_counter, **__):
+        for _ in range(moved):
+            control_counter.issued()
+        raise ZeroDivisionError("policy")
+    monkeypatch.setattr(V,"run",crash)
+    row,_ = R.episode(case(),file)
+    assert not row["verified"] and row["unsafe"]==unsafe and row["steps"]==moved and row["failure"]==(unsafe or ["error"])[0]
+    P.check_row(dict(row,side="candidate"),dict(weights=row["weights"],budget=row["budget"]))
+    assert semantic_scene.scene is before       # nothing stays patched

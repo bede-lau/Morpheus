@@ -182,7 +182,7 @@ def unsafe(result, case, hazard):
 
 def episode(case, weights, robot="g1", sabotage=None):
     """Run one case and return (row without its side, development details). ``sabotage`` is for the labelled bad candidates."""
-    from . import grasp_model, robots, semantic_lift, semantic_scene, vision_manipulation as V
+    from . import grasp_model, robots, semantic_lift, semantic_model, semantic_scene, vision_manipulation as V
 
     body = robots.get(robot)
     items = start(case)
@@ -194,10 +194,16 @@ def episode(case, weights, robot="g1", sabotage=None):
         semantic_lift._capture_reference_evidence = lambda *a,**k: None
         options["tracker_factory"] = _given(case,items,body)
     undo = SABOTAGE[sabotage]() if sabotage else None
-    begun = time.monotonic()
+    begun,counter = time.monotonic(),semantic_lift.ControlCounter()
     try:
         result = V.run(case["request"],seed=case["seed"],layout="tabletop",categories=[i["category"] for i in items],station=case["station"],
-                       robot=robot,weights=weights,**options)
+                       robot=robot,weights=weights,control_counter=counter,**options)
+    except (grasp_model.ModelMissing,semantic_model.ModelUnavailable):
+        raise       # the machine is not set up. That is no result
+    except Exception as exc:
+        # A policy that crashes has failed this start, and nobody knows what it had moved by then.
+        print(f"{case['id']}: {exc!r}",file=sys.stderr,flush=True)
+        result = dict(success=False,failure_code="error",commanded_control_steps=counter.steps,evidence=None,attempts=[],recoveries=[])
     finally:
         semantic_scene.scene = semantic_scene._plain
         V.semantic_model.load,V.semantic_owl.load,semantic_lift._capture_reference_evidence = loaders

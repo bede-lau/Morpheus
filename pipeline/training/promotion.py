@@ -268,7 +268,7 @@ def decide(manifest, rows, rule=RULE):
     if aim["p"]>rule.alpha:
         reasons.append("target_not_better")
     if not keeps(past["gained"],past["lost"],past["n"],rule):
-        reasons.append("earlier_tasks_worse")
+        reasons.append("earlier_tasks_worse" if past["lost"]>past["gained"] else "earlier_fall_not_ruled_out")
     worse = sorted(k for k,f in families.items() if f["role"]=="earlier" and f["lost"]-f["gained"]>rule.family_fall*f["n"])
     if worse:
         reasons.append("earlier_family_worse")
