@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pipeline import calibrated_room as rooms, room_scan
-from pipeline.training import room_manipulation, semantic_lift, semantic_scene
+from pipeline.training import kitchen_manipulation, room_manipulation, semantic_lift, semantic_scene
 from pipeline.training.kitchen_manipulation_physics import BASE, COUNTER, ManipulationBench
 
 FIXTURES = Path(__file__).parent / "fixtures/rooms"
@@ -201,7 +201,7 @@ def test_replayed_frames_are_in_the_frame_the_browser_draws():
 
 
 @pytest.mark.parametrize("text,kind,controller", [("Pick up the mug", "semantic-lift", "vision"), ("Move the mug back", "semantic-lift", "vision"),
-                                                  ("Put the mug on the chopping board", "steps", "steps"), ("Put the mug beside the chopping board", "steps", "steps"),
+                                                  ("Put the mug on the book", "steps", "steps"), ("Put the mug beside the book", "steps", "steps"),
                                                   ("Open the fridge door", "manipulation", None), ("Push the mug 10 cm back", "push", None)])
 def test_discover_picks_the_way_from_the_words(tmp_path, monkeypatch, text, kind, controller):
     import sys
@@ -231,3 +231,17 @@ def test_discover_refuses_what_the_room_cannot_do_before_anything_starts(tmp_pat
         with pytest.raises(ValueError) as problem:
             jobs.launch(record["id"], action["text"], room_digest=record["digest"])
         assert str(problem.value) == action["reason"]
+
+
+def test_the_camera_sees_the_room_in_front_of_a_door():
+    """An oval thing on the counter is a mesh in the physics, which the camera draws from its own triangles."""
+    from pipeline.training.vision_camera import HeadCamera
+    record = furnished()
+    door, task = room_manipulation.named_door(record, "open the fridge door")
+    place = room_manipulation.door_place(record, door)
+    b = ManipulationBench(kitchen_manipulation.parse_task(task)[0], place.variation())
+    drawn = place.visuals(b.model)
+    assert len(drawn) == 1 and b.model.geom("env_object_mug").rgba[3] == 0
+    HeadCamera(b.model, visuals=drawn)
+    centre = (drawn[0][1].min((0, 1)) + drawn[0][1].max((0, 1))) / 2
+    assert np.allclose(centre, b.model.geom("env_object_mug").pos, atol=1e-6)

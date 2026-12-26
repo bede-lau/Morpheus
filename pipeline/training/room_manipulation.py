@@ -377,6 +377,10 @@ class NoDoor(ValueError):
         self.code = code
 
 
+def _oval(item):
+    return item["shape"] == "cylinder" and abs(item["dimensions"][0] - item["dimensions"][1]) > 1e-6
+
+
 @dataclass(frozen=True)
 class DoorPlace:
     """The robot in front of one door of a measured room. The bench knows the parts by the names of the kitchen cupboard."""
@@ -420,7 +424,14 @@ class DoorPlace:
         return view
 
     def visuals(self, _):
-        return ()
+        """Oval things, which the camera cannot draw from the solid shapes. They stand still, so they belong to the world body."""
+        yaw, out = math.atan2(self.turn[1][0], self.turn[0][0]), []
+        for o in self.record["objects"]:
+            if o["shape"] and _oval(o):
+                turned = rooms.rotation(scan_room._turned(yaw, o["quaternion"]))
+                out.append((0, scan_room.prism_triangles(o["dimensions"]) @ turned.T + self._put(o["position"]),
+                            np.array([round(255 * c) for c in o["rgba"][:3]], np.uint8)))
+        return tuple(out)
 
     def variation(self, seed=None):
         hinge = dict(side=self.door["hinge"], damping=self.door["damping"], friction=self.door["friction"], handle_height=self.door["handle"][2] + self.low)
@@ -454,6 +465,8 @@ class DoorPlace:
         for o in self.record["objects"]:
             if o["shape"]:
                 geom = room_physics.object_geom(assets, "env_object_" + o["id"], o)
+                if _oval(o):
+                    geom["rgba"] = "0 0 0 0"            # drawn by `visuals`
                 ET.SubElement(world, "geom", dict(geom, pos=text(self._put(o["position"])), quat=text(scan_room._turned(yaw, o["quaternion"]))))
 
     def add_items(self, root, world, items):

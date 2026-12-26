@@ -22,9 +22,9 @@ from pipeline.training import room_manipulation, scan_room  # noqa: E402
 FIXTURES = ROOT / "tests/fixtures/rooms"
 # label, model, size in metres, solid shape, weight, place on the surface in room metres, turn
 MUG, CUP = ("kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21), ("kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16)
-BOARD, BOOK = ("morpheus_chopping_board", (.17, .27, .0184), "box", .34), ("morpheus_book", (.16, .22, .0324), "box", .45)
+BOOK = ("morpheus_book", (.16, .22, .0324), "box", .45)
 THINGS = {
-    "galley": [("mug", *MUG, (.16, .88), .3), ("chopping board", *BOARD, (-.14, .93), math.pi / 2)],
+    "galley": [("mug", *MUG, (.16, .88), .3), ("book", *BOOK, (-.14, .93), math.pi / 2)],
     "reading-room": [("cup", *CUP, (.05, -.20), 0.), ("book", *BOOK, (.04, .12), 0.)],
 }
 DOORS = {

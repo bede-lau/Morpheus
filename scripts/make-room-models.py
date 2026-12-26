@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two plain models for measured rooms: a book and a chopping board. Flat on top, so other things can stand on them.
+"""A plain model for measured rooms: a book, flat on top, so other things can stand on it.
 
 Made from coloured boxes, CC0. Same files as a prepared SimReady model, so the Builder and Discover find them by themselves.
 """
@@ -13,7 +13,6 @@ from PIL import Image, ImageDraw
 OUT = Path(__file__).resolve().parents[1] / "output/simready/prepared"
 # Each box: low corner, high corner, colour. Metres, Z up.
 PAGES, COVER, GOLD = (.93, .90, .80), (.60, .10, .12), (.90, .74, .36)
-WOOD, DARK, HOLE = (.80, .60, .37), (.70, .49, .28), (.28, .19, .11)
 
 
 def book():
@@ -26,14 +25,6 @@ def book():
     rows += [((x - .0042, -y + .004, h), (x - .0038, y - .004, h + .0008), (.74, .70, .60)) for h in np.arange(.007, z - .006, .004)]
     rows += [((-x + t, s * (y - .004) - .0002, h), (x - .004, s * (y - .004) + .0002, h + .0008), (.74, .70, .60)) for s in (-1, 1) for h in np.arange(.007, z - .006, .004)]
     return "book", "red book", rows
-
-
-def board():
-    x, y, z = .085, .135, .018
-    edges = np.linspace(-x, x, 8)
-    rows = [((a, -y, 0), (b, y, z), WOOD if i % 2 else DARK) for i, (a, b) in enumerate(zip(edges, edges[1:]))]
-    rows += [((-.022, y - .034, z), (.022, y - .020, z + .0004), HOLE)]
-    return "chopping board", "wooden chopping board", rows
 
 
 def write(ident, category, name, rows):
@@ -85,6 +76,5 @@ def write(ident, category, name, rows):
 
 
 if __name__ == "__main__":
-    for make in (book, board):
-        category, name, rows = make()
-        write("morpheus_" + category.replace(" ", "_"), category, name, rows)
+    category, name, rows = book()
+    write("morpheus_" + category, category, name, rows)
