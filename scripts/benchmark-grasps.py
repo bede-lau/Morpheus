@@ -303,7 +303,7 @@ def finished(work, todo, workers, stall, deadline, setup=None, args=(), each=25)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","held_out"),default="development")
+    parser.add_argument("--split",choices=("development","check","held_out"),default="development")
     parser.add_argument("--root",type=Path,default=HERE.parent,help="Code to evaluate")
     parser.add_argument("--weights",type=Path,help="Scorer to evaluate; the root's own by default")
     parser.add_argument("--place",action="store_true",help="Ask for a move instead of a lift")

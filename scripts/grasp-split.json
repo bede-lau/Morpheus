@@ -7,6 +7,18 @@
     "scenes_per_family": 8, "scenes_per_object": 8,
     "stations": ["kitchen", "workshop"], "first_seed": 61000000, "held_starts": [610001, 610002, 610003]
   },
+  "check": {
+    "purpose": "Fresh scenes of the development kinds. The policy was tuned on the scenes in 'development', so those cannot decide.",
+    "compare": "Commit 85ab628 with its own weights against the final weights with the code that trained them, one run each",
+    "go_to_held_out_if": ["Three of three is at least the old policy's", "Lifts are at least the old policy's",
+      "The share of episodes that disturb a neighbour is at most 0.5 percentage points above the old policy's",
+      "No object loses 3 or more of its 8 scenes, in lifts or in three of three"],
+    "otherwise": "Report the tie or loss. The held-out scenes stay unused.",
+    "families": ["box", "cylinder", "dome", "stack", "ring", "handle"],
+    "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"],
+    "scenes_per_family": 8, "scenes_per_object": 8,
+    "stations": ["kitchen", "workshop"], "first_seed": 61200000, "held_starts": [612001, 612002, 612003]
+  },
   "held_out": {
     "families": ["ell", "mushroom", "dumbbell", "arch", "star", "pyramid", "cone", "tray"],
     "catalogue": ["bottle", "truck", "tape roll", "helmet", "toy car", "lantern", "stereo", "chair"],
