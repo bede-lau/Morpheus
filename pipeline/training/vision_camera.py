@@ -181,8 +181,6 @@ class HeadCamera:
         self.meshes = tuple((i, _mesh(int(model.geom_type[i]), tuple(model.geom_size[i])),
                              np.rint(np.clip(model.geom_rgba[i, :3], 0, 1)*255).astype(np.uint8))
                             for i in range(model.ngeom) if model.geom_rgba[i, 3] > 0.)
-        tints = getattr(scan,"tints",{})
-        self.meshes = tuple((i,triangles,tints.get(model.geom(i).name,color)) for i,triangles,color in self.meshes)
         self.shell = frozenset(i for i,_,_ in self.meshes
                                if model.geom(i).name in _ROOM_SHELL
                                or scan is not None and model.geom(i).name.startswith("env_")

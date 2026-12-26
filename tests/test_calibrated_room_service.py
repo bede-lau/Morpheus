@@ -296,3 +296,18 @@ def test_a_second_room_from_the_same_scan_gets_its_own_name(galley):
     store, record = galley
     again, third = store.create(draft("galley")), store.create(draft("galley"))
     assert [again["name"], third["name"]] == [record["name"] + " 2", record["name"] + " 3"]
+
+
+def test_a_push_says_why_its_search_ended_and_different_pushes_are_different():
+    from pipeline.training import discovery, scan_room
+    data = json.loads((FIXTURES / "galley.json").read_text())
+    room = scan_room.work_cell(rooms.create(data, scan=room_scan.read(FIXTURES / "galley.spz")))
+    texts = scan_room.examples(room, limit=None, distances=(.06, .08, .10), every=True)
+    assert len(texts) == len(set(texts)) > 8
+    assert set(scan_room.examples(room)) <= set(texts)
+    goals = parse_request(room, "Push the tin 10 cm to the left")
+    now = iter(range(0, 10_000, 5))
+    late = discovery.discover(room, goals, clock=lambda: next(now))
+    assert late["status"] == "failed" and late["metrics"]["search"]["stopped"] == "time"
+    few = discovery.discover(room, goals, budget=1)
+    assert few["metrics"]["search"]["stopped"] == "tries" and few["metrics"]["search"]["tries"] == 1

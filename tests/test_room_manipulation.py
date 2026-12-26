@@ -92,7 +92,7 @@ def test_nothing_moves_when_nobody_touches_it(room):
     assert np.linalg.norm(data.xpos[list(b.props)] - start, axis=1).max() < .002
 
 
-def test_the_first_picture_shows_the_whole_surface_without_the_hand_or_holes(room):
+def test_the_first_picture_shows_the_whole_surface_without_the_hand(room):
     _, where = room
     b = bench(where)
     data, _ = b.reset()
@@ -114,7 +114,6 @@ def test_the_first_picture_shows_the_whole_surface_without_the_hand_or_holes(roo
     colours = rgb[v[inside], u[inside]].astype(int)
     fingers = np.rint(np.array(kitchen_manipulation_physics._FINGER_RGBA[:3]) * 255)
     assert (np.abs(colours - fingers).max(axis=1) > 2).all()
-    assert (np.abs(colours - 128).max(axis=1) > 2).all()        # the simulator's own grey, where the scan has no points
 
 
 def test_the_built_in_kitchen_is_unchanged():

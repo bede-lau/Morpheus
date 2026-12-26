@@ -120,11 +120,13 @@ def _push_camera_search(bench, *, start_seed, budget, check, clock, progress, re
     outcomes = {}
     trials = steps = 0
     best = float("-inf")
+    stopped = "tries"
 
     def run(plan):
-        nonlocal trials,steps,best
+        nonlocal trials,steps,best,stopped
         cost = sum(row[-1] for row in plan)+SETTLE
         if plan and (clock()-start>=_WALL_LIMIT or steps+cost>_MAX_STEPS):
+            stopped = "time" if clock()-start>=_WALL_LIMIT else "steps"
             return None
         result,view = _push_camera_trial(bench,plan,start_seed=start_seed,phase=phase,
                                         record=False,check=check,frame_hook=frame_hook)
@@ -138,11 +140,16 @@ def _push_camera_search(bench, *, start_seed, budget, check, clock, progress, re
 
     goals = tuple(g for g in bench.goals if g["kind"]!="avoid")
     plan,trace = learn(run([]),run,goals=goals,jaw_enabled=False,budget=budget,max_segments=MAX_SEGMENTS)
+    # Why the search ended. One that ran out of time might have found a push on a faster or quieter computer.
+    ended = dict(tries=trials-1,seconds=round(clock()-start,2),stopped=stopped)
     if record:
         result,_ = _push_camera_trial(bench,plan,start_seed=start_seed,phase=phase,
                                       record=True,check=check,frame_hook=frame_hook)
     else:
         result = outcomes[tuple(plan)]
+    if result["success"]:
+        ended["stopped"] = "passed"
+    result = dict(result,metrics=dict(result["metrics"],search=ended))
     return plan,dict(result,reward_trace=trace),trials-1,steps
 
 

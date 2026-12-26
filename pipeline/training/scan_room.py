@@ -301,19 +301,6 @@ def _assemble(record, cell):
                     digest=record["digest"], revision=record["revision"], title=record["name"], cell=tuple(float(v) for v in matrix.T.ravel().round(12)), start=start)
 
 
-def _tints(statics, points, colours):
-    """The usual colour of the scan on each solid shape. It shows where the scan has a gap or a replaced object stood."""
-    found = {}
-    for s in statics:
-        local = np.abs((points - s["position"]) @ rooms.rotation(s["quaternion"])) - np.array(s["size"]) / 2
-        near = np.abs(local.max(axis=1)) < .03
-        if near.sum() >= 30:
-            found["env_" + s["id"]] = (np.clip(np.median(colours[near], axis=0), 0, 1) * 255 + .5).astype(np.uint8)
-            if s.get("role") == "floor":
-                found["floor"] = found["env_" + s["id"]].copy()     # the plane that everything stands on
-    return found
-
-
 class Backdrop:
     """The measured scan behind the work area, without the splats of the things that were replaced."""
 
@@ -324,15 +311,12 @@ class Backdrop:
             if item["replaces"]:
                 low, high = rooms.site_box(item["replaces"], .015)
                 keep &= ~((points > low) & (points < high)).all(axis=1)
-        self.tints = _tints(record["statics"], points[keep], scan.colours[keep])
         cell = np.array(room.cell).reshape(4, 4).T
         points = points @ cell[:3, :3].T + cell[:3, 3]
         keep &= (np.abs(points[:, :2]) < 4.5).all(axis=1)
         self.points, self.colours, self.opacity = points[keep], scan.colours[keep].astype(np.float32), scan.opacity[keep]
         self.radii = scan.radii[keep] * record["calibration"]["scale"]
         self.palette = np.array(list(room.palette.values()), np.uint8)
-        for tint in self.tints.values():
-            tint[2] ^= any((tint == known).all() for known in self.palette)
         self.info = dict(status="room_scan", registered_kitchen=False, fallback=False, sample_free=False, scan_file=record["source"]["fileName"],
                          expected_sha256=record["source"]["sha256"], actual_sha256=scan.sha256, expected_bytes=None, actual_bytes=None, reason=None)
 
@@ -403,13 +387,13 @@ def pushed(room, name, metres, direction):
     return round(item.xy[0] + dx * metres, 6), round(item.xy[1] + dy * metres, 6)
 
 
-def examples(room, limit=4):
-    """Requests that fit: the target is reachable, on the surface, and nothing stands in between."""
+def examples(room, limit=4, distances=(.10, .08), every=False):
+    """Requests that fit: the target is reachable, on the surface, and nothing stands in between. One distance per direction, or ``every`` one."""
     found = []
     for o in room.objects:
         options = []
         for direction, step in DIRECTIONS.items():
-            for metres in (.10, .08):       # on development seeds the learner managed these and often missed longer pushes
+            for metres in distances:       # on development seeds the learner managed these and often missed longer pushes
                 target = pushed(room, o.name, metres, direction)
                 try:
                     compile_goals(room, [dict(kind="at", obj=o.name, xy=list(target), tol=.03)])
@@ -423,8 +407,9 @@ def examples(room, limit=4):
                 behind = (o.xy[0] - step[0] * (o.radius + .05), o.xy[1] - step[1] * (o.radius + .05))
                 if min([1., *others, *walls]) > .015 and inside(behind, workspace(room)) and not any(touches(behind, r, .03) for r, _ in room.obstacles):
                     options.append((min([.1, *others, *walls]), metres, direction))
-                    break
+                    if not every:
+                        break
         options.sort(reverse=True)
         found.append([f"Push the {o.name} {metres * 100:.0f} cm {'to the ' if direction in ('left', 'right') else ''}{direction}" for _, metres, direction in options])
-    ordered = [row[i] for i in range(4) for row in found if i < len(row)]
+    ordered = [row[i] for i in range(max(map(len, found), default=0)) for row in found if i < len(row)]
     return ordered[:limit]
