@@ -7,7 +7,7 @@ Frames. The base frame has x forward, y left and z up, with its origin at the bo
 y runs across the jaw, from the fixed pad to the moving one, z is up and x is level along the pads. The pads meet AHEAD
 behind the tool point, which is where the shared grasp candidates and height maps expect them for a jaw of this size.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 import numpy as np
@@ -129,6 +129,8 @@ def width(jaw):
 @dataclass(frozen=True)
 class So101Rig(Rig):
     geometry: tuple = ()        # every number above that changes what the hand does, so datasets can be told apart
+    # Frames by which the hand trails its command: these servos follow almost at once. It does not change what the hand does.
+    trail: float = field(default=0.,repr=False)
 
     mirrored = False
     depth = .044
@@ -144,6 +146,35 @@ class So101Rig(Rig):
         turn = np.array(((1+(c-1)*ox*ox,(c-1)*ox*oy,-s*ox),((c-1)*ox*oy,1+(c-1)*oy*oy,-s*oy),(s*ox,s*oy,c)))
         back = np.array((AHEAD,0.,0.))
         return tuple((tuple(turn@(center+back)-back),tuple(np.abs(turn)@half)) for center,half in self.boxes)
+
+    def on_hand(self, points, tool, yaw, jaw, margin):
+        """Boolean per point in the tool frame: is it on the arm, with the jaw closed by ``jaw``?
+
+        The points are brought to the hand as ``boxes`` describes it, upright with the jaw open.
+        """
+        points = np.asarray(points,dtype=float).reshape(-1,3)
+        c,s = math.cos(yaw),math.sin(yaw)
+        base = points@np.array(((c,s,0.),(-s,c,0.),(0.,0.,1.)))         # from the tool point, along the base's axes
+        tilt = lean(math.hypot(tool[0]-PAN_X,tool[1]))
+        pan = -solve(tool,yaw,width(jaw))[0][0]
+        down,across,_ = _hand(0.,0.,0.,pan,math.sin(tilt),math.cos(tilt),(-s,c),0.)
+        up,across = -np.array(down),np.array(across)
+        axes = np.stack((np.cross(across,up),across,up),axis=1)
+        # The hand leans about the point between its pads, and all of it shifts as its one jaw closes.
+        upright = (base+AHEAD*np.array((c,s,0.)))@axes-(AHEAD,jaw,0.)
+        turn = jaw_angle(width(0.))-jaw_angle(width(jaw))
+        hinge = np.array((PIVOT[0]-FIXED-JAW_MAX,PAD+PIVOT[1]))
+        y,z = (upright[:,1:]-hinge).T
+        c,s = math.cos(turn),math.sin(turn)
+        opened = np.column_stack((upright[:,0],c*y-s*z+hinge[0],s*y+c*z+hinge[1]))
+        hit = np.zeros(len(points),bool)
+        still = 1+len(FIXED_FINGER)
+        for i,(center,half) in enumerate(self.boxes):
+            hit |= np.all(np.abs((upright if i<still else opened)-center)<np.add(half,margin),axis=1)
+        base = base+np.asarray(tool)
+        for center,axes,half in self.arm(tool,yaw):
+            hit |= np.all(np.abs((base-center)@axes)<np.add(half,margin),axis=1)
+        return hit
 
     def arm(self, tool, yaw):
         """The links behind the hand, from the commanded pose and the arm's own geometry."""
