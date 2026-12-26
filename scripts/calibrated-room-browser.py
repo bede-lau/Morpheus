@@ -96,6 +96,57 @@ class Tour:
             self.shot(name + "-solid")
         return json.loads(canvas.get_attribute("data-drawn-sizes"))
 
+    def swap(self, ident, at, size, category):
+        """Replace one thing in the scan with a real model, then confirm its estimates."""
+        page = self.page
+        page.goto(f"{self.url}/?view=objects&room={ident}")
+        self.button("Swap an object").wait_for()
+        page.wait_for_timeout(1500)
+        self.button("Swap an object").click()
+        self.button("Top").click()
+        page.wait_for_timeout(1000)
+        page.mouse.click(*at)
+        for axis, value in zip(("Width", "Depth", "Height"), size):
+            page.get_by_label(axis, exact=True).fill(str(value))
+        self.shot("6-picked")
+        self.button("Or choose from the library yourself").click()
+        page.get_by_label("Asset category").select_option(category, force=True)
+        page.locator(".object-asset").first.click()
+        self.button("Replace selected splats").wait_for()
+        self.shot("7-fit")
+        self.button("Replace selected splats").click()
+        self.button("Save changes").click()
+        page.get_by_text("To check").first.wait_for()
+        page.get_by_text("To check").first.click()
+        self.shot("8-estimates")
+        page.get_by_label("These look right to me").check()
+        self.button("Save changes").click()
+        page.get_by_text("Teach a skill in this room").wait_for(timeout=60000)
+        self.shot("9-ready")
+
+    def teach(self, direction="to the left"):
+        """Ask for a push with a click on the page, wait for the result and watch the replay."""
+        page = self.page
+        page.get_by_label("Suggested tasks").get_by_role("button").first.click()
+        page.locator("button[type=submit][form=discovery-form]").click()
+        page.locator(".discover-verdict").wait_for(timeout=300000)
+        page.wait_for_timeout(2500)
+        self.shot("11-learned")
+        return page.locator(".discover-verdict").inner_text()
+
+    def edit(self, ident, axis, metres):
+        """The size editor belongs to another change, so the new size goes straight to the worker."""
+        record = self.api("/api/training/rooms/" + ident)[1]
+        item, before = record["objects"][0], record["objects"][0]["dimensions"][:]
+        item["dimensions"][axis] = metres
+        status, saved = self.api("/api/training/rooms/" + ident, dict(baseDigest=record["digest"], objects=record["objects"], rest=item["id"]))
+        assert status == 200, saved
+        after = saved["objects"][0]["dimensions"]
+        assert all(after[k] == before[k] for k in range(3) if k != axis) and after[axis] == metres, (before, after)
+        status, body = self.api("/api/training/discovery", dict(room=ident, task="Push the mug 10 cm to the left", room_digest=record["digest"]))
+        assert status == 409 and body["code"] == "stale_revision", (status, body)
+        return dict(before=before, after=after, staleJob=[status, body])
+
     def compare(self, ident, drawn):
         record = self.api("/api/training/rooms/" + ident)[1]
         errors = {o["label"]: max(abs(a - b) for a, b in zip(o["dimensions"], drawn[o["label"]])) for o in record["objects"] if o["label"] in drawn}
@@ -108,6 +159,7 @@ def main():
     parser.add_argument("--url", default="http://127.0.0.1:5174")
     parser.add_argument("--out", type=Path, default=ROOT / "output/room-browser")
     parser.add_argument("--demo", type=Path)
+    parser.add_argument("--pick", type=float, nargs=2, default=(880, 508), help="Where the yellow candle is on the screen")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
@@ -124,6 +176,11 @@ def main():
                     assert status == 409 and body["code"] == "stale_revision"
             ident = tour.build()
             tour.discover(ident, "5-not-ready", solid=False)
+            tour.swap(ident, args.pick, (.10, .10, .10), "mug")
+            tour.report["own room"] = tour.compare(ident, tour.discover(ident, "10-ready"))
+            tour.report["verdict"] = tour.teach()
+            tour.report["edit"] = tour.edit(ident, 1, .11)
+            tour.report["own room after"] = tour.compare(ident, tour.discover(ident, "12-edited"))
         finally:
             tour.report["pageErrors"] = tour.errors
             (args.out / "result.json").write_text(json.dumps(tour.report, indent=1))

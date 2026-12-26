@@ -162,7 +162,9 @@ class RoomStore:
                 raise ValueError("Expected a list of objects.")
             kept = data.get("objects", record["objects"])
             added = rooms.objects_from_replacements(data["replacements"], prepared_assets(), [o.get("label") for o in kept if isinstance(o, dict)])
-            data = dict(data, objects=[*kept, *added])
+            points = rooms.room_points(record, scan)
+            points = None if points is None else points[scan.solid]
+            data = dict(data, objects=[*kept, *(rooms.seat(o, points) for o in added)])
         if set(data) & {"name", "calibration", "environment", "objects"}:
             record = rooms.update(record, scan=scan, **{k: data[k] for k in ("name", "calibration", "environment", "objects") if k in data})
         if "rest" in data:

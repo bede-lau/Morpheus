@@ -305,3 +305,33 @@ def test_fixtures_are_the_generated_ones(tmp_path):
         new, old = room_scan.read(tmp_path / f"{name}.spz"), room_scan.read(FOLDER / f"{name}.spz")
         np.testing.assert_array_equal(new.points, old.points)
         assert (FOLDER / f"{name}.spz").stat().st_size < 400_000
+
+
+def test_a_table_cut_into_pieces_is_still_one_surface():
+    from pipeline.training import scan_room
+    piece = lambda x0, x1, y0, y1, top: dict(role="obstacle", position=[(x0 + x1) / 2, (y0 + y1) / 2, top / 2], size=[x1 - x0, y1 - y0, top], quaternion=[1., 0., 0., 0.])
+    pieces = [piece(0, .3, 0, 1, .5), piece(.3, .7, 0, .4, .5), piece(.3, .7, .4, 1, .5)]
+    (joined,) = scan_room._joined(pieces, 0.)
+    assert np.allclose(joined["size"][:2], [.7, 1.]) and np.isclose(joined["position"][2] + joined["size"][2] / 2, .5)
+    # A gap is never bridged, and one whole table needs no joining.
+    (joined,) = scan_room._joined([pieces[0], piece(.4, .7, 0, 1, .5), piece(.7, .8, 0, 1, .5)], 0.)
+    assert np.allclose(joined["size"][:2], [.4, 1.])
+    assert not list(scan_room._joined(pieces[:1], 0.))
+
+
+def test_cutting_out_an_object_leaves_no_step_in_a_table_made_of_pieces():
+    piece = lambda ident, x0, x1, top: dict(id=ident, type="box", role="obstacle", position=[(x0 + x1) / 2, 0., top / 2], size=[x1 - x0, 1., top], quaternion=[1., 0., 0., 0.])
+    site = dict(position=[.1, 0., .49], size=[.07, .07, .06], surfaceZ=.460)
+    kept, removals = rooms.resolve_statics([piece("a", 0, .2, .518), piece("b", .2, .7, .457)], [dict(id="candle", replaces=site)], np.zeros((0, 3)))
+    assert {round(c["position"][2] + c["size"][2] / 2, 6) for c in kept} == {.457}
+    assert removals and not any(rooms.blocks_site(c, site) for c in kept)
+
+
+def test_a_swapped_object_is_set_down_on_the_surface_the_scan_shows():
+    rng = np.random.default_rng(64000003)
+    table = np.c_[rng.uniform(-.35, .35, 4000), rng.uniform(-.5, .5, 4000), rng.normal(.46, .001, 4000)]
+    thing = np.c_[rng.uniform(-.03, .03, 400), rng.uniform(-.03, .03, 400), rng.uniform(.46, .52, 400)]
+    item = dict(position=[0., 0., .50], quaternion=[1., 0., 0., 0.], dimensions=[.08, .08, .125], replaces=dict(position=[0., 0., .50], size=[.09, .09, .12]))
+    seated = rooms.seat(item, np.r_[table, thing])
+    assert abs(seated["replaces"]["surfaceZ"] - .46) < .001 and abs(seated["position"][2] - .0625 - .46) < .001
+    assert rooms.seat(item, thing) == item, "without a surface around it the object stays where the person put it"

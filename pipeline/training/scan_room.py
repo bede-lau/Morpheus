@@ -129,12 +129,47 @@ def _bounds(position, quaternion, size):
     return np.array(position) - half, np.array(position) + half
 
 
+def _joined(statics, ground):
+    """The largest rectangle at each height that several boxes cover together. Proposed shapes cut one table top into pieces."""
+    boxes = [_bounds(s["position"], s["quaternion"], s["size"]) for s in statics if s.get("role") != "floor" and rooms.aligned(s) is not None]
+    levels = []
+    for _, high in boxes:
+        if HEIGHTS[0] <= high[2] - ground <= HEIGHTS[1] and not any(abs(high[2] - level) < .003 for level in levels):
+            levels.append(float(high[2]))
+    for level in levels:
+        solid = [(low, high) for low, high in boxes if high[2] > level - .003 and low[2] < level - .003]
+        if sum(abs(high[2] - level) < .003 for _, high in solid) < 2:
+            continue
+        xs, ys = (np.unique(np.round([v for low, high in solid for v in (low[k], high[k])], 6)) for k in (0, 1))
+        middle_x, middle_y = (xs[1:] + xs[:-1]) / 2, (ys[1:] + ys[:-1]) / 2
+        covered = np.zeros((len(middle_x), len(middle_y)), bool)
+        for low, high in solid:
+            covered |= np.outer((middle_x > low[0]) & (middle_x < high[0]), (middle_y > low[1]) & (middle_y < high[1]))
+        best = 0., None
+        for a in range(len(middle_x)):
+            column = np.ones(len(middle_y), bool)
+            for b in range(a, len(middle_x)):
+                column &= covered[b]
+                start = None
+                for c, full in enumerate([*column, False]):
+                    if full and start is None:
+                        start = c
+                    elif not full and start is not None:
+                        area = (xs[b + 1] - xs[a]) * (ys[c] - ys[start])
+                        if area > best[0]:
+                            best = area, (xs[a], ys[start], xs[b + 1], ys[c])
+                        start = None
+        if best[1]:
+            x0, y0, x1, y1 = map(float, best[1])
+            yield dict(position=[(x0 + x1) / 2, (y0 + y1) / 2, level - .01], size=[x1 - x0, y1 - y0, .02], quaternion=[1., 0., 0., 0.])
+
+
 def _cells(record):
     """Every surface and side the robot could use, with the objects it would reach."""
     statics = record["statics"]
     floors = [s for s in statics if s.get("role") == "floor"]
     ground = max((s["position"][2] + s["size"][2] / 2 for s in floors), default=0.)
-    for support in statics:
+    for support in (*statics, *_joined(statics, ground)):
         yaw = _yaw(support["quaternion"])
         top = support["position"][2] + support["size"][2] / 2 - ground
         if support.get("role") == "floor" or yaw is None or not HEIGHTS[0] <= top <= HEIGHTS[1] or min(support["size"][:2]) < .20:

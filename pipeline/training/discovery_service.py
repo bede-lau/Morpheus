@@ -519,15 +519,17 @@ class DiscoveryJobs:
             await self.task
 
 
-def public_room(room, rooms=None):
+def public_room(room, rooms=None, digest=None):
     if rooms is not None and is_room(room):
         try:
-            record = rooms.load(room)
+            record = rooms.load(room,digest,pinned=False)
         except KeyError as exc:
             raise ValueError(exc.args[0]) from None
         report = rooms.check(record)
         area = report["workArea"]
-        return {"examples":area["examples"] if area else [],"scene":asdict(rooms.cell(record)) if area else None,"check":report,
+        scene = rooms.cell(record) if area else None
+        return {"examples":area["examples"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene)) if area else None,"check":report,
+                "current":rooms.current_digest(room)==record["digest"],
                 "room":{k:record[k] for k in ("id","name","revision","digest")}}
     scene = get_room(room)
     result = {"examples":list(EXAMPLES[room]),"scene":asdict(scene)}
@@ -668,7 +670,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
         return web.json_response({"status":"refine","paused":paused},status=202)
 
     async def examples(req):
-        return web.json_response(await asyncio.to_thread(public_room,req.query.get("room","kitchen"),discovery.rooms))
+        return web.json_response(await asyncio.to_thread(public_room,req.query.get("room","kitchen"),discovery.rooms,req.query.get("digest")))
 
     path = prefix+"/discovery"
     service.router.add_post(path,create)

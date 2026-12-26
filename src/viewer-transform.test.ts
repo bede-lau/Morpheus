@@ -9,7 +9,7 @@ test('backend matrix replaces provisional alignment exactly, is idempotent, and 
   const root=new THREE.Group();root.position.set(7,-4,2);root.rotation.x=-Math.PI/2;root.updateMatrixWorld(true);
   const raw=[new THREE.Vector3(1,2,3),new THREE.Vector3(-2,1,-1)];
   const points=new Float32Array(raw.flatMap(p=>p.clone().applyMatrix4(root.matrixWorld).toArray()));
-  const view=Object.assign(Object.create(RoomViewer.prototype),{sourceRoot:root,points,basePoints:points,baseRotation:new THREE.Quaternion(),offset:new THREE.Vector3(),scale:1,info:null,cutaway:null,clearMeasure(){},home(){}}) as RoomViewer;
+  const view=Object.assign(Object.create(RoomViewer.prototype),{sourceRoot:root,points,basePoints:points,baseRotation:new THREE.Quaternion(),offset:new THREE.Vector3(),scale:1,info:null,cutaway:null,camera:new THREE.PerspectiveCamera(),orbit:{target:new THREE.Vector3(),update(){}},clearMeasure(){},home(){}}) as RoomViewer;
   const matrix=new THREE.Matrix4().compose(new THREE.Vector3(2,3,4),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.PI/2),new THREE.Vector3(2,2,2));
   for(let iteration=0;iteration<2;iteration++){
     view.applyWorldTransform(matrix.toArray());

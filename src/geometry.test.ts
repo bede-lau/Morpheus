@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeBounds, estimateFloorZ, proposeColliders, roomFootprintBounds, scaleFromMeasurement, transformPoints } from './geometry.ts';
+import { computeBounds, estimateFloorZ, fitToScan, proposeColliders, roomFootprintBounds, scaleFromMeasurement, transformPoints } from './geometry.ts';
 
 test('room footprint drops a thin exterior strip that percentile bounds keep', () => {
   const points: number[] = [];
@@ -77,4 +77,19 @@ test('invalid input and calibration fail clearly', () => {
   assert.throws(() => proposeColliders(roomPoints(), { cellSize: 0 }), /Invalid/);
   assert.throws(() => proposeColliders(roomPoints(), { maxBoxes: 1 }), /Invalid/);
   assert.throws(() => proposeColliders(roomPoints(), { floorZ: 100 }), /above/);
+});
+
+test('proposed boxes shrink to the scan, pieces of one table are level, and nothing grows', () => {
+  const points: number[] = [];
+  for (let x = 0; x <= .7001; x += .02) for (let y = 0; y <= 1.0001; y += .02) points.push(x, y, .46 + ((points.length % 7) - 3) * .0005);
+  const box = (id: string, x0: number, x1: number, y0: number, y1: number, top: number) => ({ id, name: id, type: 'box' as const, role: 'obstacle' as const, source: 'geometry-proposal' as const, enabled: true,
+    position: [(x0 + x1) / 2, (y0 + y1) / 2, top / 2] as [number, number, number], size: [x1 - x0, y1 - y0, top] as [number, number, number], quaternion: [1, 0, 0, 0] as [number, number, number, number] });
+  const before = [box('a', 0, .44, 0, 1.1, .5), box('b', .44, .88, 0, 1.1, .6)], after = fitToScan(before, points);
+  const top = (c: typeof before[0]) => c.position[2] + c.size[2] / 2, right = (c: typeof before[0]) => c.position[0] + c.size[0] / 2;
+  assert.equal(top(after[0] as typeof before[0]), top(after[1] as typeof before[0]));
+  assert.ok(Math.abs(top(after[0] as typeof before[0]) - .461) < .003);
+  assert.ok(Math.abs(right(after[1] as typeof before[0]) - .7) < .01);
+  assert.ok(Math.abs(right(after[0] as typeof before[0]) - .44) < 1e-9, 'the joint between two pieces stays closed');
+  after.forEach((c, i) => c.size.forEach((v, k) => assert.ok(v <= before[i].size[k] + 1e-9)));
+  assert.deepEqual(fitToScan(before, []), before);
 });

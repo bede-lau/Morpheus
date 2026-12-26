@@ -25,6 +25,7 @@ SCALE_UNCERTAINTY_LIMIT = .02
 DIMENSION_TOLERANCE_M = .001
 MIN_DISTANCE_M = .20
 SITE_MARGIN, SITE_RISE, THIN = .010, .010, .010
+SEAT_RING = .10
 EVIDENCE_POINTS = 6
 NOT_CONTENT = {"id", "name", "revision", "parentDigest", "savedAt", "digest", "cameraRegistration"}
 # Whole-object densities in kg/m³ of the bounding shape. Guesses, and always listed as estimates.
@@ -319,6 +320,36 @@ def _static(collider, low, high, suffix=""):
     return dict(collider, id=(collider["id"] + suffix)[:96], position=((low + high) / 2).round(9).tolist(), size=(high - low).round(9).tolist(), quaternion=[1., 0., 0., 0.])
 
 
+def seat(item, points):
+    """Set a new object down on the surface the scan shows around the thing it replaces. A box drawn by hand is a few centimetres off."""
+    site = item.get("replaces")
+    if not isinstance(site, dict) or points is None:
+        return item
+    if {"position", "size"} - set(site):
+        return item
+    centre, half = np.array(site["position"], float), np.array(site["size"], float) / 2
+    away = np.abs(points - centre)
+    ring = points[(away[:, :2] < half[:2] + SEAT_RING).all(axis=1) & (away[:, 2] < half[2] + SEAT_RING) & ~(away[:, :2] < half[:2]).all(axis=1), 2]
+    if len(ring) < EVIDENCE_POINTS:
+        return item
+    heights = np.sort(ring)                                            # the 1 cm band holding the most points is the flat part
+    inside = np.searchsorted(heights, heights + .01, side="right") - np.arange(len(heights))
+    start = int(inside.argmax())
+    if inside[start] < max(EVIDENCE_POINTS, .3 * len(heights)):
+        return item                                                    # no clear surface: leave it, and let the checks speak
+    surface = round(float(np.median(heights[start:start + inside[start]])), 4)
+    lift = half_extents(item)[2]
+    return dict(item, position=[*item["position"][:2], round(surface + float(lift), 9)], replaces=dict(site, surfaceZ=surface))
+
+
+def _level_with_neighbours(site, cut, statics):
+    """The height to cut down to. A table top proposed in pieces must not be left with a step of a few millimetres."""
+    low, high = cut
+    tops = [box[1][2] for box in map(aligned, statics) if box is not None
+            and (np.minimum(box[1][:2], high[:2]) - np.maximum(box[0][:2], low[:2]) > -1e-6).all() and abs(box[1][2] - site["surfaceZ"]) <= SITE_RISE]
+    return float(min(tops, key=lambda top: abs(top - site["surfaceZ"]))) if tops else site["surfaceZ"]
+
+
 def resolve_statics(colliders, objects, evidence=None):
     """Cut replaced objects out of the static shapes.
 
@@ -341,7 +372,6 @@ def resolve_statics(colliders, objects, evidence=None):
 
     for ident, site in sites:
         cut_low, cut_high = site_box(site, SITE_MARGIN)
-        surface = site["surfaceZ"]
         kept = []
         for collider in statics:
             box = aligned(collider)
@@ -352,6 +382,7 @@ def resolve_statics(colliders, objects, evidence=None):
                 removals.append(dict(collider=collider["id"], object=ident, action="removed", note="Turned box in the place of the object."))
                 continue
             low, high = box
+            surface = _level_with_neighbours(site, box, statics)
             pieces = []
             if surface - low[2] >= THIN:
                 pieces.append((low, np.array([high[0], high[1], surface]), "", True))

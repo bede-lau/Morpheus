@@ -10,11 +10,11 @@ The top bar is the journey. Each step has its own row of pages, plus a "Next" li
 | --- | --- | --- |
 | Home | Start here, and recent Discover runs from this browser | `/` |
 | 1 Space | Import a scan | `/?view=train&room=custom` |
-| | Room builder | `/?view=builder`, `/builder.html` |
-| | Swap in objects | `/?view=objects` |
+| | Room builder: measure, make solid, save | `/?view=builder` (`&room=`), `/builder.html` |
+| | Swap in objects, and review those in a saved room | `/?view=objects` (`&room=`) |
 | | Take the tour | `/?view=demo` |
 | 2 Robot | Robot library | `/?view=robots` |
-| 3 Teach | Discover skills | `/?view=discover` (`&room=`, `&run=`) |
+| 3 Teach | Discover skills, also in your own rooms | `/?view=discover` (`&room=`, `&run=`) |
 | | Walk a route | `/?view=train` (`&room=`, `&robot=`) |
 | | Tabletop arm | `/?view=train&robot=so101` |
 | | Follow an object | `/?view=vision` |

@@ -282,3 +282,38 @@ export function proposeColliders(points: Float32Array, options: ProposalOptions 
   });
   return result;
 }
+
+/**
+ * Proposed boxes are whole grid cells, rounded up. Pull their tops and free sides in to where the scan really ends, so a table top is as
+ * high as the table and pieces of one surface are level. Boxes only shrink, and a side moves only when it hangs over by more than 3 cm.
+ */
+export function fitToScan(boxes: Collider[], points: ArrayLike<number>, hang = 0.03): Collider[] {
+  const quantile = (v: number[], q: number) => v[Math.min(v.length - 1, Math.max(0, Math.round(q * (v.length - 1))))];
+  const tops: { box: Collider; top: number; area: number }[] = [];
+  const next = boxes.map(box => {
+    if (box.role === 'floor' || (box.quaternion && Math.abs(box.quaternion[0]) < 1 - 1e-9)) return box;
+    const low = box.position.map((v, i) => v - box.size[i] / 2), high = box.position.map((v, i) => v + box.size[i] / 2), inside: number[][] = [[], [], []];
+    for (let i = 0; i + 2 < points.length; i += 3) {
+      if (points[i + 2] < low[2] + 0.02 || [0, 1, 2].some(k => points[i + k] < low[k] - 1e-6 || points[i + k] > high[k] + 1e-6)) continue;
+      for (let k = 0; k < 3; k++) inside[k].push(points[i + k]);
+    }
+    if (inside[0].length < 24) return box;
+    inside.forEach(v => v.sort((a, b) => a - b));
+    for (const k of [0, 1]) {
+      const a = quantile(inside[k], .002), b = quantile(inside[k], .998);
+      if (b - a > .02) { if (a - low[k] > hang) low[k] = a; if (high[k] - b > hang) high[k] = b; }
+    }
+    const top = quantile(inside[2], .99); if (top - low[2] > .02) high[2] = Math.min(high[2], top);
+    const fitted: Collider = { ...box, position: low.map((v, i) => (v + high[i]) / 2) as Vec3, size: low.map((v, i) => high[i] - v) as Vec3 };
+    tops.push({ box: fitted, top: high[2], area: fitted.size[0] * fitted.size[1] });
+    return fitted;
+  });
+  tops.sort((a, b) => a.top - b.top);
+  for (let i = 0; i < tops.length;) {
+    let j = i + 1; while (j < tops.length && tops[j].top - tops[i].top < .012) j++;
+    const same = tops.slice(i, j), level = same.reduce((best, t) => t.area > best.area ? t : best).top;
+    for (const { box, top } of same) { const bottom = box.position[2] - box.size[2] / 2; if (top !== level) { box.size[2] = level - bottom; box.position[2] = (level + bottom) / 2; } }
+    i = j;
+  }
+  return next;
+}
