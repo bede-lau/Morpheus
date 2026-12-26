@@ -97,6 +97,8 @@ The handoff's grayscale check (dolphin and shark, neither there) sent no motion 
 
 - Bottles lost 9 verified lifts on the old set. Lantern gained 9 (0 to 9), which hides this in the total.
 - The tape roll in the default pantry scene is now refused, because it looks more like a wheel to the model.
+- The plain apple file in `tests/test_local_props.py` is now refused, because it looks more like a tomato. That test is
+  about replay, so it now uses the earlier selector.
 - A saved skill for a weakly recognised object can be refused at a new start. One development cup passed 1 of 3.
 
 ## Not solved

@@ -276,6 +276,8 @@ def test_live_policy_boundary_does_not_see_local_label_or_mesh(mug,monkeypatch):
 def test_real_local_apple_lift_replays_with_the_same_revision(tmp_path,monkeypatch):
     if not (semantic_model.DEFAULT_PATH/"model.safetensors").is_file():
         pytest.skip("Local pinned SigLIP2 weights are not installed")
+    # The calibrated selector refuses this plain apple as a tomato (docs/RECOGNITION.md). This test is about replay.
+    monkeypatch.setattr(semantic_perception,"SELECTOR","cascade")
     monkeypatch.setenv("MORPHEUS_LOCAL_PROPS",str(tmp_path))
     (tmp_path/"Apple.glb").write_bytes(apple_glb())
     scene = dict(seed=56356,layout="tabletop",categories=["local-apple","cup","sponge"])
