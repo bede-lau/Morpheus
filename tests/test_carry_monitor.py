@@ -56,6 +56,7 @@ class Bench:
         self.others = [((.6,.2,-.15),(.03,.03,.03),GREEN)]
         self.offset,self.color = np.zeros(3),RED
         self.there = True
+        self.turned = 0.            # share of the block that shows its other, green side
         rgb,depth = draw((.3,-.2,.1),0.,others=[*self.others,(self.start,self.block,RED)])
         self.monitor = C.CarryMonitor(G1)
         grid = lambda c,h: np.stack(np.meshgrid(*[np.linspace(a-b,a+b,31) for a,b in zip(c,h)]),axis=-1).reshape(-1,3)
@@ -71,6 +72,8 @@ class Bench:
         self.t += .05
         at,_,grip = C.hand_pose((before,now))
         rgb,depth = draw(at,grip,held=((-.011,0.,0.)+self.offset,self.block,self.color) if self.jaw and self.there else None,others=self.others)
+        side = np.argwhere((rgb==RED).all(axis=-1))
+        rgb[tuple(side[np.argsort(side[:,1])][:round(self.turned*len(side))].T)] = GREEN
         return self.monitor.observe(PolicyInput(self.t,rgb,depth,CAMERA,(before,now),None))
 
     def carry(self, frames=12):
@@ -168,6 +171,15 @@ class MonitorTests(unittest.TestCase):
         bench.there = False
         self.assertIsNone(bench.frame(Bench.start+(0.,0.,.015)))
         self.assertIsNone(bench.monitor.record.armed_t)
+
+    def test_another_side_that_comes_into_view_little_by_little_is_the_same_object(self):
+        bench = Bench()
+        self.assertIsNone(bench.carry())
+        for bench.turned in np.linspace(0.,1.,11):
+            self.assertIsNone(bench.go(1),bench.turned)
+        self.assertLess(bench.monitor.record.least_alike,C.ALIKE)
+        bench.turned,bench.color = 0.,GREY      # and yet another object is still noticed at once
+        self.assertEqual(bench.go(1).code,"identity_conflict")
 
     def test_the_object_found_again_must_look_like_the_chosen_one(self):
         for color,code in ((RED,None),(GREEN,"identity_conflict")):

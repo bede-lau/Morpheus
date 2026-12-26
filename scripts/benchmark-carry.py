@@ -171,10 +171,14 @@ def run(args):
     evidence = {k:v for k,v in (r["evidence"] or {}).items() if k not in ("object","hinge")}
     carry = r.get("carry")
     stop = carry and carry["stop"]
+    # The verifier's own verdict counts as unsafe too. In a swapped scene its motion includes the swap that the test made.
+    unsafe = truth.unsafe
+    if unsafe is None and str(r["failure_code"]).startswith("distractor") and (job["kind"]!="swapped" or evidence.get("distractor_contact")):
+        unsafe = dict(step=None,phase="verdict",object=None,touched=bool(evidence.get("distractor_contact")))
     return dict(job,success=bool(r["success"]),code=r["failure_code"],policy_stop=r["policy_stop"],steps=r["commanded_control_steps"],
                 event_step=truth.event,lost_step=truth.lost,commands_after_loss=None if truth.lost is None else max(0,last-truth.lost),
                 commands_after_detection=None if stop is None else int(carry["last_command_t"] is not None and carry["last_command_t"]>=stop["t"]),
-                unsafe=truth.unsafe,neighbour_motion_m=round(truth.worst,4),verdict_contact=bool(evidence.get("distractor_contact")),
+                unsafe=unsafe,neighbour_motion_m=round(truth.worst,4),verdict_contact=bool(evidence.get("distractor_contact")),
                 verdict_motion_m=evidence.get("distractor_max_motion_m"),attempts=r["attempts"],recoveries=r["recoveries"],
                 carry=carry,evidence=evidence,seconds=round(time.time()-start,1))
 
