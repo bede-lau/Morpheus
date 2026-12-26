@@ -27,6 +27,8 @@ STEP = 1.2/127
 PER_OBJECT = 14
 NEAR_MISSES = 2         # of those: grasps beside a good one or too close to a neighbour
 PART = 60               # scenes per file on disk
+RECYCLE = 8              # parts per worker before it is replaced
+STALL = 1200             # seconds to wait for one part before giving up
 SHAPES = dict(box=.16,cylinder=.10,ellipsoid=.18,stack=.10,ring=.08,handle=.08,cross=.08,neck=.08,cased=.14)
 
 
@@ -323,16 +325,22 @@ def generate(folder, rollouts, workers, first, miner=None, robot="g1"):
     spent = 0.
     pool = None
     waiting = {}
+    started = 0
     try:
         while total<rollouts:
             if not file(i).is_file():
+                if pool is not None and i not in waiting:       # this pool has done its share: fresh workers give back memory
+                    pool.shutdown()
+                    pool = None
                 if pool is None:
-                    pool = ProcessPoolExecutor(workers,max_tasks_per_child=8,initializer=_start,initargs=(robot,miner and str(miner)))
+                    pool,started = ProcessPoolExecutor(workers,initializer=_start,initargs=(robot,miner and str(miner))),0
                 for j in range(i,i+workers+1):
-                    if j not in waiting and not file(j).is_file():
+                    # max_tasks_per_child would hang for ever on Python 3.12 once every worker has retired.
+                    if j not in waiting and not file(j).is_file() and started<RECYCLE*workers:
                         waiting[j] = pool.submit(_part,first+j*PART)
+                        started += 1
                 began = time.time()
-                data = waiting.pop(i).result()
+                data = waiting.pop(i).result(timeout=STALL)
                 spent += time.time()-began
                 temp = folder/"part.tmp.npz"
                 np.savez_compressed(temp,seconds=time.time()-began,**(dict(zip(COLUMNS,data)) if data else {}))
@@ -344,6 +352,10 @@ def generate(folder, rollouts, workers, first, miner=None, robot="g1"):
             i += 1
             if i%20==0:
                 print(f"{folder.name}: {i*PART} scenes, {total}/{rollouts} rollouts, {spent:.0f} s of new work",flush=True)
+    except BaseException:
+        for process in list((pool and pool._processes or {}).values()):
+            process.kill()
+        raise
     finally:
         if pool is not None:
             pool.shutdown(cancel_futures=True)

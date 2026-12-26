@@ -1,11 +1,13 @@
 """Properties of the grasp trainer that need no trained weights."""
 from contextlib import redirect_stdout
 from dataclasses import replace
+import importlib.util
 import io
 import json
 import math
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -184,7 +186,7 @@ class BudgetTests(unittest.TestCase):
             def shutdown(self, **kwargs): pass
             def submit(pool, function, first):
                 calls.append(first)
-                return SimpleNamespace(result=lambda: self.part(first))
+                return SimpleNamespace(result=lambda timeout=None: self.part(first))
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(T,"ProcessPoolExecutor",Pool), redirect_stdout(io.StringIO()):
             folder = Path(folder)/"data"
@@ -235,3 +237,38 @@ class DeterminismTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class WorkerTests(unittest.TestCase):
+    """On Python 3.12, max_tasks_per_child leaves a pool with no workers and a main process that waits for ever."""
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("benchmark_grasps",Path(__file__).parents[1]/"scripts/benchmark-grasps.py")
+        cls.bench = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.bench)
+
+    def test_every_job_finishes_when_the_workers_are_replaced(self):
+        done = list(self.bench.finished(abs,range(-7,0),2,60,time.time()+90,each=1))
+        self.assertEqual(sorted(done),list(range(1,8)))
+
+    def test_a_job_that_never_ends_stops_the_run(self):
+        began = time.time()
+        with self.assertRaises(TimeoutError):
+            list(self.bench.finished(time.sleep,[120],1,3,time.time()+90))
+        self.assertLess(time.time()-began,30)
+
+    def test_the_trainer_replaces_its_workers_and_goes_on(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(T,"RECYCLE",1), mock.patch.object(T,"STALL",60), \
+             mock.patch.object(T,"_part",_no_grasps), mock.patch.object(T,"_start",_nothing), redirect_stdout(io.StringIO()):
+            data,about = T.generate(Path(folder),12,2,0)
+        self.assertEqual((len(data[2]),about["scenes"]),(12,6*T.PART))
+
+
+def _nothing(*args):
+    pass
+
+
+def _no_grasps(first):
+    """Two labelled grasps, as cheap as possible."""
+    return [np.zeros((2,*grasp_model.SHAPE),np.int8),np.zeros((2,grasp_model.SCALARS),np.float32),np.zeros((2,3),bool),
+            np.zeros(2,np.int64),np.zeros(2,np.int64)]
