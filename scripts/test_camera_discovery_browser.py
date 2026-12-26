@@ -101,9 +101,12 @@ class CustomFishTests(unittest.TestCase):
             validate(qualified,BASE)
 
     def test_missing_target_requires_absent_without_motion(self):
-        result=dict(status="failed",failure_code="absent",recognition=dict(status="absent"),
+        result=dict(status="failed",failure_code="absent",recognition=dict(status="absent"),commanded_control_steps=0,
                     progress=dict(trial=0),frames=[],evidence=None,revalidation=dict(passed=0))
         self.assertEqual(validate(result,MISSING),"absent")
+        for steps in (None,False,1):
+            with self.subTest(steps=steps), self.assertRaises(AssertionError):
+                validate(dict(result,commanded_control_steps=steps),MISSING)
         with self.assertRaises(AssertionError):
             validate(dict(result,frames=[{}]),MISSING)
         with self.assertRaises(AssertionError):
