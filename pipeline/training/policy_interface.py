@@ -25,6 +25,39 @@ class Rig:
     boxes: tuple        # gripper solids in the tool frame with the jaw open: (center, half extents)
     home: tuple         # tool position at reset
 
+    # What a hand may override in a subclass. These are the parts of the interface where hands really differ.
+    mirrored = True     # both fingers move alike, so a grasp and its mirror image are the same grasp
+    depth = math.inf    # how far an object may rise above the tool point before it meets the palm
+    rise = .125         # how far a held object is lifted
+
+    def hand(self, tool, yaw):
+        """The hand's solids at one pose, in the tool frame turned by ``yaw``. The palm comes first."""
+        return self.boxes
+
+    def arm(self, tool, yaw):
+        """Solids of the rest of the robot that its camera may see: (center, rotation, half extents) in the base frame."""
+        return ()
+
+    def reaches(self, grasps):
+        """Boolean per row of x, y, z, yaw."""
+        return np.all((grasps[:,:3]>=self.low)&(grasps[:,:3]<=self.high),axis=1)
+
+    def nearest(self, tool):
+        """The closest reachable tool position."""
+        return np.clip(tool,self.low,self.high)
+
+    def wind(self, grasp):
+        """The yaw of a grasp, plus or minus whole turns, as this wrist can reach it."""
+        return grasp[3]
+
+    def aside(self, tool):
+        """Where the hand draws back to, level, so that it hides as little as possible."""
+        return self.low[0],tool[1]
+
+    def pace(self, current, following, dt):
+        """Change a limited step that the robot still could not follow."""
+        return following
+
 
 @dataclass(frozen=True)
 class Target:
@@ -128,8 +161,9 @@ def limit(rig, current, goal, dt):
     if not np.isfinite(values).all():
         raise InvalidObservation("Policy produced a non-finite command.","invalid_action")
     start = np.asarray(current.tool)
-    step = np.clip(values[:3],rig.low,rig.high)-start
+    step = rig.nearest(values[:3])-start
     step *= min(1.,rig.speed*dt/max(np.linalg.norm(step),1e-9))
     turn = np.clip(values[3]-current.yaw,-rig.yaw_speed*dt,rig.yaw_speed*dt)
     grip = np.clip(np.clip(values[4],0.,rig.jaw_max)-current.jaw,-rig.jaw_speed*dt,rig.jaw_speed*dt)
-    return Setpoint(tuple(map(float,start+step)),float(current.yaw+turn),float(current.jaw+grip),goal.phase)
+    return rig.pace(current,Setpoint(tuple(map(float,start+step)),float(current.yaw+turn),float(current.jaw+grip),
+                                     goal.phase),dt)

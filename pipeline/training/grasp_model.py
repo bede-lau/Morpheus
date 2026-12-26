@@ -76,6 +76,8 @@ def candidates(target, rig):
     levels = []
     for f in RISES:
         z = max(target.support+.017*k,min(top-.004*k,target.support+f*height))
+        if math.isfinite(rig.depth):        # a hand that reaches down over an object is stopped by its own palm
+            z = max(z,top-rig.depth)
         if not levels or z-levels[-1]>.003*k:
             levels.append(z)
     first = _faces(points[:,:2])
@@ -90,7 +92,9 @@ def candidates(target, rig):
                 continue
             a,b = along[above],across[above]
             near,far = np.quantile(a,(.01,.99))
-            deepest = min(near-face-.006*k,(near+far)/2-pad[0]+.013*k)
+            deepest = (near+far)/2-pad[0]+.013*k
+            if math.isinf(rig.depth):       # a palm behind the object stops the hand; one above it does not
+                deepest = min(near-face-.006*k,deepest)
             for step in range(4):
                 u = deepest-.014*k*step
                 if u+tip<near+.012*k:
@@ -106,7 +110,7 @@ def candidates(target, rig):
                 for v in ((low+high)/2+d for d in ((0.,-shift,shift) if shift>.003*k else (0.,))):
                     rows.append((u*c-v*s,u*s+v*c,z,yaw))
     rows = np.array(rows).reshape(-1,4)
-    return rows[np.all((rows[:,:3]>=rig.low)&(rows[:,:3]<=rig.high),axis=1)]
+    return rows[rig.reaches(rows)] if len(rows) else rows
 
 
 def clear(grasps, target, rig, *, margin=.006, climb=.16):
@@ -116,7 +120,7 @@ def clear(grasps, target, rig, *, margin=.006, climb=.16):
         return ok
     for i,g in enumerate(grasps):
         p = frame(target.clutter,g)
-        for center,half in rig.boxes:
+        for center,half in rig.hand(g[:3],g[3]):
             low,high = np.subtract(center,half)-margin,np.add(center,half)+margin
             if np.any((p[:,0]>low[0])&(p[:,0]<high[0])&(p[:,1]>low[1])&(p[:,1]<high[1])
                       &(p[:,2]>low[2])&(p[:,2]<high[2]+climb)):
@@ -131,7 +135,7 @@ def lands(grasps, target, rig):
     result = np.zeros(len(grasps))
     for i,g in enumerate(grasps):
         p = frame(points,g)
-        for center,half in rig.boxes[1:]:
+        for center,half in rig.hand(g[:3],g[3])[1:]:
             result[i] += np.mean(np.all(np.abs(p[:,:2]-center[:2])<half[:2],axis=1)&(p[:,2]>center[2]-half[2]))
     return result
 

@@ -64,6 +64,36 @@ def _geom(parent, name, kind, pos, size, **kwargs):
     return ET.SubElement(parent, "geom", name=name, type=kind, pos=_vec(pos), size=_vec(size), **kwargs)
 
 
+def add_props(root, world, variation, surface, friction_scale=1.):
+    """Put the scene's free objects on a surface. Every robot's bench uses the same ones."""
+    mesh_assets = None
+    for i,prop in enumerate(variation.get("semantic_objects",())):
+        scale = prop["scale"]
+        body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],surface+.0003)),
+                             euler=_vec((0,0,prop["yaw"])))
+        ET.SubElement(body,"freejoint",name=f"prop_free_{i}")
+        if "local_mesh" in prop:
+            from .local_props import DENSITY
+
+            if mesh_assets is None:
+                mesh_assets = ET.SubElement(root,"asset")
+            mesh = f"local_collision_{i}"
+            vertices = prop["local_mesh"].vertices * (scale*prop["asset_scale"])
+            ET.SubElement(mesh_assets,"mesh",name=mesh,vertex=_vec(vertices.ravel()),
+                          inertia="convex",maxhullvert="128")
+            ET.SubElement(body,"geom",name=f"prop_{i}_0",type="mesh",mesh=mesh,
+                          density=str(DENSITY),rgba="0 0 0 0",
+                          friction=_vec((prop["friction"]*friction_scale,.01,.001)))
+            continue
+        for j,part in enumerate(prop["parts"]):
+            color = (*[v*part["shade"] for v in prop["rgba"][:3]],1.)
+            _geom(body,f"prop_{i}_{j}",part["shape"],np.asarray(part["xyz"])*scale,
+                  np.asarray(part["size"])*scale,euler=_vec((0,0,part["yaw"])),
+                  mass=str(prop["mass"]*part.get("mass_share",1/len(prop["parts"]))),
+                  rgba=_vec((*color[:3],0.) if "asset" in prop or part.get("invisible") else color),
+                  friction=_vec((prop["friction"]*friction_scale,.01,.001)))
+
+
 def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=30, friction_scale=1.,
           wrist_yaw=False):
     root = ET.Element("mujoco", model="G1 kitchen cupboard")
@@ -104,32 +134,7 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
               (.024,.012,.012),mass=".016",rgba=".26 .24 .22 1")
         _geom(door,"cupboard_handle","sphere",(.073,side*(width-.055),hinge["handle_height"]-SHELF-.01),
               (.025,),mass=".028",friction=_vec((1.5*friction_scale,.01,.001)),rgba=".30 .32 .34 1")
-    mesh_assets = None
-    for i,prop in enumerate(variation.get("semantic_objects",())):
-        scale = prop["scale"]
-        body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],place.counter+.0003)),
-                             euler=_vec((0,0,prop["yaw"])))
-        ET.SubElement(body,"freejoint",name=f"prop_free_{i}")
-        if "local_mesh" in prop:
-            from .local_props import DENSITY
-
-            if mesh_assets is None:
-                mesh_assets = ET.SubElement(root,"asset")
-            mesh = f"local_collision_{i}"
-            vertices = prop["local_mesh"].vertices * (scale*prop["asset_scale"])
-            ET.SubElement(mesh_assets,"mesh",name=mesh,vertex=_vec(vertices.ravel()),
-                          inertia="convex",maxhullvert="128")
-            ET.SubElement(body,"geom",name=f"prop_{i}_0",type="mesh",mesh=mesh,
-                          density=str(DENSITY),rgba="0 0 0 0",
-                          friction=_vec((prop["friction"]*friction_scale,.01,.001)))
-            continue
-        for j,part in enumerate(prop["parts"]):
-            color = (*[v*part["shade"] for v in prop["rgba"][:3]],1.)
-            _geom(body,f"prop_{i}_{j}",part["shape"],np.asarray(part["xyz"])*scale,
-                  np.asarray(part["size"])*scale,euler=_vec((0,0,part["yaw"])),
-                  mass=str(prop["mass"]*part.get("mass_share",1/len(prop["parts"]))),
-                  rgba=_vec((*color[:3],0.) if "asset" in prop or part.get("invisible") else color),
-                  friction=_vec((prop["friction"]*friction_scale,.01,.001)))
+    add_props(root,world,variation,place.counter,friction_scale)
     if with_object and "semantic_objects" not in variation:
         obj = variation["object"]
         shape, size = obj["shape"], obj["size"]
@@ -163,6 +168,21 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
     return model
 
 
+def prop_visuals(bodies, variation):
+    """Textured meshes for the camera: (body, triangles, colours)."""
+    visuals = []
+    for body,prop in zip(bodies,variation.get("semantic_objects",())):
+        if "asset" not in prop:
+            continue
+        if "local_mesh" in prop:
+            triangles,colors = prop["local_mesh"].triangles,prop["local_mesh"].colors
+        else:
+            from .semantic_assets import visual
+            triangles,colors,_,_ = visual(prop["asset"])
+        visuals.append((body,triangles*prop["scale"]*prop["asset_scale"],colors))
+    return tuple(visuals)
+
+
 class ManipulationBench:
     def __init__(self, goals, variation, *, wrist_yaw=False, **physics):
         self.open_goal = next((g["min_angle_deg"] for g in goals if g["type"]=="open"),None)
@@ -178,24 +198,14 @@ class ManipulationBench:
         self.hinge = int(m.joint("cupboard_hinge").qposadr[0]) if self.door is not None else None
         self.props = tuple(m.body(f"prop_{i}").id for i in range(len(variation.get("semantic_objects",()))))
         self.parts = {i:tuple(np.flatnonzero(m.geom_bodyid==i)) for i in self.props}
-        self.visuals = ()
-        if self.props:
-            from .semantic_assets import visual
-            visuals = []
-            for body,prop in zip(self.props,variation["semantic_objects"]):
-                if "asset" not in prop:
-                    continue
-                if "local_mesh" in prop:
-                    triangles,colors = prop["local_mesh"].triangles,prop["local_mesh"].colors
-                else:
-                    triangles,colors,_,_ = visual(prop["asset"])
-                visuals.append((body,triangles*prop["scale"]*prop["asset_scale"],colors))
-            self.visuals = tuple(visuals)
+        self.visuals = prop_visuals(self.props,variation)
         self.selected = None
         self.obj = m.geom("manip_object").id if self.lift and not self.props else None
         self.jaws = tuple(m.geom(f"{side}_pad").id for side in ("left","right"))
         self.hand = m.body("manip_hand").id
         self.palm = m.geom("palm").id
+        self.sides = {geom:i for i,geom in enumerate(self.jaws)}    # which finger each geom belongs to
+        self.body_geoms = frozenset((self.palm,))                   # the rest of the robot that can touch things
         self.links = tuple((m.body(i).name,i) for i in range(m.nbody)
                            if m.body(i).name=="pelvis" or m.body(i).name.endswith("_link"))
         self.geometry = [m.geom(n).id for n in ("manip_counter","shelf","cupboard_back","cupboard_low",
@@ -209,6 +219,20 @@ class ManipulationBench:
 
     def signals(self, target):
         return (*np.subtract(target[:3],(*BASE,ROOT_Z)),target[3],target[3],*_STANCE,*target[4:])
+
+    @staticmethod
+    def command(setpoint):
+        """A policy setpoint as the target that ``signals`` and ``drive`` take."""
+        from .policy_rig import command
+        return command(setpoint)
+
+    def drive(self, data, target):
+        """Write one actuator command."""
+        data.ctrl[self.ctrl] = self.signals(target)
+
+    def telemetry(self, data):
+        """The independent verifier's recorder for this robot."""
+        return LiftTelemetry(self,data)
 
     def control_steps(self, ticks):
         return max(1,round(ticks*DT/self.dt))

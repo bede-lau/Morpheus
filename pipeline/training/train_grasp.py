@@ -49,6 +49,7 @@ class Robot:
     arrange: Callable
     volume: str = "manipulation"
     size: float = 1.
+    carry: Callable | None = None       # where a held object is carried to in a labelled grasp; 12 cm sideways if not given
 
 
 def g1():
@@ -67,7 +68,18 @@ def g1():
                  lambda bench:HeadCamera(bench.model,kitchen=False,manipulating=True,scale=4),command,to_base,arrange)
 
 
-ROBOTS = {"g1":g1}
+def so101():
+    from . import so101_bench as arm
+    from .so101_rig import SO101
+    from .vision_camera import HeadCamera
+
+    return Robot(SO101,lambda items:arm.So101Bench(dict(semantic_objects=items)),
+                 lambda bench:HeadCamera(bench.model,manipulating=True,visuals=bench.skin_visuals,scale=4,
+                                         pose=arm.camera_pose(bench.place)),
+                 arm.So101Bench.command,arm.to_base,arm.arrange,"so101",SO101.opening/grasp_model.OPENING,arm.carry)
+
+
+ROBOTS = {"g1":g1,"so101":so101}
 
 
 def shape(rng):
@@ -139,10 +151,10 @@ def _touch(bench, data, target, wrench):
             if prop is None:
                 continue
             if prop!=target:
-                hit |= other in bench.jaws or other==bench.palm
-            elif other in bench.jaws:
+                hit |= other in bench.sides or other in bench.body_geoms
+            elif other in bench.sides:
                 mj.mj_contactForce(bench.model,data,k,wrench)
-                force[bench.jaws.index(other)] += max(0.,float(wrench[0]))
+                force[bench.sides[other]] += max(0.,float(wrench[0]))
             else:
                 supported = True
     return force,supported,hit
@@ -154,7 +166,7 @@ def vary(bench, items, rng):
     The contact uses the larger friction of its two surfaces, so only a change to the pads makes a grip weaker.
     """
     model = bench.model
-    model.geom_friction[list(bench.jaws),0] = rng.uniform(1.1,1.6)
+    model.geom_friction[list(bench.sides),0] = rng.uniform(1.1,1.6)
     fixed = model.geom_bodyid==0
     model.geom_friction[fixed,0] *= rng.uniform(.6,1.1)
     for body,item in zip(bench.props,items):
@@ -177,7 +189,9 @@ def rollout(bench, grasp, target, rng, robot):
     command,shut,k = robot.command,robot.rig.jaw_max,grasp_model.unit(robot.rig)
     x,y,z,yaw = map(float,np.asarray(grasp)+rng.normal(0,(.0025*k,.0025*k,.0015*k,.02)))
     data,_ = bench.reset()
-    now = command(Setpoint((x,y,z+.10*k),yaw,0.))
+    if not robot.rig.mirrored:
+        yaw = robot.rig.wind((x,y,z,yaw))
+    now = command(Setpoint((x,y,z+(.10*k if robot.rig.mirrored else .10)),yaw,0.))
     data.qpos[bench.q] = bench.signals(now)
     data.ctrl[bench.ctrl] = bench.signals(now)
     mj.mj_forward(bench.model,data)
@@ -188,20 +202,23 @@ def rollout(bench, grasp, target, rng, robot):
     pushes = rng.normal(size=(3,3))
     pushes *= weight*rng.uniform(.3,.8,(3,1))/np.linalg.norm(pushes,axis=1,keepdims=True)
     side = (-.12 if y>(robot.rig.low[1]+robot.rig.high[1])/2 else .12)*k
+    up = z+(.125*k if robot.rig.mirrored else robot.rig.rise)
+    aside = robot.carry(x,y) if robot.carry else (x,y+side)
     chunk,calm = 5,False
     gripped = turned = None
     moments = held = 0
     for name,goal,ticks in (("descend",Setpoint((x,y,z),yaw,0.),60),("close",Setpoint((x,y,z),yaw,shut),130),
-                            ("lift",Setpoint((x,y,z+.125*k),yaw,shut),110),("carry",Setpoint((x,y+side,z+.125*k),yaw,shut),90),
-                            ("calm",Setpoint((x,y+side,z+.125*k),yaw,shut),200),("push",Setpoint((x,y+side,z+.125*k),yaw,shut),400)):
+                            ("lift",Setpoint((x,y,up),yaw,shut),110),("carry",Setpoint((*aside,up),yaw,shut),90),
+                            ("calm",Setpoint((*aside,up),yaw,shut),200),("push",Setpoint((*aside,up),yaw,shut),400)):
         finish = command(goal)
         ramp = 90 if name=="close" else ticks
         for i in range(chunk,ticks+1,chunk):
-            data.ctrl[bench.ctrl] = bench.signals(now+(finish-now)*min(1.,i/ramp))
             if name=="push":
                 turn,at = divmod(i,130)
                 data.xfrc_applied[body,:3] = pushes[turn] if turn<3 and 30<at<=60 else 0.
-            mj.mj_step(bench.model,data,chunk)
+            for _ in range(chunk):      # a bench may limit joint speed on every physics step
+                bench.drive(data,now+(finish-now)*min(1.,i/ramp))
+                mj.mj_step(bench.model,data)
             force,supported,hit = _touch(bench,data,target,wrench)
             if hit or data.warning.number.any():
                 return False,calm,bool(hit)
@@ -322,7 +339,7 @@ def _part(first):
 def generate(folder, rollouts, workers, first, miner=None, robot="g1"):
     """Exactly ``rollouts`` labelled grasps, in seed order. Files that are already there are used and never rewritten."""
     folder.mkdir(parents=True,exist_ok=True)
-    mark = dict(recipe=recipe(ROBOTS[robot]()),miner=grasp_model.load(miner).digest if miner else None,first=first)
+    mark = dict(recipe=recipe(ROBOTS[robot]()),miner=grasp_model.load(miner,ROBOTS[robot]().rig).digest if miner else None,first=first)
     about = folder/"about.json"
     if about.is_file() and json.loads(about.read_text())!=mark:
         raise SystemExit(f"{folder} was generated by a different recipe. Move it away to generate a new one.")
@@ -388,7 +405,8 @@ def _misordered(logits, truth, objects):
     return total
 
 
-def fit(data, *, members=3, epochs=14, seed=0, device=None):
+def fit(data, *, members=3, epochs=14, seed=0, device=None, mirrored=True, start=None):
+    """``start`` holds the networks of another robot to adapt instead of training from nothing."""
     import torch
     from torch.nn import functional as F
 
@@ -407,18 +425,20 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
         torch.manual_seed(seed+member)
         rng = np.random.default_rng(seed+member)
         net = grasp_model.network()
+        if start is not None:
+            net.load_state_dict(start[member%len(start)])
         net.mean.copy_(mean)
         net.spread.copy_(spread)
         net = net.to(device)
         steps = epochs*math.ceil(len(train)/256)
         optimizer = torch.optim.AdamW(net.parameters(),1e-3,weight_decay=1e-2)
-        schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer,3e-3,total_steps=steps)
+        schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer,3e-3 if start is None else 1e-3,total_steps=steps)
         for _ in range(epochs):
             order = np.concatenate([own[i] for i in rng.permutation(len(own))])     # grasps on one object stay together
             for k in range(0,len(order),256):
                 at = order[k:k+256]
                 m,s,y = M[at].to(device).float()*STEP,S[at].to(device),Y[at].to(device)
-                if rng.random()<.5:
+                if mirrored and rng.random()<.5:
                     m,s = m.flip(3),s[:,swap]*sign
                 z = net(m,s)
                 loss = F.binary_cross_entropy_with_logits(z,y*.96+.02,reduction="none").mean(0).sum()+_misordered(z,y,G[at].to(device))
@@ -472,7 +492,9 @@ def main():
     parser.add_argument("--data",type=Path,default=grasp_model.ROOT/"training",help="Folder for the reusable datasets")
     parser.add_argument("--out",type=Path,help="Where the weights go; the installed place by default")
     parser.add_argument("--robot",choices=sorted(ROBOTS),default="g1")
+    parser.add_argument("--start",type=Path,help="Weights of another robot to adapt instead of training from nothing")
     args = parser.parse_args()
+    start = args.start and grasp_model.load(args.start).states()
     rig = ROBOTS[args.robot]().rig
     final = args.out or grasp_model.path(rig)
     second = round(args.rollouts*args.mined)
@@ -483,7 +505,7 @@ def main():
     fitting = 0.
     if not first.is_file():
         t = time.time()
-        grasp_model.save(*fit(data),first,rig)
+        grasp_model.save(*fit(data,mirrored=rig.mirrored,start=start),first,rig)
         fitting += time.time()-t
     if second:
         # Far from the first round's seeds whatever its size, so that a larger budget never repeats a scene.
@@ -492,9 +514,9 @@ def main():
         data = [np.concatenate(pair) for pair in zip(data,more)]
         del more
     t = time.time()
-    states,report = fit(data)
+    states,report = fit(data,mirrored=rig.mirrored,start=start)
     # Networks from both rounds disagree in useful ways, so the final scorer keeps them all.
-    states = grasp_model.load(first).states()+states
+    states = grasp_model.load(first,rig).states()+states
     fitting += time.time()-t
     report.update(members=len(states),rounds=rounds,rollouts=len(data[2]),simulation_seconds=sum(r["seconds"] for r in rounds),
                   fitting_seconds=round(fitting),run_seconds=round(time.time()-began),workers=args.workers,robot=args.robot,

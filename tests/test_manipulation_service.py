@@ -64,6 +64,7 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
         base = dict(room="kitchen",task="Pick up the cup")
         for request in (dict(base,controller="magic"),dict(base,station="workshop"),
                         dict(base,controller="vision",station="moon"),
+                        dict(base,robot="so101"),dict(base,controller="vision",robot="roomba"),
                         dict(base,task="Move the cup to the left"),
                         dict(base,task="Open the cupboard to 55 degrees",controller="vision"),
                         dict(base,controller="vision",room="studio")):
@@ -112,6 +113,22 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((job["controller"],job["source"]),("vision","vision_policy"))
                 self.assertEqual([g["type"] for g in job["goals"]],["lift","place"])
                 self.assertEqual(job["commanded_control_steps"],0)
+
+    async def test_the_chosen_robot_runs_every_episode_and_owns_the_skill(self):
+        for robot in ("g1","so101"):
+            with self.subTest(robot=robot):
+                used,options = [],{} if robot=="g1" else dict(robot=robot)
+
+                def run(task, **scene):
+                    used.append(scene["robot"])
+                    return outcome()
+
+                with patch.object(V,"run",side_effect=run), patch.object(V,"load_skill",return_value=None) as load, \
+                        patch.object(V,"save_skill"):
+                    job = await self.job(**options)
+                self.assertEqual(used,[robot]*4)
+                self.assertEqual(load.call_args.args[2],robot)
+                self.assertEqual(job["robot"],robot)
 
     async def test_a_saved_skill_runs_first_and_only_a_failed_grasp_starts_over(self):
         for code,runs,source in ((None,1,"saved_policy"),("slipped",2,"vision_policy"),("absent",1,"saved_policy"),
