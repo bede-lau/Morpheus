@@ -105,7 +105,7 @@ def _verify(room, skill):
 
 
 def _push_camera_trial(bench, plan, *, start_seed, phase, record, check, frame_hook):
-    sensor = CameraRun(bench.model,goal_labels(bench.goals),phase,frame_hook,scene=bench.room.name,publish=record)
+    sensor = CameraRun(bench.model,goal_labels(bench.goals),phase,frame_hook,scene=bench.room.name,publish=record,room=bench.room)
     try:
         result = bench.execute(plan,start_seed=start_seed,record=record,check=check,camera=sensor)
     except Blind as exc:
@@ -313,7 +313,7 @@ def revalidate(room, skill, goals, *, starts=8, seed, check=None):
 def skill_key(room, goals):
     scene = get_room(room)
     normalized, _, _ = compile_goals(scene,goals)
-    return hashlib.sha256(json.dumps([room,normalized],sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([scene.name,normalized],sort_keys=True).encode()).hexdigest()
 
 
 def load_skill(path, room, goals, *, observation="camera"):
@@ -340,10 +340,10 @@ def load_skill(path, room, goals, *, observation="camera"):
     return candidate
 
 
-def save_skill(path, skill):
-    scene = get_room(skill.get("room") if isinstance(skill,dict) else None)
+def save_skill(path, skill, *, room=None):
+    scene = get_room(room if room is not None else skill.get("room") if isinstance(skill,dict) else None)
     goals, _, _, _ = _verify(scene,skill)
-    if not replay(scene.name,skill)["success"]:
+    if not replay(scene,skill)["success"]:
         raise ValueError("skill did not pass safe re-simulation")
     path = Path(path)
     if path.exists() and path.stat().st_size > 2_000_000:
@@ -354,7 +354,7 @@ def save_skill(path, skill):
     if not isinstance(library,dict) or library.get("schema")!=_SCHEMA or not isinstance(library.get("skills"),dict):
         raise ValueError("invalid skill library")
     entries = library["skills"]
-    key = skill_key(scene.name,goals)
+    key = skill_key(scene,goals)
     entries.pop(key,None)
     entries[key] = {k:v for k,v in skill.items()
                     if k not in ("frames","camera","camera_images","perception","observation")}

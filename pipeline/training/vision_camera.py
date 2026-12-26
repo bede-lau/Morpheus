@@ -64,7 +64,7 @@ def merge_backdrops(records, *, sensor=False):
     if not records:
         return _backdrop("not_captured",reason="No head-camera RGB-D frames were captured.")
     priority = ("corrupt_scan","missing_scan","mismatched_scan","synthetic_override","uncomposited_scan",
-                "non_kitchen","registered_scan")
+                "non_kitchen","room_scan","registered_scan")
     worst = min(records,key=lambda r:priority.index(r["status"]))
     total = sum(r["total_frames"] for r in records)
     composited = sum(r["composited_frames"] for r in records)
@@ -172,7 +172,8 @@ _Y = np.arange(HEIGHT)[:, None]
 
 
 class HeadCamera:
-    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None):
+    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None, scan=None):
+        self.scan = scan
         self.pose = _MOUNT if pose is None else pose
         self.mount = model.body("pelvis").id
         self.kitchen, self.manipulating = kitchen, manipulating
@@ -181,6 +182,7 @@ class HeadCamera:
                             for i in range(model.ngeom) if model.geom_rgba[i, 3] > 0.)
         self.shell = frozenset(i for i,_,_ in self.meshes
                                if model.geom(i).name in _ROOM_SHELL
+                               or scan is not None and model.geom(i).name.startswith("env_")
                                or model.geom_type[i]==mj.mjtGeom.mjGEOM_PLANE)
         self._scan_key = self._scan = None
         self._backdrop_info = None
@@ -262,12 +264,21 @@ class HeadCamera:
                 y,x = y[outside],x[outside]
                 rgb[y,x],depth[y,x] = scan_rgb[y,x],scan_depth[y,x]
                 composited = int(y.size > 0)
+        if self.scan is not None:
+            info = self.scan.info
+            scan_rgb,scan_depth = self._background(self.scan,origin,to_camera,asset_key=id(self.scan))
+            valid = np.isfinite(scan_depth) & (scan_depth>=NEAR) & (scan_depth<=FAR)
+            # The scan is noisy by a few centimetres, so it colours a shape just in front of it and hides an object only from well in front.
+            shown = valid & np.where(active,scan_depth<depth-.03,(depth==0.) | (scan_depth<depth+.05))
+            nearer = shown & ((depth==0.) | (scan_depth<depth))
+            rgb[shown],depth[nearer] = scan_rgb[shown],scan_depth[nearer]
+            composited = int(shown.any())
         info = dict(info,total_frames=1,composited_frames=composited,
                     registered_kitchen=info["registered_kitchen"] and bool(composited))
         self._backdrop_info = accumulate_backdrop(self._backdrop_info,info)
         return Frame(rgb, depth, float(data.time), step, phase, info)
 
     def backdrop_provenance(self):
-        if self._backdrop_info is None and not self.kitchen:
+        if self._backdrop_info is None and not self.kitchen and self.scan is None:
             return _backdrop("non_kitchen")
         return merge_backdrops([self._backdrop_info] if self._backdrop_info else [],sensor=True)

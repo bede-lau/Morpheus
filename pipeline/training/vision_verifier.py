@@ -50,10 +50,16 @@ def preview_images(frame):
 
 class CameraRun:
     def __init__(self, model, labels, phase, hook, *, scene, publish=False, tracker=None, visuals=(),
-                 recognition_sensor=None, initial_recognition=None, pose=None, backdrop=True):
+                 recognition_sensor=None, initial_recognition=None, pose=None, backdrop=True, room=None):
         self.sensor = HeadCamera(model,kitchen=backdrop and scene in ("kitchen","manipulation"),
                                  manipulating=scene=="manipulation",visuals=visuals,pose=pose)
-        self.calibration = dict(calibration(pose=pose),work_volume=WORK_VOLUMES[scene])
+        # A calibrated scan brings its own backdrop, object colours and reach.
+        scan_room = room if hasattr(room,"work_volume") else None
+        if scan_room is not None:
+            self.sensor = HeadCamera(model,visuals=(*visuals,*scan_room.visuals(model)),pose=pose,scan=scan_room.scan)
+        self.calibration = dict(calibration(pose=pose),work_volume=WORK_VOLUMES[scene] if scan_room is None else scan_room.work_volume)
+        if scan_room is not None:
+            self.calibration["palette"] = scan_room.palette
         self.tracker = Tracker(labels,self.calibration) if tracker is None else tracker(self.calibration)
         self.recognition_sensor = recognition_sensor
         self.initial_recognition = initial_recognition
@@ -249,7 +255,7 @@ class CameraRun:
 
     def payload(self):
         backdrop = self.backdrop_provenance()
-        view = {k:v for k,v in self.calibration.items() if k!="work_volume"}
+        view = {k:v for k,v in self.calibration.items() if k not in ("work_volume","palette")}
         return dict(observation=dict(mode="camera",camera=view,backdrop=backdrop),camera_backdrop=backdrop,
                     camera=dict(frames=self.frames,stride=self.stride,stored=len(self.frames)),
                     perception=dict(blind=self.blind is not None,blind_reason=self.blind,
