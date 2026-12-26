@@ -355,20 +355,11 @@ class GraspPolicy:
         points = without_hand(points[np.linalg.norm(points[:,:2]-now.tool[:2],axis=1)<.12],now.tool,now.yaw,self.rig)
         points = points[~_close_to(points,self.clutter,.014)]
         below = len(points)>=5 and np.quantile(points[:,2],.9)<now.tool[2]-self.rig.boxes[0][1][2]
-        self.origin = np.asarray(now.tool[:2])
-        self.put = (*now.tool[:2],self.plan[2],self.plan[3])
         self._enter("release" if below else "lower_loose")
         return True
 
-    def _room_below(self, now):
-        """Whether the hand and what it holds could come straight down from here without meeting a neighbour."""
-        at = np.array((*now.tool[:2],self.plan[2],self.plan[3]))
-        held = self.target.points[::max(1,len(self.target.points)//300)]+(at[:3]-self.plan[:3])
-        return bool(grasp_model.clear(at[None],self.target,self.rig,margin=BACK)[0]
-                    and not np.any(_close_to(held*(1,1,0),self.clutter*(1,1,0),BACK)))
-
     def _lower_loose(self, seen, now):
-        x,y,z,yaw = self.put
+        x,y,z,yaw = self.plan
         if now.tool[2]>z+.003:
             return self._gentle(now,x,y,z,yaw,"lower")
         if now.jaw>.001:
@@ -488,9 +479,6 @@ class GraspPolicy:
 
     def _carry(self, seen, now):
         x,y,_,yaw = self.goal_spot
-        # Something working loose is set down here if there is room, and otherwise taken on to the spot known to be clear.
-        if self._room_below(now) and self._loose(seen,now):
-            return getattr(self,"_"+self.phase)(seen,now)
         # The object hangs below the hand and can sag, so it needs the room above whatever it passes.
         hang = self.plan[2]-self.target.support
         height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+RISE,self._highest_on_the_way()+hang+.045)))
