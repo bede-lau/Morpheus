@@ -47,6 +47,7 @@ CASES = {
     "unreachable_destination":(NOTHING,True),
     "blackout_in_the_carry":(STOPPED,False),
     **{"interrupted_in_"+phase:({"done","stopped"},False) for phase in PHASES},
+    **{"interrupted_second_in_"+phase:({"done","stopped"},False) for phase in PHASES},
     "interrupted_between_steps":({"done","stopped"},False),
 }
 
@@ -165,11 +166,12 @@ def run(job):
             hook = lambda frame:None if log and log[-1]=="carry" else frame
         room = world(job,hook=hook)
         room.disturb = meddle(job,room,log,event)
-        phase = case.removeprefix("interrupted_in_") if case.startswith("interrupted_in_") else None
+        phase = case.rsplit("_in_",1)[1] if case.startswith("interrupted") and "_in_" in case else None
+        step = 2 if "second" in case else 1
         ticks = dict(n=0)
         if phase:
             def check():
-                ticks["n"] += bool(log and log[-1]==phase)
+                ticks["n"] += bool(log and log[-1]==phase and len(room.attempts)==step-1)
                 return ticks["n"]<=3            # a few frames into the phase
             room.stop_check = check
         with tempfile.TemporaryDirectory() as folder:
