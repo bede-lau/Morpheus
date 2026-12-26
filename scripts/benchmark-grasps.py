@@ -155,7 +155,8 @@ class Unused:
 
     def embed(self, crops):
         import numpy as np
-        return np.eye(512)[:1].repeat(len(crops),0)
+        from pipeline.training.semantic_model import EMBEDDING_SIZE
+        return np.eye(1,EMBEDDING_SIZE).repeat(len(crops),0)
 
 
 def _setup(root, weights):
@@ -215,11 +216,7 @@ def run(job):
         first = V.run(task,**common)
         row = brief(first)
         row["held_out"] = [brief(V.run(task,skill=first,pose_seed=s,**common)) for s in job["held"]] if first["success"] else []
-    except Exception as exc:
-        import traceback
-        traceback.print_exc()
-        row = dict(success=False,code="error",contact=False,motion=0.,reason=repr(exc),held_out=[])
-    finally:
+    finally:        # An error in the code under test stops the whole run. It is not a failed grasp.
         S.scene = S._catalogue_scene
     width = narrowest(state["items"][0]["parts"])*state["items"][0]["scale"] if state.get("items") else None
     return dict({k:v for k,v in job.items() if k!="held"},**row,width_mm=width,seconds=round(time.time()-start,1))
