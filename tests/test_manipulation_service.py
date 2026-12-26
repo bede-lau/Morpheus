@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 import numpy as np
 
 from pipeline.training import semantic_lift, vision_manipulation as V
+from pipeline.training.carry_monitor import LOST
 from pipeline.training.discovery_service import DiscoveryJobs, register_discovery, run_busy
 from pipeline.training.grasp_model import ModelMissing
 from pipeline.training.policy_interface import Done, Setpoint, Stop
@@ -114,8 +115,9 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(job["commanded_control_steps"],0)
 
     async def test_a_saved_skill_runs_first_and_only_a_failed_grasp_starts_over(self):
-        for code,runs,source in ((None,1,"saved_policy"),("slipped",2,"vision_policy"),("absent",1,"saved_policy"),
-                                 ("blind",1,"saved_policy"),("distractor_contact",1,"saved_policy")):
+        for code,runs,source in ((None,1,"saved_policy"),("missed",2,"vision_policy"),("loose",2,"vision_policy"),
+                                 *((c,1,"saved_policy") for c in ("absent","blind","distractor_contact","slipped","slip",
+                                                                  "lift_short",*sorted(LOST)))):
             with self.subTest(code=code):
                 nominal = []
 
@@ -130,8 +132,8 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
                         patch.object(V,"save_skill") as save:
                     job = await self.job()
                 self.assertEqual((len(nominal),job["source"]),(runs,source))
-                self.assertEqual(job["status"],"passed" if code in (None,"slipped") else "failed")
-                self.assertEqual(save.call_count,int(code=="slipped"))
+                self.assertEqual(job["status"],"passed" if code in (None,"missed","loose") else "failed")
+                self.assertEqual(save.call_count,int(code in ("missed","loose")))
 
     async def test_missing_weights_fail_plainly_without_falling_back(self):
         with patch.object(V,"load_skill",return_value=None), patch.object(semantic_lift,"nominal_lift") as search, \
