@@ -13,6 +13,7 @@ from unittest import mock
 import numpy as np
 
 from pipeline.training import grasp_model, policy_runner, semantic_scene, train_grasp, vision_manipulation as V
+from pipeline.training.carry_monitor import LOST
 from pipeline.training.grasp_policy import GraspPolicy
 from pipeline.training.kitchen_manipulation_physics import BASE, STATIONS, ManipulationBench
 from pipeline.training.policy_interface import InvalidObservation, PolicyInput, Setpoint, Target, check_frame, limit
@@ -344,7 +345,7 @@ class EpisodeTests(unittest.TestCase):
         self.assertTrue(any(o.detail is not None for o in seen))
         self.assertTrue(all(b.t>a.t or b.detail is not None for a,b in zip(seen,seen[1:])))
 
-    def test_a_pulled_object_is_noticed_and_picked_again(self):
+    def test_an_object_held_back_in_the_test_lift_is_picked_again(self):
         class Forward(Centered):
             """The third grasp comes from this stand-in alone. A sideways wrist does not hold the cup steadily."""
             def score(self, target, grasps):
@@ -354,14 +355,15 @@ class EpisodeTests(unittest.TestCase):
 
         def disturb(bench, data, phase):
             data.xfrc_applied[bench.props[0]] = 0.
-            if phase=="lift" and pulled["steps"]<60:
+            if policy.phase=="test" and pulled["steps"]<100:
                 pulled["steps"] += 1
                 data.xfrc_applied[bench.props[0],2] = -60.
 
-        result,policy = episode(disturb=disturb,policy=GraspPolicy(Forward()))
+        policy = GraspPolicy(Forward())
+        result,_ = episode(disturb=disturb,policy=policy)
         self.assertTrue(result["success"],result["stop"])
         self.assertGreater(len(policy.episode.attempts),1)
-        self.assertIn(policy.episode.recoveries[0]["kind"],("slipped","missed"))
+        self.assertIn(policy.episode.recoveries[0]["kind"],("loose","missed"))
 
     def test_placement_is_graded_by_physics(self):
         result,_ = episode(place="right")
@@ -486,19 +488,20 @@ class NeighbourTests(unittest.TestCase):
         self.assertLess(policy.plan[2],levels[-1]-.001)
 
     def test_a_neighbour_that_moved_stops_the_policy(self):
-        """The object is pulled from the hand and a neighbour is pushed aside with it."""
+        """The object is held back in the test lift, and a neighbour is pushed aside while the hand opens."""
         seen = dict(lifts=0,moved=False)
 
         def disturb(bench, data, phase):
             data.xfrc_applied[bench.props[0]] = 0.
-            if phase=="lift" and seen["lifts"]<60:
+            if policy.phase=="test" and seen["lifts"]<100:
                 seen["lifts"] += 1
                 data.xfrc_applied[bench.props[0],2] = -60.
             if phase=="release" and not seen["moved"]:
                 seen["moved"] = True
                 data.qpos[bench.model.jnt_qposadr[bench.model.body_jntadr[bench.props[1]]]] -= .06
 
-        result,policy = episode(disturb=disturb)
+        policy = GraspPolicy(Centered())
+        result,_ = episode(disturb=disturb,policy=policy)
         self.assertEqual(result["stop"].code,"neighbour_moved")
         self.assertEqual(len(policy.episode.attempts),1)
 
@@ -537,20 +540,15 @@ class NeighbourTests(unittest.TestCase):
         class Loose(GraspPolicy):
             opened = None
 
-            def _loose(self, seen, now):
-                target = self.target
-                if self.count==1:       # what was expected is nowhere near what the camera shows
-                    self.target = replace(target,points=target.points+(0.,0.,.06))
-                loose = super()._loose(seen,now)
-                self.target = target
-                return loose
+            def _climbed(self, held):
+                return .03 if self.count==1 else super()._climbed(held)
 
             def _release(self, seen, now):
                 self.opened = now.tool[2]-self.plan[2] if self.opened is None else self.opened
                 return super()._release(seen,now)
 
         result,policy = episode(policy=Loose(Centered()))
-        self.assertEqual([r["kind"] for r in policy.episode.recoveries],["slipped"])
+        self.assertEqual([r["kind"] for r in policy.episode.recoveries],["loose"])
         self.assertLess(policy.opened,.005)
         self.assertTrue(result["success"],result["stop"])
 
@@ -566,7 +564,8 @@ class NeighbourTests(unittest.TestCase):
 
         policy = GraspPolicy(Centered())
         result,_ = episode(disturb=disturb,policy=policy)
-        self.assertEqual(policy.episode.recoveries[0]["kind"],"slipped")
+        self.assertIn(result["stop"].code,LOST)
+        self.assertEqual(len(policy.episode.attempts),1)
         self.assertLess(max(tops),.065)
         self.assertLess(result["evidence"]["distractor_max_motion_m"],.002)
 
@@ -608,6 +607,28 @@ class PlacementRoomTests(unittest.TestCase):
                 break
             now = limit(G1,now,step,.05)
         self.assertGreater(now.tool[2]-.08,-.02+.02)
+
+    def test_an_object_that_creeps_is_not_carried_over_a_neighbour(self):
+        across,clear = (np.arange(.3,.9,.01),np.arange(.03,.04,.005),(-.15,-.14)),(np.arange(.58,.62,.01),np.arange(.30,.34,.01),(-.15,-.14))
+        for wall,allowed in ((across,False),(clear,True)):
+            policy,surface = self.ready(wall)
+            usual = policy._spot(surface)
+            self.assertIsNotNone(usual)
+            policy.creeping = True
+            spot = policy._spot(surface)
+            self.assertEqual(spot is not None,allowed)
+            if allowed:                     # with a clear way nothing changes
+                np.testing.assert_allclose(spot,usual)
+
+    def test_a_creeping_object_with_no_clear_way_is_put_back_and_the_reason_says_so(self):
+        with mock.patch("pipeline.training.grasp_policy.CREEP",-1.),mock.patch.object(GraspPolicy,"_passes_over",lambda *_:True):
+            policy = GraspPolicy(Centered(),place="right")
+            result,_ = episode(policy=policy)
+        self.assertEqual(result["stop"].code,"no_space")
+        self.assertIn("slipping",result["stop"].reason)
+        last,first = result["telemetry"].samples[-1][1][0],result["telemetry"].starts[0]
+        self.assertLess(math.dist(last[:2],first[:2]),.03)
+        self.assertFalse(result["evidence"]["distractor_contact"])
 
     def test_without_room_the_object_goes_straight_back_down(self):
         class Full(GraspPolicy):
