@@ -35,7 +35,7 @@ JOINT = 2.                              # one name of several may be this much w
 # A saved skill's own picture may stand in for a weaker name match, but never for a missing one.
 REMEMBERED = (.90,.025)                 # similarity, and lead over every other proposal
 REMEMBERED_GAP = 2.
-NAMEABLE = 3.                           # below this a proposal is too unlike the request to be worth naming
+NAMEABLE = 1.3                          # below this a proposal is too unlike the request to be worth naming
 MAX_CANDIDATES = 32
 BATCH = 16
 
