@@ -1,18 +1,23 @@
 import { useEffect, type ReactNode } from 'react';
-import { ArrowRight, Bot, GraduationCap, House, ScanLine, Scale } from 'lucide-react';
+import { ArrowRight, GraduationCap, House, ScanLine, Scale, createLucideIcon, type LucideIcon } from 'lucide-react';
 import { Brand } from '../brand';
 import './theme.css';
 
+/** A jointed robot arm with an open gripper, drawn on the same grid and stroke as the other icons. */
+const RobotArm = createLucideIcon('robot-arm', [
+  ['path', { d: 'M2 22h11', key: 'base' }], ['path', { d: 'M7.5 22v-4.5', key: 'post' }], ['circle', { cx: '7.5', cy: '15', r: '2.5', key: 'elbow' }],
+  ['path', { d: 'm8.8 12.8 3.8-6', key: 'arm' }], ['circle', { cx: '13.8', cy: '4.6', r: '2.6', key: 'wrist' }],
+  ['path', { d: 'm16 6 2.4 2.2', key: 'hand' }], ['path', { d: 'M16.4 12.4a3.2 3.2 0 1 1 5.4-3', key: 'grip' }]]);
 export type Section = 'home' | 'space' | 'robot' | 'teach' | 'compare';
 type Page = { id: string; label: string; href: string };
 /** The journey, in order. The bar shows the four steps; each step lists its pages in the second row. */
-export const sections: { id: Exclude<Section, 'home'>; label: string; icon: typeof Bot; pages: Page[] }[] = [
+export const sections: { id: Exclude<Section, 'home'>; label: string; icon: LucideIcon; pages: Page[] }[] = [
   { id: 'space', label: 'Space', icon: ScanLine, pages: [
     { id: 'scan', label: 'Import a scan', href: '/?view=train&room=custom' },
     { id: 'builder', label: 'Room builder', href: '/?view=builder' },
     { id: 'objects', label: 'Swap in objects', href: '/?view=objects' },
     { id: 'demo', label: 'Take the tour', href: '/?view=demo' }] },
-  { id: 'robot', label: 'Robot', icon: Bot, pages: [
+  { id: 'robot', label: 'Robot', icon: RobotArm, pages: [
     { id: 'robots', label: 'Robot library', href: '/?view=robots' }] },
   { id: 'teach', label: 'Teach', icon: GraduationCap, pages: [
     { id: 'discover', label: 'Discover skills', href: '/?view=discover' },
