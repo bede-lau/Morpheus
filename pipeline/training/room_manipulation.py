@@ -60,7 +60,7 @@ class Place:
 
     name = "room"
     kitchen = False
-    camera_pose = None          # the usual head camera
+    camera = camera_pose = None         # the usual head camera
 
     @property
     def counter(self):

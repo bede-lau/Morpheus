@@ -14,7 +14,7 @@ import numpy as np
 from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_placement as places
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import VERSION, _close_to
-from .kitchen_manipulation_physics import BASE, HOME, ROOT_Z, STATIONS, ManipulationBench
+from .kitchen_manipulation_physics import BASE, HOME, ROOT_Z, ManipulationBench, station as place_of
 from .policy_interface import InvalidObservation, Setpoint, Stop, Target, check_frame, limit
 from .policy_perception import make_target, visibility
 from .policy_rig import G1, command, to_base
@@ -82,16 +82,18 @@ class _Blank:
 
 class SimulatedWorld:
     def __init__(self, items, *, station="kitchen", room=None, hook=None, disturb=None, check=None, memory=None, progress=None):
-        self.items,self.info = items,STATIONS[station]
-        self.room = room or dict(id=station,revision="built-in-1")
+        self.items,self.info = items,place_of(dict(station=station))
+        measured = self.info if hasattr(self.info,"add_to") else None       # a room that somebody measured (issue 34)
+        self.measured = dict(room=measured) if measured else {}
+        self.room = room or (measured.room if measured else dict(id=station,revision="built-in-1"))
         self.hook,self.disturb,self.stop_check,self.progress = hook,disturb,check,progress
         self.memory = memory or {}          # from a saved task: name -> grasp and picture
         self.pose = None if self.info.camera is None else mount(*self.info.camera)
         self.bench = _Bench([dict(type="lift")],dict(semantic_objects=items,object={},hinge={},station=station),wrist_yaw=True)
         self.data,_ = self.bench.reset()
-        self.sensor = HeadCamera(self.bench.model,kitchen=self.info.kitchen,manipulating=True,visuals=self.bench.visuals,
-                                 scale=4,pose=self.pose)
-        self.camera = dict(self.sensor.calibration,work_volume=WORK_VOLUMES["manipulation"],pixel_scale=self.sensor.pixel_scale)
+        self.sensor = measured.sensor(self.bench) if measured else HeadCamera(
+            self.bench.model,kitchen=self.info.kitchen,manipulating=True,visuals=self.bench.visuals,scale=4,pose=self.pose)
+        self.camera = dict(self.sensor.calibration,work_volume=measured.work_volume if measured else WORK_VOLUMES["manipulation"],pixel_scale=self.sensor.pixel_scale)
         self.model = grasp_model.load()
         self.grader = TaskGrader(self.bench,items)
         self.commands = self.step = 0
@@ -343,7 +345,7 @@ class SimulatedWorld:
         policy = self._policy(step,surfaces)
         camera = CameraRun(self.bench.model,(LABEL,),"task",self.hook,scene="manipulation",visuals=self.bench.visuals,
                            tracker=partial(_Chosen,points=points,name=step.target),recognition_sensor=self.sensor,
-                           pose=self.pose,backdrop=self.info.kitchen)
+                           pose=self.pose,backdrop=self.info.kitchen,**self.measured)
         before = self.commands
         index = self.grader.index(step.target)
         if index is not None:
@@ -387,7 +389,7 @@ class SimulatedWorld:
         if near(now,home):
             return Outcome(True,None,None,0)
         camera = CameraRun(self.bench.model,(LABEL,),"park",self.hook,scene="manipulation",visuals=self.bench.visuals,
-                           tracker=_Blank,recognition_sensor=None,pose=self.pose,backdrop=self.info.kitchen)
+                           tracker=_Blank,recognition_sensor=None,pose=self.pose,backdrop=self.info.kitchen,**self.measured)
         eyes = _Eyes(camera,G1)
         commands,before,step = [now],self.commands,0
         height = float(min(G1.high[2],max(PARK_HEIGHT,now.tool[2])))
