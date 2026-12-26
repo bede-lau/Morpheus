@@ -43,7 +43,7 @@ def furnished(name, *, moved=None):
     objects = []
     for i, (label, asset, size, shape, mass, at, yaw) in enumerate(THINGS[name]):
         x, y, yaw = (moved or {}).get(label, (*at, yaw))
-        objects.append(dict(id=label, label=label, assetId=asset, position=[x, y, height + size[2] / 2], quaternion=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)],
+        objects.append(dict(id=label.replace(" ", "-"), label=label, assetId=asset, position=[x, y, height + size[2] / 2], quaternion=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)],
                             dimensions=list(size), shape=shape, massKg=mass, movable=True, reviewed=True, replaces=replaced[i] if i < len(replaced) else None))
     return dict(record, objects=objects, doors=[copy.deepcopy(DOORS[name])])
 
