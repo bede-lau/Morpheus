@@ -60,7 +60,7 @@
 .discover-feed canvas{image-rendering:pixelated}
 .discover-feed[data-visibility=blackout] img{filter:brightness(.55)}
 .discover-feed[data-visibility=occluded] img{filter:saturate(.75)}
-.discover-feed-note{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:5px;background:#221d22e0;font-size:13px}
+.discover-feed-note{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:5px;background:#1f1e1ce0;font-size:13px}
 .discover-feed figcaption{display:flex;flex-wrap:wrap;gap:3px 12px;padding:8px 12px;font-size:13px}
 .discover-feed figcaption:empty{display:none}
 .discover-action{font-weight:600}

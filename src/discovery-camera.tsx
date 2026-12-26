@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { cameraRows, decisionAt, statusBuckets, visibilityLabel, type CameraTrace, type Decision, type Estimate, type Visibility } from './discovery-player';
 
-const tone:Record<Visibility,string>={visible:'#0a6640',occluded:'#8f5200',lost:'#a32411',blackout:'#221d22',unknown:'#5f575d'};
-const estimateTone:Record<Estimate['state'],string>={tracked:'#0a6640',coasting:'#8f5200',unseen:'#a32411',lost:'#221d22'};
+const tone:Record<Visibility,string>={visible:'#0a6640',occluded:'#8f5200',lost:'#a32411',blackout:'#1f1e1c',unknown:'#5d5a55'};
+const estimateTone:Record<Estimate['state'],string>={tracked:'#0a6640',coasting:'#8f5200',unseen:'#a32411',lost:'#1f1e1c'};
 const phases:Record<string,string>={search:'Searching',validate:'Checking unseen starts',reuse:'Reusing the skill library',policy:'Following the policy'};
 
 type Depth={width:number;height:number;mm:Uint16Array};

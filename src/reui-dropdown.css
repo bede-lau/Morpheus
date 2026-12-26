@@ -32,8 +32,8 @@ button.mor-menu.mor-menu {
   min-height: 42px;
   padding: 0 12px;
   background: #fff;
-  color: var(--ink, #221d22);
-  border: 1px solid var(--edge, #8f8787);
+  color: var(--ink, #1f1e1c);
+  border: 1px solid var(--edge, #8c8984);
   border-radius: 7px;
   font: 500 15px/1.35 var(--body, system-ui, sans-serif);
   text-transform: none;
@@ -43,15 +43,15 @@ button.mor-menu.mor-menu {
 button.mor-menu.mor-menu:hover,
 button.mor-menu.mor-menu[data-popup-open] {
   background: var(--sunk, #f6f6f4);
-  border-color: var(--ink, #221d22);
+  border-color: var(--ink, #1f1e1c);
 }
 button.mor-menu.mor-menu:focus-visible {
-  outline: 3px solid var(--tape, #6a4c6d);
+  outline: 3px solid var(--tape, #35322e);
   outline-offset: 2px;
 }
 button.mor-menu.mor-menu:disabled,
 .mor-choice[data-disabled] {
-  color: #6b6368;
+  color: #67635d;
   cursor: not-allowed;
 }
 .mor-menu > span {
@@ -122,7 +122,7 @@ button.mor-menu.mor-menu:disabled,
   overflow-wrap: anywhere;
 }
 .mor-choice[data-highlighted] {
-  background: var(--tape-soft, #f0e8ef);
+  background: var(--tape-soft, #ebe7e0);
 }
 @media (prefers-reduced-motion: reduce) {
   .mor-popup {

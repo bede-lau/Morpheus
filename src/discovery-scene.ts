@@ -25,7 +25,7 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
   controls.maxPolarAngle=Math.PI*.49;
   controls.minDistance=.50;controls.maxDistance=3.5;
   controls.update();
-  scene.background=new THREE.Color('#e8e4e1');
+  scene.background=new THREE.Color('#e7e5e0');
   const sky=new THREE.HemisphereLight('#ffffff','#a69a92',2.1), sun=new THREE.DirectionalLight('#ffefcf',2.1);
   sun.position.set(cx-1,cy-.4,4);scene.add(sky,sun);
   view.setPixelRatio(Math.min(devicePixelRatio,1.5));host.appendChild(view.domElement);

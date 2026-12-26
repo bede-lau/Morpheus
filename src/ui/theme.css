@@ -1,20 +1,20 @@
 /* Morpheus design system. See docs/DESIGN.md. Every view uses these tokens and element styles. */
 :root{
-  --paper:#f5f3f1;--panel:#fff;--sunk:#f9f7f5;--stage:#e8e4e1;
-  --ink:#221d22;--sub:#5f575d;--line:#e3deda;--edge:#8f8787;
-  --tape:#6a4c6d;--tape-deep:#523955;--tape-soft:#f0e8ef;--live:#e0603f;
+  --paper:#f5f4f1;--panel:#fff;--sunk:#faf9f7;--stage:#e7e5e0;
+  --ink:#1f1e1c;--sub:#5d5a55;--line:#e2dfd9;--edge:#8c8984;
+  --tape:#35322e;--tape-deep:#1a1917;--tape-soft:#ebe7e0;--live:#e0603f;
   --ok:#0a6640;--ok-soft:#dcf3e5;--warn:#7d4a00;--warn-soft:#ffeecb;--bad:#a32411;--bad-soft:#ffe5de;
   --display:'Familjen Grotesk','Avenir Next','Segoe UI',sans-serif;--body:'Instrument Sans','Helvetica Neue','Segoe UI',sans-serif;
   --t-small:13px;--t-body:15px;--t-lead:17px;--t-h3:17px;--t-h2:21px;--t-h1:30px;
   --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:36px;
-  --r:7px;--r-lg:12px;--lift:0 1px 2px #221d2214,0 8px 24px -8px #221d2233;--ease:cubic-bezier(.2,.7,.2,1);
+  --r:7px;--r-lg:12px;--lift:0 1px 2px #1f1e1c14,0 8px 24px -8px #1f1e1c33;--ease:cubic-bezier(.2,.7,.2,1);
   --chrome:105px;color-scheme:light;
 }
 html{background:var(--paper);-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.5 var(--body);-webkit-font-smoothing:antialiased}
 .app,.app *,.dialog,.dialog *{box-sizing:border-box}
 .app{min-height:100dvh;font-variant-numeric:tabular-nums}
-.app ::selection{background:#e2d3e2}
+.app ::selection{background:#ddd5c7}
 :is(.app,.dialog) :focus-visible{outline:3px solid var(--tape);outline-offset:2px}
 :is(.app,.dialog) :is(h1,h2,h3){font-family:var(--display);font-weight:650;line-height:1.14;letter-spacing:-.015em;margin:0;text-wrap:balance}
 .app h1{font-size:var(--t-h1)}:is(.app,.dialog) h2{font-size:var(--t-h2)}:is(.app,.dialog) h3{font-size:var(--t-h3)}
@@ -38,14 +38,14 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 :is(.app,.dialog) .wide{width:100%}
 :is(.app,.dialog) .big{min-height:52px;font-size:16px;padding-inline:20px}
 :is(.app,.dialog) :is(button,input,textarea,select,fieldset):disabled{cursor:not-allowed}
-:is(.app,.dialog) button:disabled{background:#eeebe8;border-color:#d8d2ce;color:#6b6368}
+:is(.app,.dialog) button:disabled{background:#eeece7;border-color:#d8d4cd;color:#67635d}
 .app button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
 
 /* Fields */
 .app label{display:block;font-weight:600;font-size:14px}
 .app :is(textarea,input:not([type=range],[type=checkbox],[type=radio],[type=file])){display:block;width:100%;min-width:0;min-height:42px;padding:9px 12px;border:1px solid var(--edge);border-radius:var(--r);background:#fff;color:var(--ink);font:400 16px/1.45 var(--body)}
 .app textarea{resize:vertical}
-.app ::placeholder{color:#6b6368;opacity:1}
+.app ::placeholder{color:#67635d;opacity:1}
 .app :is(textarea,input):disabled{background:var(--sunk);color:var(--sub)}
 .app [aria-invalid=true]{border-color:var(--bad)}
 .app input[type=range]{display:block;width:100%;height:28px;margin:0;accent-color:var(--tape);cursor:pointer}
@@ -60,23 +60,23 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 .app .grow{flex:1}
 .app fieldset{min-width:0;margin:0;padding:0;border:0}
 .app legend{float:left;width:100%;padding:0;font-weight:600;font-size:14px;margin-bottom:6px}
-.app progress{display:block;width:100%;height:8px;appearance:none;border:0;border-radius:4px;background:#e3deda;overflow:hidden}
-.app progress::-webkit-progress-bar{background:#e3deda}
+.app progress{display:block;width:100%;height:8px;appearance:none;border:0;border-radius:4px;background:#e2dfd9;overflow:hidden}
+.app progress::-webkit-progress-bar{background:#e2dfd9}
 .app progress::-webkit-progress-value{background:var(--tape);transition:width .3s var(--ease)}
 .app progress::-moz-progress-bar{background:var(--tape)}
 
 /* Segmented choice: links or buttons, one pressed. */
-.app .seg{display:flex;padding:3px;gap:2px;border-radius:9px;background:#ebe7e4;min-width:0}
+.app .seg{display:flex;padding:3px;gap:2px;border-radius:9px;background:#eae7e2;min-width:0}
 .app .seg>*{text-decoration:none;flex:1 1 auto;min-height:38px;padding:7px 12px;border:0;border-radius:6px;background:transparent;font-weight:600;font-size:14px;text-align:center;white-space:nowrap}
 .app .seg>*:hover{background:#ffffff9c}
-.app .seg>:is([aria-pressed=true],[aria-current],[aria-selected=true]){background:#fff;color:var(--ink);box-shadow:0 1px 3px #221d2233}
-.app .seg>:disabled:not([aria-pressed=true]){background:transparent;color:#6b6368}
+.app .seg>:is([aria-pressed=true],[aria-current],[aria-selected=true]){background:#fff;color:var(--ink);box-shadow:0 1px 3px #1f1e1c33}
+.app .seg>:disabled:not([aria-pressed=true]){background:transparent;color:#67635d}
 
 /* Chips: suggestions and toggles */
 .app .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
-.app .chips :is(button,a){min-height:36px;padding:6px 12px;border-radius:18px;border-color:#c4bdbb;font-weight:500;font-size:14px;text-align:left}
+.app .chips :is(button,a){min-height:36px;padding:6px 12px;border-radius:18px;border-color:#c2beb6;font-weight:500;font-size:14px;text-align:left}
 .app .chips button[aria-pressed=true]{background:var(--tape);border-color:var(--tape);color:#fff}
-.app .chips button:disabled:not([aria-pressed=true]){border-color:#d8d2ce}
+.app .chips button:disabled:not([aria-pressed=true]){border-color:#d8d4cd}
 
 /* Tape: the one signature. Labels every simulated view. */
 .app .tape{display:inline-block;padding:4px 14px;background:var(--tape);color:#fff;font:600 13px/1.35 var(--body);
@@ -89,7 +89,7 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 .app .notice[data-tone=warn]{background:var(--warn-soft);color:var(--warn)}
 .app :is(.notice[data-tone=bad],p[role=alert]){background:var(--bad-soft);color:var(--bad)}
 .app p[role=alert]{padding:11px 13px;border-radius:var(--r);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
-.app .badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:5px;background:#edeae7;color:var(--ink);font-size:13px;font-weight:600;line-height:1.5;white-space:nowrap}
+.app .badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:5px;background:#eceae5;color:var(--ink);font-size:13px;font-weight:600;line-height:1.5;white-space:nowrap}
 .app .badge[data-tone=ok]{background:var(--ok-soft);color:var(--ok)}
 .app .badge[data-tone=warn]{background:var(--warn-soft);color:var(--warn)}
 .app .badge[data-tone=bad]{background:var(--bad-soft);color:var(--bad)}
@@ -148,7 +148,7 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 .bar-main>a:first-child{display:block;flex:none;margin-left:-8px}
 .app .route{display:flex;align-items:center;margin:0 auto 0 8px;padding:0;list-style:none}
 .app .route li{display:flex;align-items:center}
-.app .route li+li::before{content:'';width:26px;border-top:2px dashed #c4bdbb}
+.app .route li+li::before{content:'';width:26px;border-top:2px dashed #c2beb6}
 .app .route a{display:block;padding:6px 14px;font:600 15px/1.35 var(--body);text-decoration:none}
 .app .route a:hover{color:var(--tape)}
 .app .route a[aria-current]{border-radius:var(--r);background:var(--tape-soft);color:var(--tape-deep)}
@@ -166,7 +166,7 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 .studio.three{grid-template-columns:minmax(290px,330px) minmax(0,1fr) minmax(280px,320px)}
 .panel{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
 :is(.stage,.feed-main,.ws-main)~.panel{border-right:0;border-left:1px solid var(--line)}
-.panel-body{position:relative;flex:1;min-height:0;overflow-y:auto;padding:22px 20px 24px;display:grid;align-content:start;gap:var(--s5);grid-template-columns:minmax(0,1fr);scrollbar-width:thin;scrollbar-color:#c4bdbb transparent}
+.panel-body{position:relative;flex:1;min-height:0;overflow-y:auto;padding:22px 20px 24px;display:grid;align-content:start;gap:var(--s5);grid-template-columns:minmax(0,1fr);scrollbar-width:thin;scrollbar-color:#c2beb6 transparent}
 .panel-foot{display:grid;gap:var(--s2);padding:12px 20px 14px;border-top:1px solid var(--line);background:var(--panel)}
 .app .panel-head{display:grid;gap:6px}
 .app .panel-head p{color:var(--sub)}
@@ -176,7 +176,7 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 .stage canvas{display:block;touch-action:none}
 .stage canvas{cursor:grab}.stage canvas:active{cursor:grabbing}
 /* Fine corner marks frame every simulated view. White with a soft edge, so they read on any scene. */
-:is(.stage,.feed)::after{content:'';position:absolute;inset:14px;pointer-events:none;z-index:1;filter:drop-shadow(0 0 1px #221d22b3);--c:linear-gradient(#fff,#fff);--l:22px;--w:2px;
+:is(.stage,.feed)::after{content:'';position:absolute;inset:14px;pointer-events:none;z-index:1;filter:drop-shadow(0 0 1px #1f1e1cb3);--c:linear-gradient(#fff,#fff);--l:22px;--w:2px;
   background:var(--c) 0 0/var(--l) var(--w),var(--c) 0 0/var(--w) var(--l),var(--c) 100% 0/var(--l) var(--w),var(--c) 100% 0/var(--w) var(--l),var(--c) 0 100%/var(--l) var(--w),var(--c) 0 100%/var(--w) var(--l),var(--c) 100% 100%/var(--l) var(--w),var(--c) 100% 100%/var(--w) var(--l);background-repeat:no-repeat}
 .app .stage-top{position:absolute;z-index:2;inset:30px 30px auto;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;pointer-events:none}
 .app .stage-top>*{pointer-events:auto}
@@ -194,7 +194,7 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 /* Robot camera feed: a square picture centred on the stage, with its state underneath. */
 .feed-main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;min-height:0}
 .feed-main>.stage{container-type:size;display:grid;place-items:center}.feed-main>.stage::after{display:none}
-.feed{position:relative;width:min(100cqw,100cqh);aspect-ratio:1;overflow:hidden;background:#d9d4d0}
+.feed{position:relative;width:min(100cqw,100cqh);aspect-ratio:1;overflow:hidden;background:#d8d4cd}
 .feed canvas{width:100%!important;height:100%!important}
 .app .feed-state{display:grid;gap:10px;padding:14px 20px;max-height:42dvh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);font-size:14px}
 .app .feed-state p{max-width:75ch}
@@ -207,7 +207,7 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 var(--t-body)/1.
 /* Dialog */
 .dialog{width:min(720px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:24px;border:0;border-radius:var(--r-lg);background:var(--panel);color:var(--ink);box-shadow:0 30px 80px -20px #000a;font:400 15px/1.5 var(--body);overflow:auto}
 .dialog.wide-dialog{width:min(1080px,calc(100vw - 32px))}
-.dialog::backdrop{background:#221d22a8}
+.dialog::backdrop{background:#1f1e1ca8}
 .dialog-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}
 .toast{position:fixed;z-index:90;left:50%;bottom:28px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:min(560px,calc(100vw - 28px));padding:8px 8px 8px 16px;border-radius:var(--r);background:var(--ink);color:#fff;font-size:14px;box-shadow:var(--lift)}
 .app .toast button{background:transparent;border-color:transparent;color:#fff}

@@ -5,8 +5,8 @@ import { BODY_RADIUS, computeRunMetrics, mapBounds, NEAR_MISS_M, type Phase, typ
 import './run-report.css';
 
 /** Phase colours: categorical (fixed order) for navigate / manipulate, status red for blocked, muted for idle. Validated for the dark surface. */
-const PHASE: Record<Phase['kind'], { color: string; label: string }> = { navigate: { color: 'var(--tape)', label: 'Navigate' }, manipulate: { color: '#d95926', label: 'Manipulate' }, blocked: { color: '#c22f17', label: 'Blocked' }, idle: { color: '#8f8787', label: 'Idle' } };
-const STATUS = { done: { color: '#13915b', mark: '✓', label: 'Done' }, failed: { color: '#c22f17', mark: '✗', label: 'Failed' }, skipped: { color: '#8f8787', mark: '–', label: 'Skipped' } } as const;
+const PHASE: Record<Phase['kind'], { color: string; label: string }> = { navigate: { color: 'var(--tape)', label: 'Navigate' }, manipulate: { color: '#d95926', label: 'Manipulate' }, blocked: { color: '#c22f17', label: 'Blocked' }, idle: { color: '#8c8984', label: 'Idle' } };
+const STATUS = { done: { color: '#13915b', mark: '✓', label: 'Done' }, failed: { color: '#c22f17', mark: '✗', label: 'Failed' }, skipped: { color: '#8c8984', mark: '–', label: 'Skipped' } } as const;
 const fmt = (v: number, d = 2) => Number.isFinite(v) ? v.toFixed(d) : '–';
 const deg = (r: number) => `${(r * 180 / Math.PI).toFixed(0)}°`;
 
@@ -16,7 +16,7 @@ function Tile({ label, value, unit, hint, tone }: { label: string; value: string
 function ScoreRing({ score, status }: { score: number; status: RunMetrics['status'] }) {
   const r = 46, c = 2 * Math.PI * r, color = status === 'completed' ? STATUS.done.color : status === 'failed' ? STATUS.failed.color : '#b87400';
   return <svg className="rr-ring" viewBox="0 0 120 120" role="img" aria-label={`Run score ${score} of 100`}>
-    <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(34,29,34,.08)" strokeWidth="9" />
+    <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(31,30,28,.08)" strokeWidth="9" />
     <circle cx="60" cy="60" r={r} fill="none" stroke={color} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${c * score / 100} ${c}`} transform="rotate(-90 60 60)" />
     <text x="60" y="58" textAnchor="middle" className="rr-ring-value">{score}</text><text x="60" y="76" textAnchor="middle" className="rr-ring-label">Score</text>
   </svg>;
@@ -31,9 +31,9 @@ function Timeline({ m, hover, setHover }: { m: RunMetrics; hover: number | null;
     {m.phases.map((p, i) => <g key={i}><rect x={x(p.start) + 1} y={16} width={Math.max(1, x(p.end) - x(p.start) - 2)} height={18} rx="3" fill={p.kind === 'blocked' ? 'url(#rr-hatch)' : PHASE[p.kind].color} opacity=".9"><title>{`${p.label} · ${p.start.toFixed(1)}–${p.end.toFixed(1)} s`}</title></rect></g>)}
     <text x={L} y={50} className="rr-axis-label">Steps</text>
     {m.steps.map((s, i) => s.start !== undefined && s.end !== undefined ? <g key={i}><rect x={x(s.start) + 1} y={54} width={Math.max(2, x(s.end) - x(s.start) - 2)} height={10} rx="2" fill={STATUS[s.status].color} opacity=".85"><title>{`${s.name} · ${STATUS[s.status].label}`}</title></rect></g> : null)}
-    {events.map((e, i) => <line key={i} x1={x(e.time)} x2={x(e.time)} y1={68} y2={76} stroke="#5f575d" strokeWidth="1" />)}
+    {events.map((e, i) => <line key={i} x1={x(e.time)} x2={x(e.time)} y1={68} y2={76} stroke="#5d5a55" strokeWidth="1" />)}
     {Array.from({ length: 6 }, (_, i) => i * m.duration / 5).map((t, i) => <text key={i} x={x(t)} y={88} textAnchor={i === 0 ? 'start' : i === 5 ? 'end' : 'middle'} className="rr-tick">{t.toFixed(0)}s</text>)}
-    {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={14} y2={78} stroke="#221d22" strokeWidth="1" strokeDasharray="3 2" />}
+    {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={14} y2={78} stroke="#1f1e1c" strokeWidth="1" strokeDasharray="3 2" />}
   </svg>;
 }
 /** One-series line chart with a threshold band and a crosshair tooltip driven by the shared hover time. */
@@ -49,10 +49,10 @@ function Series({ m, field, title, unit, threshold, color, hover, setHover, base
   return <div className="rr-chart">
     <div className="rr-chart-head"><span>{title}</span>{at && Number.isFinite(at[field]) && <b style={{ color }}>{fmt(at[field])} {unit} <small>@ {at.t.toFixed(1)} s</small></b>}</div>
     <svg viewBox={`0 0 ${W} ${H}`} onMouseMove={e => { const b = e.currentTarget.getBoundingClientRect(); setHover(Math.max(0, Math.min(m.duration, ((e.clientX - b.left) / b.width * W - L) / (W - L - R) * m.duration))); }} onMouseLeave={() => setHover(null)} role="img" aria-label={`${title} over time`}>
-      {ticks.map((v, i) => <g key={i}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(34,29,34,.07)" /><text x={L - 6} y={y(v) + 3} textAnchor="end" className="rr-tick">{fmt(v, 1)}</text></g>)}
+      {ticks.map((v, i) => <g key={i}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(31,30,28,.07)" /><text x={L - 6} y={y(v) + 3} textAnchor="end" className="rr-tick">{fmt(v, 1)}</text></g>)}
       {threshold !== undefined && <g><rect x={L} y={y(threshold)} width={W - L - R} height={Math.max(0, y(lo) - y(threshold))} fill={STATUS.failed.color} opacity=".12" /><line x1={L} x2={W - R} y1={y(threshold)} y2={y(threshold)} stroke={STATUS.failed.color} strokeDasharray="4 3" strokeWidth="1" /><text x={W - R - 4} y={y(threshold) - 4} textAnchor="end" className="rr-tick" fill={STATUS.failed.color}>near-miss {threshold} {unit}</text></g>}
       <path d={path} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
-      {at && Number.isFinite(at[field]) && <g><line x1={x(at.t)} x2={x(at.t)} y1={T} y2={H - B} stroke="#221d22" strokeWidth="1" strokeDasharray="3 2" /><circle cx={x(at.t)} cy={y(at[field])} r="4" fill={color} stroke="#fff" strokeWidth="2" /></g>}
+      {at && Number.isFinite(at[field]) && <g><line x1={x(at.t)} x2={x(at.t)} y1={T} y2={H - B} stroke="#1f1e1c" strokeWidth="1" strokeDasharray="3 2" /><circle cx={x(at.t)} cy={y(at[field])} r="4" fill={color} stroke="#fff" strokeWidth="2" /></g>}
       <text x={L} y={H - 6} className="rr-tick">0s</text><text x={W - R} y={H - 6} textAnchor="end" className="rr-tick">{m.duration.toFixed(0)}s</text>
     </svg>
   </div>;
@@ -63,13 +63,13 @@ function RouteMap({ m, hover }: { m: RunMetrics; hover: number | null }) {
   const X = (x: number) => 10 + (x - b.minX) * s + ((W - 20) - (b.maxX - b.minX) * s) / 2, Y = (y: number) => H - 10 - (y - b.minY) * s - ((H - 20) - (b.maxY - b.minY) * s) / 2;
   const idx = hover === null ? null : Math.round(hover / m.duration * (m.samples.length - 1)), at = idx === null ? null : m.samples[idx];
   return <svg viewBox={`0 0 ${W} ${H}`} className="rr-map" role="img" aria-label="Top-down route map">
-    {m.landmarks.filter(l => l.kind !== 'tall' && l.kind !== 'door').map(l => <g key={l.id}><rect x={X(l.position[0] - l.size[0] / 2)} y={Y(l.position[1] + l.size[1] / 2)} width={l.size[0] * s} height={l.size[1] * s} fill="rgba(34,29,34,.05)" stroke="rgba(34,29,34,.28)" strokeWidth="1" rx="2" /><text x={X(l.position[0])} y={Y(l.position[1]) + 3} textAnchor="middle" className="rr-map-label">{l.label.split(' (')[0]}</text></g>)}
+    {m.landmarks.filter(l => l.kind !== 'tall' && l.kind !== 'door').map(l => <g key={l.id}><rect x={X(l.position[0] - l.size[0] / 2)} y={Y(l.position[1] + l.size[1] / 2)} width={l.size[0] * s} height={l.size[1] * s} fill="rgba(31,30,28,.05)" stroke="rgba(31,30,28,.28)" strokeWidth="1" rx="2" /><text x={X(l.position[0])} y={Y(l.position[1]) + 3} textAnchor="middle" className="rr-map-label">{l.label.split(' (')[0]}</text></g>)}
     {m.landmarks.filter(l => l.kind === 'door').map(l => <rect key={l.id} x={X(l.position[0] - l.size[0] / 2)} y={Y(l.position[1] + l.size[1] / 2)} width={l.size[0] * s} height={l.size[1] * s} fill="none" stroke={STATUS.done.color} strokeDasharray="3 2" rx="2" />)}
     {m.phases.map((p, i) => { const pts = m.samples.filter(q => q.t >= p.start && q.t <= p.end); return pts.length > 1 ? <polyline key={i} points={pts.map(q => `${X(q.x).toFixed(1)},${Y(q.y).toFixed(1)}`).join(' ')} fill="none" stroke={PHASE[p.kind].color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" /> : null; })}
     <circle cx={X(m.samples[0].x)} cy={Y(m.samples[0].y)} r="5" fill="#fff" stroke={STATUS.done.color} strokeWidth="2" />
     <circle cx={X(m.samples.at(-1)!.x)} cy={Y(m.samples.at(-1)!.y)} r="5" fill={m.status === 'completed' ? STATUS.done.color : '#b87400'} stroke="#fff" strokeWidth="2" />
     {m.firstFailure && <g><circle cx={X(m.firstFailure.position[0])} cy={Y(m.firstFailure.position[1])} r="9" fill="none" stroke={STATUS.failed.color} strokeWidth="2" /><text x={X(m.firstFailure.position[0])} y={Y(m.firstFailure.position[1]) - 13} textAnchor="middle" className="rr-map-label" fill={STATUS.failed.color}>blocked</text></g>}
-    {at && <circle cx={X(at.x)} cy={Y(at.y)} r={Math.max(4, BODY_RADIUS[m.robot] * s)} fill="rgba(34,29,34,.14)" stroke="#221d22" strokeWidth="1.5" />}
+    {at && <circle cx={X(at.x)} cy={Y(at.y)} r={Math.max(4, BODY_RADIUS[m.robot] * s)} fill="rgba(31,30,28,.14)" stroke="#1f1e1c" strokeWidth="1.5" />}
   </svg>;
 }
 function RadarChart({ m }: { m: RunMetrics }) {
@@ -77,8 +77,8 @@ function RadarChart({ m }: { m: RunMetrics }) {
   const pt = (i: number, r: number) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as const; };
   const poly = m.capabilities.map((c, i) => pt(i, R * Math.max(.04, c.score)).join(',')).join(' ');
   return <svg viewBox={`0 0 ${W} ${H}`} className="rr-radar" role="img" aria-label="Capability profile">
-    {[.25, .5, .75, 1].map(f => <polygon key={f} points={m.capabilities.map((_, i) => pt(i, R * f).join(',')).join(' ')} fill="none" stroke="rgba(34,29,34,.1)" />)}
-    {m.capabilities.map((c, i) => { const [x, y] = pt(i, R); const [lx, ly] = pt(i, R + 22); return <g key={c.axis}><line x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(34,29,34,.1)" /><text x={lx} y={ly + 4} textAnchor="middle" className="rr-radar-label"><title>{c.detail}</title>{c.axis}</text></g>; })}
+    {[.25, .5, .75, 1].map(f => <polygon key={f} points={m.capabilities.map((_, i) => pt(i, R * f).join(',')).join(' ')} fill="none" stroke="rgba(31,30,28,.1)" />)}
+    {m.capabilities.map((c, i) => { const [x, y] = pt(i, R); const [lx, ly] = pt(i, R + 22); return <g key={c.axis}><line x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(31,30,28,.1)" /><text x={lx} y={ly + 4} textAnchor="middle" className="rr-radar-label"><title>{c.detail}</title>{c.axis}</text></g>; })}
     <polygon points={poly} fill="rgba(19,145,91,.18)" stroke={STATUS.done.color} strokeWidth="2" strokeLinejoin="round" />
     {m.capabilities.map((c, i) => { const [x, y] = pt(i, R * Math.max(.04, c.score)); return <circle key={c.axis} cx={x} cy={y} r="4" fill={STATUS.done.color} stroke="#fff" strokeWidth="2"><title>{`${c.axis}: ${(c.score * 100).toFixed(0)} · ${c.detail}`}</title></circle>; })}
   </svg>;

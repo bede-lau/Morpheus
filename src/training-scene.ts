@@ -39,8 +39,8 @@ export function trainingScene(host: HTMLElement, robot: RobotId, prop: string, f
                               map?:KitchenMap, room?:RoomPreview, source?:ScanSource, scanFailed?:()=>void) {
   const arm = robot === 'stretch';
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#e8e4e1');
-  if(!map && !room) scene.fog = new THREE.Fog('#e8e4e1', 3.7, 7);
+  scene.background = new THREE.Color('#e7e5e0');
+  if(!map && !room) scene.fog = new THREE.Fog('#e7e5e0', 3.7, 7);
   const view = new THREE.WebGLRenderer({antialias:!map&&!source});
   view.setPixelRatio(Math.min(devicePixelRatio, map?1.25:1.5));
   view.shadowMap.enabled = !map;

@@ -61,7 +61,7 @@ function RouteTrace({decision,trail}:{decision:Decision;trail:string[]}) {
     aria-label="Camera estimates of the robot path, obstacles and their predicted positions">
     <path d="M60 16V186" stroke="#ffffff66" strokeDasharray="3 5"/>
     <rect x="54" y="12" width="12" height="6" fill="#ff56d6" rx="2"/>
-    <polyline points={trail.join(' ')} fill="none" stroke="#dcbfe0" strokeWidth="3" strokeLinejoin="round"/>
+    <polyline points={trail.join(' ')} fill="none" stroke="#e9dfce" strokeWidth="3" strokeLinejoin="round"/>
     {decision.cartOffset!=null && decision.forecast!=null && decision.crossing!=null && <>
       <rect x={x(decision.cartOffset)-10} y={cartY-7} width="20" height="14" fill="#ff7043" rx="3"/>
       <rect x={x(decision.forecast)-10} y={cartY-7} width="20" height="14" fill="none"
@@ -72,11 +72,11 @@ function RouteTrace({decision,trail}:{decision:Decision;trail:string[]}) {
       return <g key={t.id} opacity={t.missed ? .55 : 1}>
         <ellipse cx={x(t.x+t.vx*forecastSeconds)} cy={y(t.y+t.vy*forecastSeconds)} rx={radius+2} ry={radius+2}
           stroke={trackColor(t.id)} strokeDasharray="3 2" strokeWidth="1.6" fill="none"/>
-        <circle cx={x(t.x)} cy={y(t.y)} r={radius} fill={trackColor(t.id)} stroke="#221d22"/>
-        <text x={x(t.x)} y={y(t.y)+4} fontSize="12" fontWeight="700" textAnchor="middle" fill="#221d22">{t.id}</text>
+        <circle cx={x(t.x)} cy={y(t.y)} r={radius} fill={trackColor(t.id)} stroke="#1f1e1c"/>
+        <text x={x(t.x)} y={y(t.y)+4} fontSize="12" fontWeight="700" textAnchor="middle" fill="#1f1e1c">{t.id}</text>
       </g>;
     })}
-    {robotVisible && <circle cx={x(decision.offset!)} cy={y(decision.goal!)} r="6" fill="#dcbfe0" stroke="#fff" strokeWidth="2"/>}
+    {robotVisible && <circle cx={x(decision.offset!)} cy={y(decision.goal!)} r="6" fill="#e9dfce" stroke="#fff" strokeWidth="2"/>}
     <text x="60" y="197" textAnchor="middle" fontSize="10" fill="white">Camera path</text>
   </svg>;
 }

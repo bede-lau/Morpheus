@@ -169,7 +169,7 @@ function FloorPlan({ result, disabled, confirmed, setConfirmed, submit }: {
         place(a + dx * step, b + dy * step);
       }}>
       <rect x={x} y={-ymax} width={width} height={height} fill="#fff"/>
-      {[room.unknown, room.obstacles].map((rects, i) => <g key={i} fill={i ? '#5f575d' : '#f5c778'}>
+      {[room.unknown, room.obstacles].map((rects, i) => <g key={i} fill={i ? '#5d5a55' : '#f5c778'}>
         {rects.map(([a,b,c,d], j) => <rect key={j} x={a} y={-d} width={c-a} height={d-b}/>)}
       </g>)}
       {pins.map(({ name, xy }, i) => xy && <g key={i} transform={`translate(${xy[0]} ${-xy[1]})`}>
