@@ -105,13 +105,18 @@ class CandidateTests(unittest.TestCase):
                 inside = grasp_model.features(target,rows,G1)[1][:,2:4].min(axis=1)/10
                 self.assertGreater(inside.max(),.006)       # room left on the tighter side, in meters
 
-    def test_what_cannot_fit_gets_no_grasp(self):
-        self.assertEqual(len(grasp_model.candidates(surface(.13,.13,.12),G1)),0)
+    def straight(self, rows):
+        """Those that grip two opposite sides. A corner fits between the fingers whatever the size of the box."""
+        off = np.abs(np.remainder(rows[:,3]+math.pi/4,math.pi/2)-math.pi/4)
+        return rows[off<.1]
+
+    def test_what_cannot_fit_gets_no_grasp_on_its_sides(self):
+        self.assertEqual(len(self.straight(grasp_model.candidates(surface(.13,.13,.12),G1))),0)
 
     def test_the_hand_may_grip_the_narrow_part_above_a_wide_base(self):
         base,neck = surface(.13,.13,.03),surface(.05,.05,.10)
         target = replace(base,points=np.concatenate((base.points,neck.points[neck.points[:,2]>-.178+.03])))
-        rows = grasp_model.candidates(target,G1)
+        rows = self.straight(grasp_model.candidates(target,G1))
         self.assertGreater(len(rows),0)
         self.assertGreater(rows[:,2].min()-.014,-.178+.028)
 
@@ -151,12 +156,12 @@ class VariationTests(unittest.TestCase):
 
 
 class HoldTests(unittest.TestCase):
-    def outcome(self, size, *, friction=1.6, height=.5):
+    def outcome(self, size, *, friction=1.6, height=.5, mass=.15):
         from pipeline.training.semantic_scene import _piece
 
         robot = T.g1()
         a,b,h = size
-        item = dict(category="shape",kind="box",xy=(1.15,.86),yaw=0.,scale=1.,mass=.15,friction=.1,rgba=(.5,.5,.5,1.),
+        item = dict(category="shape",kind="box",xy=(1.15,.86),yaw=0.,scale=1.,mass=mass,friction=.1,rgba=(.5,.5,.5,1.),
                     parts=[_piece("box",(a,b,h),(0,0,h))])
         bench = robot.bench([item])
         bench.model.geom_friction[list(bench.jaws),0] = friction
@@ -164,7 +169,9 @@ class HoldTests(unittest.TestCase):
         return T.rollout(bench,(x+.011,y,z,0.),0,np.random.default_rng(3),robot)
 
     def test_a_label_means_a_lasting_hold_and_not_only_a_short_lift(self):
-        self.assertEqual(self.outcome((.03,.03,.04)),(True,True,False))
+        # Sound grips count whatever the weight of the object, though all of them sink a little in the simulator.
+        for size,mass in (((.03,.03,.04),.06),((.03,.03,.04),.2),((.02,.02,.05),.15)):
+            self.assertEqual(self.outcome(size,mass=mass),(True,True,False))
         # The same grasp on slippery pads leaves the counter but does not last through the pushes.
         weak = [self.outcome((.03,.03,.04),friction=f) for f in (.05,.08,.12)]
         self.assertFalse(any(lasting for lasting,_,_ in weak))
@@ -214,7 +221,7 @@ class DeterminismTests(unittest.TestCase):
             data = [np.concatenate(c) for c in zip(*rows)]
             data[4] = np.arange(len(data[4]))*10        # one scene each, so that both halves of the split have some
             with redirect_stdout(io.StringIO()):
-                return data,*T.fit(data,members=1,epochs=12,device="cpu")
+                return data,*T.fit(data,members=1,epochs=80,device="cpu")
 
         (data,states,report),(again,repeated,_) = once(),once()
         self.assertEqual(T._digest(data),T._digest(again))
@@ -233,10 +240,6 @@ class DeterminismTests(unittest.TestCase):
             self.assertGreater(p[lasting].mean(),p[~lasting].mean()+.5)
             with self.assertRaises(grasp_model.ModelMissing):
                 grasp_model.load(file,replace(G1,name="other hand"))
-
-
-if __name__=="__main__":
-    unittest.main()
 
 
 class WorkerTests(unittest.TestCase):
@@ -272,3 +275,7 @@ def _no_grasps(first):
     """Two labelled grasps, as cheap as possible."""
     return [np.zeros((2,*grasp_model.SHAPE),np.int8),np.zeros((2,grasp_model.SCALARS),np.float32),np.zeros((2,3),bool),
             np.zeros(2,np.int64),np.zeros(2,np.int64)]
+
+
+if __name__=="__main__":
+    unittest.main()

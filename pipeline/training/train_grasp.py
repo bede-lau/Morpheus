@@ -27,6 +27,7 @@ STEP = 1.2/127
 PER_OBJECT = 14
 NEAR_MISSES = 2         # of those: grasps beside a good one or too close to a neighbour
 PART = 60               # scenes per file on disk
+CREEP = .020            # every held object sinks a little in this simulator: 4-15 mm in this hold for sound grips
 RECYCLE = 8              # parts per worker before it is replaced
 STALL = 1200             # seconds to wait for one part before giving up
 SHAPES = dict(box=.16,cylinder=.10,ellipsoid=.18,stack=.10,ring=.08,handle=.08,cross=.08,neck=.08,cased=.14)
@@ -164,7 +165,7 @@ def rollout(bench, grasp, target, rng, robot):
     """Try one grasp. Returns whether it lasted, whether it survived a short lift, and whether a neighbour was disturbed.
 
     It lasts when the object is carried sideways and then held for two seconds against three pushes, by the fingers
-    alone, without creeping in the hand. Creep becomes a drop over a longer hold. A small pose error stands in for
+    alone, without creeping far in the hand. A small pose error stands in for
     camera and tracking error.
     """
     import mujoco as mj
@@ -221,7 +222,7 @@ def rollout(bench, grasp, target, rng, robot):
     if not lifted:
         return False,False,disturbed
     tilt = 2*math.acos(min(1.,abs(float(data.xquat[body]@turned))))
-    lasting = held>=.95*moments and np.linalg.norm(relative-gripped)<.008*k and tilt<.35 and not disturbed
+    lasting = held>=.95*moments and np.linalg.norm(relative-gripped)<CREEP*k and tilt<.35 and not disturbed
     return bool(lasting),True,disturbed
 
 
@@ -303,7 +304,7 @@ def recipe(robot):
     parts = (grasp_model.frame,grasp_model.candidates,grasp_model.clear,grasp_model._maps,grasp_model.features,
              grasp_model._faces,make_target,without_hand,_touch,rollout,vary,scene,shape,examples)
     constants = (grasp_model.SHAPE,float(grasp_model.ALONG[0]),float(grasp_model.ACROSS[0]),grasp_model.YAWS,
-                 grasp_model.RISES,PER_OBJECT,NEAR_MISSES,sorted(SHAPES.items()),robot.size,robot.rig)
+                 grasp_model.RISES,PER_OBJECT,NEAR_MISSES,CREEP,sorted(SHAPES.items()),robot.size,robot.rig)
     return sha256("".join(map(getsource,parts)).encode()+repr(constants).encode()).hexdigest()
 
 
