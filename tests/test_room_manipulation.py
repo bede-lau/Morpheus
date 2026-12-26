@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pipeline import calibrated_room as rooms, room_scan
-from pipeline.training import kitchen_manipulation, room_manipulation, semantic_lift, semantic_scene
+from pipeline.training import kitchen_manipulation, kitchen_manipulation_physics, room_manipulation, semantic_lift, semantic_scene
 from pipeline.training.kitchen_manipulation_physics import BASE, COUNTER, ManipulationBench
 
 FIXTURES = Path(__file__).parent / "fixtures/rooms"
@@ -92,10 +92,36 @@ def test_nothing_moves_when_nobody_touches_it(room):
     assert np.linalg.norm(data.xpos[list(b.props)] - start, axis=1).max() < .002
 
 
+def test_the_first_picture_shows_the_whole_surface_without_the_hand_or_holes(room):
+    _, where = room
+    b = bench(where)
+    data, _ = b.reset()
+    sensor = where.sensor(b)
+    rgb = sensor.capture(data, step=0, phase="x").rgb
+    hand = {b.palm, *b.jaws}
+    assert not any({int(c.geom1), int(c.geom2)} & hand for c in data.contact)
+    x0, y0, x1, y1 = np.array(where.area.surface) + np.tile(where.shift[:2], 2)
+    (rx0, ry0), (rx1, ry1) = room_manipulation.REACH
+    camera = sensor.calibration
+    eye = np.array(camera["T_mount_camera"]).reshape(4, 4)
+    spots = [(x, y, z) for x in np.linspace(max(x0, rx0) + .02, min(x1, rx1) - .02, 25) for y in np.linspace(max(y0, ry0) + .02, min(y1, ry1) - .02, 25)
+             for z in (where.counter, where.counter + .1)]
+    seen = np.array([(BASE[0] - x, BASE[1] - y, z - .848) for x, y, z in spots])
+    x, y, z = ((seen - eye[:3, 3]) @ eye[:3, :3]).T
+    u, v = np.rint(camera["fx"] * x / z + camera["cx"]).astype(int), np.rint(camera["fy"] * y / z + camera["cy"]).astype(int)
+    inside = (u >= 0) & (v >= 0) & (u < rgb.shape[1]) & (v < rgb.shape[0])
+    assert inside.mean() > .95
+    colours = rgb[v[inside], u[inside]].astype(int)
+    fingers = np.rint(np.array(kitchen_manipulation_physics._FINGER_RGBA[:3]) * 255)
+    assert (np.abs(colours - fingers).max(axis=1) > 2).all()
+    assert (np.abs(colours - 128).max(axis=1) > 2).all()        # the simulator's own grey, where the scan has no points
+
+
 def test_the_built_in_kitchen_is_unchanged():
     variation = dict(semantic_objects=semantic_scene.scene(0), object={}, hinge={}, station="kitchen")
     b = ManipulationBench(semantic_lift.goals("thing"), variation, wrist_yaw=True)
     assert b.supports == {b.model.geom("manip_counter").id} and not b.fixtures
+    assert b.home == kitchen_manipulation_physics.HOME
 
 
 def test_actions_say_what_is_possible_and_why_the_rest_is_not():

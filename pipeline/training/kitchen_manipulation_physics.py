@@ -213,6 +213,7 @@ class ManipulationBench:
         self.supports = {m.geom(n).id for n in (place.geoms[0] if measured else ("manip_counter",))}
         self.fixtures = {m.geom(n).id for n in place.geoms[1]} if measured else set()
         self.stance = place.stance if measured else _STANCE
+        self.home = HOME if self.door is not None else getattr(place,"home",HOME)
         self.selected = None
         self.obj = m.geom("manip_object").id if self.lift and not self.props else None
         self.jaws = tuple(m.geom(f"{side}_pad").id for side in ("left","right"))
@@ -237,7 +238,7 @@ class ManipulationBench:
 
     def reset(self):
         d = mj.MjData(self.model)
-        target = np.array((*HOME,0.,*((0.,) if self.wrist is not None else ())))
+        target = np.array((*self.home,0.,*((0.,) if self.wrist is not None else ())))
         d.qpos[self.q] = self.signals(target)
         d.ctrl[self.ctrl] = self.signals(target)
         mj.mj_forward(self.model,d)

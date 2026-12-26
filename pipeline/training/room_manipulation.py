@@ -66,6 +66,7 @@ class Place:
     name = "room"
     kitchen = False
     camera = camera_pose = None         # the usual head camera
+    home = 1.58, .86, .99               # the hand starts in front of the surface's edge, where it hides nothing on it from the camera
 
     @property
     def counter(self):

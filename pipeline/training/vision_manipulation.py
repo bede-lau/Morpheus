@@ -18,7 +18,7 @@ from .discovery_physics import Cancelled, poll
 from .grasp_policy import ATTEMPTS, DIRECTIONS, VERSION, GraspPolicy
 from .kitchen_manipulation import _library, _seed, lift_replay_span
 from .kitchen_manipulation_physics import HEIGHT, HOLD, PAD_FORCE, STATIONS, ManipulationBench
-from .policy_rig import G1
+from .policy_rig import G1, rig
 from .policy_runner import run_episode
 from .semantic_perception import LABEL, SelectionError, SemanticTracker
 from .semantic_request import UNSUPPORTED, UnsupportedRequest, claims_functional_state
@@ -239,7 +239,7 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     reason = rejection = None
     watch = FixtureWatch(disturb) if room is not None else None
     try:
-        result = run_episode(bench,policy,camera,G1,record=record,check=check,on_control_step=counter.issued,
+        result = run_episode(bench,policy,camera,rig(bench),record=record,check=check,on_control_step=counter.issued,
                              disturb=watch or disturb,on_phase=on_phase)
     except SelectionError as exc:
         reason,rejection = str(exc),exc.evidence
