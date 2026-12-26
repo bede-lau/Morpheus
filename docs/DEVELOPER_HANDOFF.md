@@ -21,17 +21,22 @@ npm run fetch-sample
 python -m pipeline.room_mesh
 python -m pipeline.training.prepare
 python pipeline/training/prepare_vision.py
+reports="$(mktemp -d)"
+echo "$reports"
 python scripts/qualify-semantic-lift.py --props fish apple "water bottle" \
   --seeds 582601 --query "Pick up the apple" --held-starts 3 \
-  --skill-library /tmp/g1-manipulation-skills.json --json /tmp/g1-lift.json
+  --skill-library "$reports/skills.json" --json "$reports/search.json"
+python scripts/qualify-semantic-lift.py --props fish apple "water bottle" \
+  --seeds 582601 --query "Pick up the apple" --held-starts 3 \
+  --skill-library "$reports/skills.json" --warm-read-only --json "$reports/replay.json"
 python scripts/qualify-semantic-lift.py --props fish apple "water bottle" \
   --seeds 582601 --query "Pick up the dolphin" --query "Pick up the shark" \
-  --grayscale --absent --json /tmp/g1-absent.json
+  --grayscale --absent --json "$reports/absent.json"
 ```
 
 The grid command creates `output/kitchen/mesh-grid.npz` locally. Without it, the kitchen replay can show only simulated geometry. Check that the command reports the kitchen’s interior area.
 
-**Baseline.** The first request exercises the full lift path. Repeat with the same library and a new report path to check reuse after a verified save. The second command is a perception regression test. On the original branch, both absent requests selected the fish and failed with `lift_short`. Record this separately and flag any incorrect movement. A missing model or configuration error invalidates the run.
+**Check the reports.** Start with a fresh library so an old skill cannot mask a failed search. Require a verified apple lift and three registered kitchen starts in both search and read-only replay. Check that the replay source is `frozen_replay`. Both grayscale requests must return `absent` with zero control steps. On the original branch both requests moved toward the fish and failed with `lift_short`. A missing model or configuration error invalidates the run.
 
 For the UI, run `python -m pipeline.training.server` in the activated environment. In a second terminal at the repo root, run `npm run dev -- --port 5197`. Open [Kitchen discovery](http://127.0.0.1:5197/?view=discover&room=kitchen) and choose mixed props. This is a simulated G1 with a supported manipulation rig and a sample kitchen backdrop. Hardware performance is unverified.
 
