@@ -747,6 +747,19 @@ def select_visible(candidates, query, score, cache, *, confirm, embed=None, refe
                     evidence["cross_view_rival"] = cache[cross_key]
                     raise SelectionError("A competing object class is strongly supported across camera views.",
                                          **dict(evidence,status="ambiguous"))
+            rival = result.get("pooled_rival")
+            if rival and len(prop.context)>1:
+                # The tight and isolated crops overlap. Require a third scale to
+                # confirm the rival before rejecting a wide-context detection.
+                middle = prop.context[-2]
+                if not any(np.array_equal(middle,view) for view in (prop.crop,prop.foreground,prop.context[-1])):
+                    request_score = float(score([middle],query)[0])
+                    rival_score = float(score([middle],rival["prompt"])[0])
+                    if rival_score>request_score and rival_score>=STRONG_SCORE:
+                        evidence["intermediate_scores"] = dict(request=request_score,rival=rival_score)
+                        evidence["branch"] = "pooled-rival-after-"+evidence["branch"]
+                        raise SelectionError("Requested object is absent or not recognizable: three RGB scales favour a detected rival.",
+                                             **dict(evidence,status="absent"))
     if not modifier:
         return estimate,evidence
     details = {k:v for k,v in evidence.items() if k!="status"}
