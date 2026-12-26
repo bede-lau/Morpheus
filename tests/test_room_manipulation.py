@@ -132,7 +132,7 @@ def test_a_door_is_checked_and_old_records_keep_their_digest():
 
 def test_the_robot_stands_in_front_of_a_door_and_it_turns_outwards():
     record = rooms.normalise(door_room())
-    record = dict(record, statics=rooms.resolve_statics(record["environment"]["colliders"], []))
+    record = dict(record, statics=rooms.resolve_statics(record["environment"]["colliders"], [])[0])
     place = room_manipulation.door_place(record, record["doors"][0])
     bench = ManipulationBench([dict(type="open")], place.variation())
     data, _ = bench.reset()

@@ -98,7 +98,8 @@ class Place:
     def work_volume(self):
         """Seen from the hip: the surface up to its back edge, and the air above it."""
         x0, _, x1, _ = self.area.surface
-        return (.13, -.55, self.counter - .848 - .072), (min(1.05, BASE[0] - EDGE + x1 - x0), .55, .52)
+        # Stops short of the back edge: scanned points of a wall there would look like small objects.
+        return (.13, -.55, self.counter - .848 - .072), (min(1.05, BASE[0] - EDGE + x1 - x0 - .03), .55, .52)
 
     def visuals(self, _):
         return ()               # the bench already lists them
