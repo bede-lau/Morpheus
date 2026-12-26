@@ -399,7 +399,7 @@ def _batches(model, views, size, *args):
 
 
 def choose(candidates, query, score, cache, *, confirm=None, embed=None, reference=None,
-           primary_evidence=None):
+           primary_evidence=None, verified_depth=None):
     if not candidates:
         raise SelectionError("Requested object is absent: no visible depth proposals.",
                              status="absent",query=query,candidates=0)
@@ -445,6 +445,11 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
         return candidates[best].estimate,dict(status="selected",branch=branch,proposal=best,**evidence)
 
     enough_support = scores[best]>=MIN_SUPPORT_SCORE and wins>=MIN_SUPPORT_RATIO*runner
+    # Only a physically verified reference may request another *live* depth
+    # check when exactly one pooled language score clears the detection floor.
+    depth_check = (reference is not None and verified_depth is not None
+                   and scores[best]>=MIN_SCORE>runner_up and primary_evidence is not None
+                   and all(c.foreground is not None and c.grasp_cloud is not None for c in candidates))
     if confirm is not None and (enough_support or scores[best]>=MIN_SCORE):
         def read_view(name, views):
             view_key = ("owlv2",name,key)
@@ -476,7 +481,7 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
 
         wide_crops = [c.context[-1] if c.context else c.crop for c in candidates]
 
-        def require_unique(values, view):
+        def require_unique(values, view, *, defer=False):
             if len(values)<2:
                 return
             first,second = np.argsort(-values,kind="stable")[:2]
@@ -491,6 +496,8 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
                          and (lead<semantic_owl.STRONG_MARGIN
                               or top-strong<=OWL_DISAGREEMENT_RATIO*(rival-strong)))
             if conflict or duplicate:
+                if defer:
+                    return "model_conflict" if conflict else "duplicate_targets"
                 details = dict(model=semantic_owl.MODEL,status="ambiguous",view=view,
                                confidence=top,runner_up=rival,margin=lead)
                 message = ("OWLv2 strongly disagrees with the visual reference." if reference is not None
@@ -500,7 +507,12 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
                     evidence,confirmer=details,ambiguity="model_conflict" if conflict else "duplicate_targets"))
 
         wide = read_view("wide",wide_crops)
-        require_unique(wide,"wide")
+        # A wide box can contain a neighbouring object. Defer its veto only if
+        # every proposal can be tested against its own depth-isolated pixels.
+        arbitrate_reference = (reference is not None and (enough_support or depth_check)
+                               and primary_evidence is not None
+                               and all(c.foreground is not None for c in candidates))
+        wide_conflict = require_unique(wide,"wide",defer=arbitrate_reference)
 
         if embed is not None and sum(wide>=semantic_owl.MIN_SCORE)>1:
             peers = [i for i,c in enumerate(candidates)
@@ -532,7 +544,7 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
                         raise SelectionError("Multiple depth proposals credibly match the request.",
                                              status="ambiguous",ambiguity="duplicate_targets",**evidence)
 
-    if confirm is not None and enough_support:
+    if confirm is not None and (enough_support or depth_check):
         def require_grounded_wide(wide):
             context = float(wide[best])
             strong = semantic_owl.STRONG_SCORE
@@ -589,13 +601,60 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
             if similarity-next_similarity<MEMORY_MARGIN or ranked[0]!=best:
                 raise SelectionError("Visual memory and fresh language do not identify one proposal.",
                                      status="ambiguous",reference_mismatch=True,**evidence)
-            if not primary_pass or wins<MEMORY_LANGUAGE_RATIO*runner:
+            strong_language = primary_pass and wins>=MEMORY_LANGUAGE_RATIO*runner
+            if not strong_language and not depth_check:
                 raise SelectionError("The visual reference lacks strong current language evidence.",status="absent",**evidence)
             confirmed,same = confirm_view(wide,"wide")
-            if confirmed and same:
+            if confirmed and same and not wide_conflict and strong_language:
                 require_grounded_wide(wide)
                 return selected("memory-wide")
             evidence.pop("confirmer")
+            if arbitrate_reference:
+                foreground = read_view("foreground",[c.foreground for c in candidates])
+                minimum_logit = np.log(STRONG_SCORE/(1-STRONG_SCORE))
+                credible = []
+                for i,candidate in enumerate(candidates):
+                    # An OWL rival remains ambiguous unless both RGB views
+                    # independently favour a different class over this request.
+                    if i!=best and max(wide[i],foreground[i])<semantic_owl.STRONG_SCORE:
+                        continue
+                    local = np.asarray(primary_evidence([candidate.crop,candidate.foreground],query))
+                    if local.shape!=(2,2) or not np.isfinite(local).all():
+                        raise SelectionError("The visual reference has invalid current RGB evidence.",
+                                             status="absent",**evidence)
+                    logits,margins = local
+                    if i!=best:
+                        if not np.all(margins<0.):
+                            credible.append(i)
+                    elif np.all(logits>=minimum_logit):
+                        # A near-tie with a broader class is inconclusive. On a
+                        # verified replay require an independent observation of
+                        # the same isolated proposal, never memory by itself.
+                        supported = (np.all(margins>0.) or
+                                     depth_check and np.all(margins>-semantic_competition.agreement_gap()))
+                        if not supported:
+                            continue
+                        if strong_language and foreground[i]>=semantic_owl.STRONG_SCORE:
+                            credible.append(i)
+                        elif depth_check:
+                            shaded = [semantic_relief.shade(c,*verified_depth) for c in candidates]
+                            if any(n<MIN_PIXELS or f<semantic_relief.MIN_VALID_FRACTION for _,n,f in shaded):
+                                continue
+                            crops = [rgb for rgb,_,_ in shaded]
+                            hashes = tuple(sha256(rgb).digest() for rgb in crops)
+                            relief = read_view(("depth",hashes),crops)
+                            evidence["owl_depth"] = relief.tolist()
+                            other = np.max(np.delete(relief,best),initial=0.)
+                            if (relief[best]>=semantic_owl.MIN_SCORE
+                                    and relief[best]-other>=semantic_owl.STRONG_MARGIN
+                                    and other<semantic_owl.MIN_SCORE):
+                                credible.append(i)
+                evidence["consensus"] = dict(credible=credible,wide_conflict=wide_conflict,
+                                             owl_foreground=foreground.tolist())
+                if credible!=[best]:
+                    raise SelectionError("Current views do not uniquely support the visual reference.",
+                                         status="ambiguous" if credible else "absent",**evidence)
+                return selected("memory-evidence-consensus")
             views = [wide]
             if any(c.context for c in candidates):
                 views.append(read_view("tight",[c.crop for c in candidates]))
@@ -656,10 +715,12 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
 
 
 def select_visible(candidates, query, score, cache, *, confirm, embed=None, reference=None,
-                   supports_clause=None, primary_evidence=None, competition=None, depth_context=None):
+                   supports_clause=None, primary_evidence=None, competition=None, depth_context=None,
+                   verified_reference=False):
     target,modifier = parts(query)
     estimate,evidence = choose(candidates,query,score,cache,confirm=confirm,
-                               embed=embed,reference=reference,primary_evidence=primary_evidence)
+                               embed=embed,reference=reference,primary_evidence=primary_evidence,
+                               verified_depth=depth_context if verified_reference else None)
     weak = (evidence.get("confidence",1.)<JOINT_WEAK_PRIMARY
             and evidence.get("wide_owl_confidence",1.)<semantic_owl.STRONG_SCORE)
     grounded_agreement = False
@@ -1054,7 +1115,8 @@ class SemanticTracker:
                                                        confirm=self.confirm,embed=self.embed,reference=self.reference,
                                                        supports_clause=self.supports_clause,
                                                        primary_evidence=self.primary_evidence,
-                                                       competition=self.competition,depth_context=(depth,camera))
+                                                       competition=self.competition,depth_context=(depth,camera),
+                                                       verified_reference=self.verified_reference)
             selected = next(c for c in candidates if c.estimate is estimate)
             if any(c is not selected and np.linalg.norm(
                     np.subtract(c.estimate.pos_base[:2],estimate.pos_base[:2]))<.035 for c in candidates):
@@ -1069,7 +1131,8 @@ class SemanticTracker:
             direct = selection.get("memory") if self.reference is not None else None
             direct_check = None
             if self.verified_reference and selection.get("branch") in (
-                    "memory-wide","memory-no-strong-owl-disagreement"):
+                    "memory-wide","memory-no-strong-owl-disagreement",
+                    "memory-evidence-consensus"):
                 def direct_check(label,cosine):
                     check = _refutes_skill(selected,depth,camera,self.query,dict(label=label,similarity=cosine),
                                            self.competition,self.confirm,direct=True)
