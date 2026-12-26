@@ -108,6 +108,15 @@ fix the cause and pack a new version. If `active.json` is damaged, the receiver 
 - **Stopping comes first.** Commands go off before anything is written to disk, so a full disk cannot delay a stop. It does prevent arming.
 - **Doubt means no.** Watchdogs run before each message is read, and an unknown button, clock or frame counts as a stop.
 
+## Rehearsal
+
+`scripts/rehearse-bundles.py` runs grasps in simulation with the receiver as a separate process. It breaks something partway, tries to
+move while blocked, rolls back, re-arms as a scripted operator and grasps again.
+
+Fixed before the held-out run: script as in commit `7cbbc05`; seeds 102000000 to 102000004; for each robot and scene, 7 runs without
+a fault (one per latency and calibration condition) and 10 with one (5 faults, each while travelling and while descending); 170 runs,
+made once. Every run counts, including refusals and errors.
+
 RESULTS
 
 ## Fault matrix
