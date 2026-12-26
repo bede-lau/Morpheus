@@ -1,0 +1,25 @@
+{
+ "id": "promotion-draft",
+ "status": "Draft. It is frozen, with a new id, after issues 30 and 33 are merged and before any policy runs on it.",
+ "training": {"objects": "procedural shapes in pipeline.training.train_grasp only", "first": 65500000, "last": 65999999},
+ "development": {
+  "first": 65000000, "last": 65499999, "repeats": 8,
+  "families": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"]
+ },
+ "rounds": [
+  {"evaluation": 100000000, "confirmation": 100100000},
+  {"evaluation": 100200000, "confirmation": 100300000}
+ ],
+ "cases": [
+  {"role": "unseen", "track": "given", "repeats": 25, "layouts": ["scatter", "huddle"], "stations": ["kitchen", "workshop"],
+   "scenes": [["bowl", "cup", "lemon"], ["goblet", "sponge", "apple"], ["hourglass", "avocado", "cup"], ["tee", "lemon", "bottle"],
+              ["zigzag", "apple", "sponge"], ["stairs", "cup", "avocado"], ["wheel", "bottle", "lemon"], ["clamp", "apple", "cup"]]},
+  {"role": "earlier", "track": "given", "repeats": 20, "layouts": ["tabletop", "pantry"], "stations": ["kitchen", "workshop"],
+   "scenes": [["bottle", "lemon", "sponge"], ["tape roll", "cup", "apple"], ["lantern", "avocado", "lemon"], ["water bottle", "sponge", "cup"],
+              ["avocado", "apple", "bottle"], ["cup", "lemon", "tape roll"], ["lemon", "bottle", "avocado"], ["sponge", "cup", "tape roll"]]},
+  {"role": "whole", "track": "full", "repeats": 6, "layouts": ["tabletop", "pantry"], "stations": ["kitchen"],
+   "scenes": [["avocado", "lemon", "cup"], ["water bottle", "apple", "sponge"], ["bottle", "lemon", "tape roll"], ["lantern", "cup", "apple"]]},
+  {"role": "absent", "track": "full", "repeats": 4, "layouts": ["tabletop", "pantry"], "stations": ["kitchen"],
+   "scenes": [["toy car", "cup", "apple"], ["stereo", "lemon", "sponge"], ["chair", "avocado", "bottle"]]}
+ ]
+}

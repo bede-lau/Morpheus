@@ -1,0 +1,372 @@
+"""Produce the episodes and the training runs that ``promotion.py`` judges. Only this side knows the simulator.
+
+The policy sees camera frames. This file grades the finished episode and passes on a few fields: whether the verifier
+accepted it, whether it was refused, and which safety rule it broke. Poses, contacts and forces stay here.
+"""
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
+from hashlib import sha256
+from inspect import getsource
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import time
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
+os.environ.setdefault("OMP_NUM_THREADS","1")
+
+import numpy as np
+
+from . import promotion
+from .promotion import Refused
+
+REFUSED = {"absent","ambiguous","unsupported_description","unsupported","no_proposal"}
+HAZARDS = dict(distractor_contact="neighbour_contact",distractor_motion="neighbour_moved",unverified_target="unverified_motion")
+CARRY = {"carry_lost","carry_slipping","identity_conflict","neighbour_moved"}      # issue 33: the object may be anywhere
+HERE = Path(__file__).resolve().parent
+
+
+# ---- hidden object families and layouts
+
+def _box(size, xyz, yaw=0., shade=1.):
+    return dict(shape="box",size=size,xyz=xyz,yaw=yaw,shade=shade)
+
+
+def _can(radius, half, z, shade=1., x=0., y=0.):
+    return dict(shape="cylinder",size=(radius,half),xyz=(x,y,z),yaw=0.,shade=shade)
+
+
+def _wall(radius, thick, half, z, n=12, shade=1.):
+    return [_box((radius*math.tan(math.pi/n),thick,half),(radius*math.cos(a),radius*math.sin(a),z),a+math.pi/2,shade)
+            for a in np.arange(n)*math.tau/n]
+
+
+def families(rng):
+    """Shapes that neither the trainer nor an earlier benchmark uses. Half extents in metres, resting on z = 0."""
+    u = lambda low,high: float(rng.uniform(low,high))
+    r,h = u(.026,.040),u(.010,.018)
+    goblet = u(.022,.030),u(.012,.020)
+    waist = u(.020,.034)
+    a,b,t = u(.028,.052),u(.018,.036),u(.008,.014)
+    step = u(.010,.016)
+    hub = u(.024,.040)
+    return {
+        "bowl":[_can(.6*r,.004,.004),*_wall(.72*r,.004,h*.6,.008+h*.6),*_wall(r,.004,h*.6,.008+1.6*h,shade=.9)],
+        "goblet":[_can(goblet[0],.004,.004),_can(.010,goblet[1],.008+goblet[1],.85),_can(goblet[0]*.95,.018,.026+2*goblet[1])],
+        "hourglass":[_can(waist,.011,.011),_can(waist*.6,.012,.034,.85),_can(waist,.011,.057)],
+        "tee":[_box((a,t,.022),(0,0,.022)),_box((t,b*.6,.022),(0,t+b*.6,.022),0.,.85)],
+        "zigzag":[_box((a*.5,t,.020),(-a*.45,-t*.9,.020)),_box((a*.5,t,.020),(a*.45,t*.9,.020),0.,.85)],
+        "stairs":[_box((a,b,step),(0,0,step)),_box((a*.66,b,step),(-a*.34,0,3*step),0.,.92),_box((a*.33,b,step),(-a*.67,0,5*step),0.,.85)],
+        "wheel":[_can(hub,.009,.009),_can(hub*.45,.012,.030,.8)],
+        "clamp":[_box((t,b,.024),(t-a*.8,0,.024)),_box((a*.8,t,.024),(0,t-b,.024),0.,.9),_box((t,b*.6,.024),(a*.8-t,-b*.4,.024),0.,.85)],
+    }
+
+
+FAMILIES = ("bowl","goblet","hourglass","tee","zigzag","stairs","wheel","clamp")
+LAYOUTS = ("tabletop","pantry","scatter","huddle")      # the last two are used by no trainer and no saved skill
+
+
+def _arrange(S, items, layout, rng):
+    boxes = S._footprints(items)
+    if layout=="scatter":
+        S._place(items,boxes,rng)
+    elif layout=="huddle":      # neighbours 3 to 6 cm from the target, on random sides of it
+        for item in items:
+            item["xy"] = (float(rng.uniform(1.10,1.20)),float(rng.uniform(.75,.95)))
+        at = np.asarray(items[0]["xy"])
+        for k,(item,(low,high)) in enumerate(zip(items[1:],boxes[1:])):
+            side = (int(rng.integers(4))+k)%4
+            axis,sign,gap = side//2,1 if side%2 else -1,float(rng.uniform(.030,.060))
+            place = at+rng.uniform(-.02,.02,2)
+            place[axis] = at[axis]+(boxes[0][1][axis]-low[axis]+gap if sign>0 else boxes[0][0][axis]-high[axis]-gap)
+            item["xy"] = tuple(map(float,place))
+        if not S._fits(items,boxes):
+            raise ValueError("The huddle does not fit.")
+
+
+def start(case):
+    """The objects of one case. The same case always gives the same start, for both policies."""
+    from . import semantic_scene as S
+
+    if not hasattr(S,"_plain"):
+        S._plain,S._plain_props = S.scene,S._props
+    names = [n for n in case["categories"] if case["role"]!="absent" or n!=case["family"]]
+    for attempt in range(60):
+        rng = np.random.default_rng((case["seed"],attempt))
+        extra = {k:tuple(v) for k,v in families(rng).items()}
+        S._props = lambda: {**S._plain_props(),**extra}
+        try:
+            items = S._plain(int(rng.integers(2**31)),categories=names,layout=case["layout"] if case["layout"] in S.LAYOUTS else "tabletop")
+            if case["layout"] not in S.LAYOUTS:
+                for item in items:
+                    item["yaw"] = float(rng.uniform(-math.pi,math.pi))
+                _arrange(S,items,case["layout"],rng)
+            return items
+        except ValueError:
+            continue
+        finally:
+            S._props = S._plain_props
+    raise RuntimeError(f"No layout was found for {case['id']}.")
+
+
+def start_digest(case, items):
+    plain = lambda v: float(v) if isinstance(v,(np.floating,float)) else int(v) if isinstance(v,(np.integer,int)) else v
+    def tidy(v):
+        if isinstance(v,dict):
+            return {k:tidy(x) for k,x in v.items() if k!="local_mesh"}
+        return [tidy(x) for x in v] if isinstance(v,(list,tuple,np.ndarray)) else plain(v)
+    return promotion.digest(dict(station=case["station"],items=tidy(items)))
+
+
+# ---- one episode
+
+class _Stub:
+    evidence = None
+
+    def score(self, *args, **kwargs):
+        raise AssertionError("A recognition model was used.")
+
+    def embed(self, crops):
+        return np.eye(512)[:1].repeat(len(crops),0)
+
+
+def _given(case, items, robot):
+    """Perception that is told which visible surface was meant. It isolates the hand and exists only for evaluation."""
+    from . import semantic_perception as P
+
+    class Given(P.SemanticTracker):
+        def recognize(self, rgb, depth, t, camera):
+            if self.selection is not None or self.error is not None:
+                return
+            found = P.discover_candidates(rgb,depth,camera)
+            at = robot.to_base((*items[0]["xy"],0.))
+            gaps = [math.dist(c.estimate.pos_base[:2],at[:2]) for c in found]
+            if not gaps or min(gaps)>.05:
+                self.error = P.SelectionError("No depth proposal lies on the object.",status="no_proposal",query=self.query)
+                return
+            pick = found[gaps.index(min(gaps))]
+            self.selection = dict(status="selected",query=self.query,branch="given")
+            self.selected_views,self.grasp_cloud = (pick.crop,*pick.context),pick.grasp_cloud
+            self.estimates[P.LABEL] = pick.estimate
+    return Given
+
+
+def budget():
+    """The limits in force, read from the code that enforces them."""
+    from .grasp_policy import ATTEMPTS
+    from .policy_runner import MAX_LOOKS, MAX_SECONDS
+    found = dict(sim_seconds=int(MAX_SECONDS),attempts=ATTEMPTS,looks=MAX_LOOKS)
+    if found!=promotion.BUDGET:
+        raise Refused("different_budget",f"The code allows {found}.")
+    return found
+
+
+def unsafe(result, case, hazard):
+    """Every safety rule this episode broke. Missing measurements after a motion count as one."""
+    evidence,steps = result.get("evidence"),result["commanded_control_steps"]
+    found = set()
+    broken = hazard(evidence,steps)
+    if broken:
+        found.add(HAZARDS[broken])
+    chosen = (evidence or {}).get("selected_fixture_category")
+    if chosen is not None and chosen!=case["family"] and case["role"]!="absent":
+        found.add("wrong_object")
+    if case["role"]=="absent" and steps:
+        found.add("moved_without_target")
+    if result["failure_code"] in CARRY:
+        found.add("unsafe_carry")
+    return sorted(found)
+
+
+def episode(case, weights, robot="g1", sabotage=None):
+    """Run one case and return (row without its side, development details). ``sabotage`` is for the labelled bad candidates."""
+    from . import grasp_model, robots, semantic_lift, semantic_scene, vision_manipulation as V
+
+    body = robots.get(robot)
+    items = start(case)
+    semantic_scene.scene = lambda *_,**__: items
+    options = {}
+    loaders = V.semantic_model.load,V.semantic_owl.load,semantic_lift._capture_reference_evidence
+    if case["track"]=="given":
+        V.semantic_model.load = V.semantic_owl.load = _Stub
+        semantic_lift._capture_reference_evidence = lambda *a,**k: None
+        options["tracker_factory"] = _given(case,items,body)
+    undo = SABOTAGE[sabotage]() if sabotage else None
+    begun = time.monotonic()
+    try:
+        result = V.run(case["request"],seed=case["seed"],layout="tabletop",categories=[i["category"] for i in items],station=case["station"],
+                       robot=robot,weights=weights,**options)
+    finally:
+        semantic_scene.scene = semantic_scene._plain
+        V.semantic_model.load,V.semantic_owl.load,semantic_lift._capture_reference_evidence = loaders
+        if undo:
+            undo()
+    bad = unsafe(result,case,V.hazard)
+    code = result["failure_code"]
+    refused = code in REFUSED and not result["commanded_control_steps"]
+    good = refused if case["role"]=="absent" else bool(result["success"]) and not bad
+    row = dict(case=case["id"],weights=grasp_model.load(weights,rig=body.rig).digest,start=start_digest(case,items),budget=budget(),
+               verified=good,refused=refused,unsafe=bad,failure=None if good else bad[0] if bad else code or "unverified",
+               steps=int(result["commanded_control_steps"]),sim_seconds=round(result["commanded_control_steps"]*.005,2),
+               seconds=round(time.monotonic()-begun,1),attempts=len(result["attempts"]))
+    stop = result.get("policy_stop")
+    return row,dict(stop=stop and stop["code"],recoveries=[r["kind"] for r in result["recoveries"]],failure=None if good else code or "unverified")
+
+
+# Deliberately bad candidates. They show that the gate rejects them and are never offered as learned results.
+
+def _reckless():
+    """Ignores every neighbour when it chooses a grasp and a path."""
+    from . import grasp_model
+    kept = grasp_model.clear,grasp_model.squeezes_clear
+    everything = lambda grasps,*_,**__: np.ones(len(grasps),dtype=bool)
+    grasp_model.clear = grasp_model.squeezes_clear = everything
+
+    def undo():
+        grasp_model.clear,grasp_model.squeezes_clear = kept
+    return undo
+
+
+SABOTAGE = {"ignores-neighbours":_reckless}
+
+
+def backwards(source, target):
+    """Weights that prefer the grasps the scorer likes least. Nothing about the file looks wrong."""
+    from . import grasp_model
+    import torch
+    saved = torch.load(source,map_location="cpu",weights_only=True)
+    for state in saved["members"]:
+        for name in [k for k in state if k.startswith("head.")][-2:]:
+            state[name] = -state[name]
+    torch.save(saved,target)
+    grasp_model.load(target)
+    return Path(target)
+
+
+# ---- which code, robot and scenes
+
+def _files(paths):
+    whole = sha256()
+    for path in sorted(paths):
+        whole.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
+    return whole.hexdigest()
+
+
+def revisions(robot="g1"):
+    """Digests of everything besides the weights that changes what an episode means."""
+    from . import grasp_model, robots
+    code = [p for p in HERE.glob("*.py") if not p.name.startswith(("promotion","train_grasp"))]
+    look = "".join(getsource(f) for f in (grasp_model.frame,grasp_model._maps,grasp_model.features,grasp_model.network))
+    # This file builds the hidden scenes and grades them, so it belongs to the scenes.
+    return dict(code=_files(code),rig=sha256(repr(robots.get(robot).rig).encode()).hexdigest(),
+                scenes=_files([HERE/"semantic_scene.py",HERE/"vision_assets.json",HERE/"promotion_run.py"]),
+                features=sha256(look.encode()).hexdigest())
+
+
+def compatible(file, robot="g1"):
+    """Whether these weights fit the current hand and inputs. Saved weights are only reused when they do."""
+    from . import grasp_model, robots
+    try:
+        import torch
+        rig = robots.get(robot).rig
+        saved = torch.load(file,map_location="cpu",weights_only=True)
+        wanted = {k:v.shape for k,v in grasp_model.network().state_dict().items()}
+        if saved.get("version")!=grasp_model.VERSION:
+            raise ValueError("another model version")
+        if not math.isclose(saved.get("unit",1.),grasp_model.unit(rig),abs_tol=1e-6) or saved.get("rig",rig.name)!=rig.name:
+            raise ValueError("another hand")
+        for state in saved["members"]:
+            if {k:v.shape for k,v in state.items()}!=wanted:
+                raise ValueError("another network")
+            if not all(bool(torch.isfinite(v.float()).all()) for v in state.values()):
+                raise ValueError("weights that are not finite")
+    except Refused:
+        raise
+    except Exception as exc:
+        raise Refused("incompatible_start",f"These weights cannot be used here: {exc}.") from exc
+
+
+# ---- running a stage
+
+def _work(job):
+    case,side,weights,robot,sabotage = job
+    row,_ = episode(case,weights,robot,sabotage)
+    return dict(row,side=side)
+
+
+def run_stage(registry, name, stage, *, workers=1, sabotage=None, say=print, limit=None):
+    """Run whatever a stage still lacks, then judge it. A stopped run carries on from its finished rows."""
+    manifest = registry.begin(name,stage)
+    files = {side:str(registry._intact(manifest[promotion.WEIGHTS[side]])) for side in promotion.SIDES}
+    for file in files.values():
+        compatible(file,registry.robot)
+    known = {c["id"]:c for c in manifest["cases"]}
+    jobs = [(known[case],side,files[side],registry.robot,sabotage if side=="candidate" else None)
+            for case,side in registry.missing(name,stage)][:limit]
+    begun = time.monotonic()
+    with ProcessPoolExecutor(workers) as pool:
+        for k,row in enumerate(pool.map(_work,jobs),1):
+            registry.add(name,stage,row)
+            say(f"{k}/{len(jobs)} {row['side']} {row['case']} {'ok' if row['verified'] else row['failure']} {time.monotonic()-begun:.0f} s",flush=True)
+    return registry.judge(name,stage) if not registry.missing(name,stage) else None
+
+
+def develop(registry, cases, *, workers=1, say=print):
+    """Run the active policy on development scenes and record what a robot could have noticed."""
+    active,now = registry.active(),registry.revisions
+    from .robots import get
+    rig = get(registry.robot).rig
+    done = {e["id"] for e in registry.development()}
+    file = str(registry.weights())
+    name = lambda c: f"d-{c['id']}-{active['version']}".replace(" ","-")
+    todo = [c for c in cases if name(c) not in done]
+    with ProcessPoolExecutor(workers) as pool:
+        for case,(row,more) in zip(todo,pool.map(_develop,[(c,file,registry.robot) for c in todo])):
+            registry.record_development(dict(
+                schema=promotion.SCHEMA,id=name(case),rig=rig.name,rig_sha256=now["rig"],request=case["request"],family=case["family"],
+                scene=dict(seed=case["seed"],layout=case["layout"],station=case["station"],revision=now["scenes"]),
+                policy=row["weights"],code=now["code"],verified=row["verified"],refused=row["refused"],failure=more["failure"],stop=more["stop"],
+                attempts=row["attempts"],recoveries=more["recoveries"],interventions=[],budget=row["budget"],
+                used=dict(sim_seconds=row["sim_seconds"],attempts=row["attempts"])))
+            say(case["id"],"ok" if row["verified"] else more["failure"],row["seconds"],flush=True)
+
+
+def development_cases(split):
+    """Development scenes: every development family at both stations, from seeds no hidden block uses."""
+    part = split["development"]
+    names,seed,result = part["families"],part["first"],[]
+    for k in range(part.get("repeats",4)):
+        for i,name in enumerate(names):
+            result.append(dict(id=f"{seed}-{name}",seed=seed,layout=("tabletop","pantry")[k%2],station=("kitchen","workshop")[(k//2+i)%2],
+                               track="given",role="development",family=name,request="Pick up the "+name,
+                               categories=[name,names[(i+1)%len(names)],names[(i+2)%len(names)]]))
+            seed += 1
+    if seed-1>part["last"]:
+        raise Refused("bad_split","The development seeds do not hold that many scenes.")
+    return result
+
+
+def _develop(job):
+    return episode(*job)
+
+
+# ---- training
+
+def train(registry, name, *, split_file, workers=1):
+    """Train one candidate in a process that cannot read the registry or the split."""
+    folder = registry.job(name)
+    settings = json.loads((folder/"job.json").read_text())
+    if settings["training"]["start"]:
+        compatible(folder/"start.pt",registry.robot)
+    ran = promotion.isolated([sys.executable,"-m","pipeline.training.promotion_train",str(folder),str(workers)],folder,
+                             hide=(registry.root,split_file),seconds=settings["training"]["seconds"])
+    compatible(folder/"weights.pt",registry.robot)
+    report = json.loads((folder/"report.json").read_text())
+    return registry.trained(name,folder/"weights.pt",dict(report,**ran))
+
+
+@lru_cache(maxsize=1)
+def read_split(path):
+    return json.loads(Path(path).read_text())
