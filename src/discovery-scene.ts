@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { loadRobotModel } from './robot-model';
 import { kitchenLayer, type KitchenMap, type SplatClearBox } from './training-kitchen';
 import { ownRoomLayer } from './discovery-room';
-import { discoveryPose, goalMarkers, ownScene, type MeasuredProp, manipulationCamera, type AssetProp, type DiscoveryFrame, type Goal, type ManipulationCamera, type Pose, type Prop, type Rect, type Scene } from './discovery-player';
+import { discoveryPose, goalMarkers, ownScene, doorCamera, type MeasuredProp, manipulationCamera, type AssetProp, type DiscoveryFrame, type Goal, type ManipulationCamera, type Pose, type Prop, type Rect, type Scene } from './discovery-player';
 
 function clearBox([west,south,east,north]:Rect,low:number,high:number):SplatClearBox{
   return {center:[(west+east)/2,(south+north)/2,(low+high)/2],half:[(east-west)/2,(north-south)/2,(high-low)/2]};
@@ -146,6 +146,7 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
     if(p.type==='capsule')mesh.scale.y=2*(h+r)/(1+2*r);
     if(p.type==='ellipsoid')mesh.scale.set(r,h,z);
   }
+  let atDoor=false;
   const assetNodes=new Map<string,THREE.Group>();
   function assetProp(p:AssetProp){
     const key=p.name+':'+p.asset+':'+(p.asset_revision??'');
@@ -179,7 +180,13 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
       return body?[{...body,g}]:[];
     }).sort((a,b)=>a.depth-b.depth);
     for(const {node,g} of links)apply(node,g);
-    if(shell)shell.draw(frame?.objects.filter((p):p is MeasuredProp=>'dimensions' in p));
+    if(shell){
+      const measured=frame?.objects.filter((p):p is MeasuredProp=>'dimensions' in p);
+      shell.draw(measured?.length?measured:undefined);        // in front of a door the things on the counter just stand there
+      const robotAt=frame?.door&&frame.geoms.find(g=>'mesh' in g&&g.mesh==='pelvis'),handle=frame?.geoms.find(g=>'name' in g&&g.name==='cupboard_handle');
+      if(frame?.door&&robotAt&&handle&&!atDoor){const {eye,target}=doorCamera(handle.pos,frame.door.pos,robotAt.pos);controls.target.set(...target);camera.position.set(...eye);controls.update();}
+      atDoor=!!frame?.door;
+    }
     else if(frame)frame.objects.forEach(p=>{
       if('asset' in p)assetProp(p);
       else if(!('rendered_in_geoms' in p))primitive(p);

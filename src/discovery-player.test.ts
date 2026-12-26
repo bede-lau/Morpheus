@@ -8,7 +8,7 @@ test('replay uses the recorded wrist geometry orientation rather than a commande
 });
 import { test } from 'node:test';
 import { canReplay, customPropRevision, customScene, graspSourceSummary, stoppedExplanation, stoppedBeforeMotion, recognitionSummary, replayFrames, showDiscoveryScene, type Run } from './discovery-player.ts';
-import { cameraBackdrop, cameraBackdropSummary, cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, refusedActions, suggestActions, type RoomAction, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
+import { doorCamera, cameraBackdrop, cameraBackdropSummary, cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, refusedActions, suggestActions, type RoomAction, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
 
 test('custom requests opt into improved colors only when a local prop is selected',()=>{
   assert.deepEqual(customPropRevision(['fish','local-mug']),{prop_revision:'improved'});
@@ -519,4 +519,10 @@ test('a measured room suggests one request of each kind that works and gives eac
   assert.deepEqual(suggestActions(actions,['Push the mug 10 cm back','Push the cup 10 cm back']),['Pick up the mug','Open the unit door','Push the mug 10 cm back']);
   assert.deepEqual(refusedActions(actions),[{reason:'Too small.',texts:['Put the mug on the cup','Put the cup on the mug']}]);
   assert.deepEqual(suggestActions(),[]);
+});
+
+test('a measured door is watched from the side of its handle',()=>{
+  const left=doorCamera([0,0,1],[0,-.4,1],[.8,0,.8]),right=doorCamera([0,0,1],[0,.4,1],[.8,0,.8]);
+  assert.ok(left.eye[1]>1&&right.eye[1]<-1);
+  for(const {eye} of [left,right])assert.ok(eye[0]>.5);
 });

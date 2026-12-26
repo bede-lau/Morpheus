@@ -334,6 +334,14 @@ export function manipulationCamera(view:ManipulationCamera,hingeSide?:string):{e
   return {eye:[2.08,.86+side*1.68,1.90],target:[1.29,.86,.67]};
 }
 
+/** Where to look from to see a measured door open: beside the robot, on the side of the handle. */
+export function doorCamera(handle:number[],hinge:number[],robot:number[]):{eye:Point;target:Point}{
+  const dx=robot[0]-handle[0],dy=robot[1]-handle[1],far=Math.hypot(dx,dy)||1,out=[dx/far,dy/far],side=[-out[1],out[0]];
+  const way=(handle[0]-hinge[0])*side[0]+(handle[1]-hinge[1])*side[1]<0?-1:1;
+  const at=(ahead:number,aside:number,up:number):Point=>[handle[0]+out[0]*ahead+side[0]*way*aside,handle[1]+out[1]*ahead+side[1]*way*aside,handle[2]+up];
+  return {eye:at(1.15,1.75,.55),target:at(.25,0,-.12)};
+}
+
 export const initialDiscoveryPlayer={playback:initialPlayback,camera:'overview' as ManipulationCamera};
 type DiscoveryPlayerAction=PlaybackAction|{type:'camera';view:ManipulationCamera};
 export function updateDiscoveryPlayer(state:typeof initialDiscoveryPlayer,action:DiscoveryPlayerAction){

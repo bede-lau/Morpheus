@@ -50,7 +50,12 @@ def main():
                 page.locator("button[type=submit][form=discovery-form]").click()
                 page.get_by_role("button", name="Stop run").wait_for()
                 page.get_by_role("button", name="Stop run").wait_for(state="hidden", timeout=460000)
-                page.wait_for_timeout(4000)
+                page.wait_for_timeout(3000)
+                slider = page.get_by_role("slider")
+                if slider.count():                      # look at the end of the replay, where the result shows
+                    slider.first.focus()
+                    page.keyboard.press("End")
+                    page.wait_for_timeout(1500)
                 page.screenshot(path=str(args.out / f"{name}-{kind}.png"))
                 run = page.request.get(f"{args.url}/api/training/discovery/" + page.url.split("run=")[1].split("&")[0]).json()
                 report.append(dict(room=name, action=kind, text=run["task"], status=run["status"], code=run.get("failure_code"), error=run.get("error"), frames=len(run["frames"]),

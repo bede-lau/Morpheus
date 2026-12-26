@@ -24,7 +24,7 @@ FIXTURES = ROOT / "tests/fixtures/rooms"
 MUG, CUP = ("kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21), ("kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16)
 BOOK = ("morpheus_book", (.12, .165, .0243), "box", .22)
 THINGS = {
-    "galley": [("mug", *MUG, (.16, .88), .3), ("book", *BOOK, (-.14, .93), math.pi / 2)],
+    "galley": [("mug", *MUG, (.16, .88), .3), ("book", *BOOK, (-.14, .93), -math.pi / 2)],
     "reading-room": [("cup", *CUP, (.05, -.20), 0.), ("book", *BOOK, (.04, .12), 0.)],
 }
 DOORS = {
