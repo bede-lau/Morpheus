@@ -175,7 +175,7 @@ def calibration_problems(record, scan_sha256=None):
         problems.append(dict(code="check_failed", message=f"“{fit['check']['name']}” should be {check['measuredM']:.3f} m but comes out at {check['predictedM']:.3f} m. "
                              f"At most {check['toleranceM'] * 1000:.0f} mm of difference is allowed.", fix="Check that distance with a tape, then measure the room again."))
     current = fit["inputsDigest"]
-    if any(b != current for b in [record["environment"].get("calibrationDigest"), *(o.get("calibrationDigest") for o in record["objects"])]):
+    if any(b != current for b in [record["environment"].get("calibrationDigest"), *(o.get("calibrationDigest") for o in (*record["objects"], *record.get("doors", ())))]):
         problems.append(stale("The room was measured again after its shapes or objects were placed.", "Check the shapes and objects at the new size, then save them again."))
     return problems
 
@@ -250,6 +250,62 @@ def _object(item, calibration_digest):
         result["replaces"] = dict(position=vector(site.get("position"), 3, f"The place the {label} replaces", -100, 100),
                                   size=vector(site.get("size"), 3, f"The size of the place the {label} replaces", .003, 6), surfaceZ=surface)
     return result
+
+
+def _door(item, colliders, calibration_digest):
+    """A hinged front on one of the solid boxes. What is behind it stays solid, because nobody measured the inside."""
+    if not isinstance(item, dict):
+        raise ValueError("Every door needs its hinge, panel and handle.")
+    ident, label = item.get("id"), item.get("label")
+    if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", ident):
+        raise ValueError("Every door needs an id of letters, digits, _ or -.")
+    if not isinstance(label, str) or not re.fullmatch(r"[a-z][a-z -]{0,30}[a-z]", label):
+        raise ValueError("Name each door in plain lower-case words, such as “fridge door”.")
+    box = next((c for c in colliders if c["id"] == item.get("collider")), None)
+    limits = None if box is None or box.get("role") == "floor" else aligned(box)
+    if limits is None:
+        raise ValueError(f"The {label} needs an upright solid box to belong to.")
+    if item.get("hinge") not in ("left", "right"):
+        raise ValueError(f"Say on which side the {label} turns, left or right, as seen from the front.")
+    panel = item.get("panel") if isinstance(item.get("panel"), dict) else {}
+    position, size = vector(panel.get("position"), 3, f"The place of the {label}", -100, 100), vector(panel.get("size"), 3, f"The size of the {label}", .005, 3)
+    handle = vector(item.get("handle"), 3, f"The handle of the {label}", -100, 100)
+    axis = 0 if size[0] < size[1] else 1
+    side = 1 if position[axis] > (limits[0][axis] + limits[1][axis]) / 2 else -1
+    front = limits[1][axis] if side > 0 else limits[0][axis]
+    low, high = np.array(position) - np.array(size) / 2, np.array(position) + np.array(size) / 2
+    if abs((high[axis] if side > 0 else low[axis]) - front) > .01 or (low < limits[0] - .005).any() or (high > limits[1] + .005).any():
+        raise ValueError(f"The {label} has to lie in the front of its box.")
+    out, across = side * (handle[axis] - front), 1 - axis
+    if not .02 <= out <= .12 or not (low[across] < handle[across] < high[across] and low[2] < handle[2] < high[2]):
+        raise ValueError(f"The handle of the {label} has to stick out 2 to 12 cm in front of it.")
+    # Seen from the front: facing the box along -side*axis, left is this way.
+    left = (-side if axis == 0 else side) * (1 if item["hinge"] == "left" else -1)
+    reach = (handle[across] - (low[across] if left < 0 else high[across])) * -left
+    if reach < .5 * size[across]:
+        raise ValueError(f"The handle of the {label} has to be on the side away from its hinge.")
+    estimates = set(item.get("estimates") or [])
+    if not estimates <= {"massKg", "damping", "friction", "maxAngleDeg"}:
+        raise ValueError(f"The {label} lists an unknown estimate.")
+    usual = dict(massKg=round(max(.2, 600 * math.prod(size)), 3), damping=.10, friction=.03, maxAngleDeg=110.)
+    ranges = dict(massKg=(.05, 60), damping=(.001, 5), friction=(0, 5), maxAngleDeg=(20, 180))
+    values = {}
+    for key, (least, most) in ranges.items():
+        if item.get(key) is None:
+            estimates.add(key)
+        values[key] = usual[key] if item.get(key) is None else number(item[key], f"The {key} of the {label}", least, most)
+    return dict(id=ident, label=label, collider=box["id"], hinge=item["hinge"], panel=dict(position=position, size=size), handle=handle, **values,
+                estimates=sorted(estimates), reviewed=item.get("reviewed") is True, calibrationDigest=item.get("calibrationDigest") or calibration_digest)
+
+
+def door_frame(door, colliders):
+    """Outward direction of a door, and the direction from its hinge to its handle, both along the floor."""
+    size, handle, at = door["panel"]["size"], np.array(door["handle"]), np.array(door["panel"]["position"])
+    axis = 0 if size[0] < size[1] else 1
+    outward, along = np.zeros(3), np.zeros(3)
+    outward[axis] = math.copysign(1, handle[axis] - at[axis])
+    along[1 - axis] = math.copysign(1, handle[1 - axis] - at[1 - axis])
+    return outward, along
 
 
 def objects_from_replacements(replacements, assets=None, taken=()):
@@ -469,6 +525,13 @@ def normalise(data):
     record = dict(version=VERSION, kind=KIND, id=data.get("id"), name=name, revision=data.get("revision", 1), parentDigest=data.get("parentDigest"),
                   savedAt=data.get("savedAt"), units="m", upAxis="Z", source=source, calibration=calibration, environment=environment, objects=objects,
                   cameraRegistration=data.get("cameraRegistration"))
+    if data.get("doors"):                       # a room without doors keeps the digest it always had
+        if not isinstance(data["doors"], list) or len(data["doors"]) > 12:
+            raise ValueError("A room can hold up to 12 doors.")
+        record["doors"] = [_door(d, environment["colliders"], calibration["inputsDigest"]) for d in data["doors"]]
+        for key, what in (("id", "id"), ("label", "name")):
+            if len({d[key] for d in record["doors"]}) != len(record["doors"]) or {d[key] for d in record["doors"]} & {o[key] for o in objects}:
+                raise ValueError(f"Two things have the same {what}. Give each its own.")
     if "statics" in data:
         statics = data["statics"]
         record["statics"] = _environment(dict(colliders=statics), None)["colliders"]
@@ -509,7 +572,7 @@ def create(data, *, scan=None):
     return _derive(normalise(data), scan)
 
 
-def update(record, *, name=None, calibration=None, environment=None, objects=None, scan=None):
+def update(record, *, name=None, calibration=None, environment=None, objects=None, doors=None, scan=None):
     """The next revision. Shapes and objects keep the measurement they were placed under until they are saved again."""
     data = copy.deepcopy(record)
     if name is not None:
@@ -520,6 +583,8 @@ def update(record, *, name=None, calibration=None, environment=None, objects=Non
         data["environment"] = {k: v for k, v in environment.items() if k != "calibrationDigest"}
     if objects is not None:
         data["objects"] = [{k: v for k, v in o.items() if k != "calibrationDigest"} if isinstance(o, dict) else o for o in objects]
+    if doors is not None:
+        data["doors"] = [{k: v for k, v in d.items() if k != "calibrationDigest"} if isinstance(d, dict) else d for d in doors] if isinstance(doors, list) else doors
     result = normalise(data)
     sites = lambda r: [(o["id"], o["replaces"]) for o in r["objects"] if o["replaces"]]
     if content_digest([result["environment"], sites(result)]) != content_digest([record["environment"], sites(record)]) or calibration is not None:

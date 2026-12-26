@@ -89,9 +89,7 @@ class Place:
         """The scan drawn behind the solid shapes, in this frame."""
         if self.area.scan is None:
             return None
-        moved = object.__new__(scan_room.Backdrop)
-        moved.__dict__.update(self.area.scan.__dict__, points=self.area.scan.points + self.shift)
-        return moved
+        return replace_backdrop(self.area.scan, np.eye(3), self.shift)
 
     palette = property(lambda self: {})
 
@@ -194,3 +192,179 @@ def workplace(record, scan=None, area=None):
     shift = EDGE - area.surface[2], BASE[1]
     items = tuple(dict(_item(o), xy=(o.xy[0] + shift[0], o.xy[1] + shift[1])) for o in area.objects)
     return Place(area, record, items, round(min(CROUCH, max(0., COUNTER - area.height)), 9))
+
+
+# --- doors --------------------------------------------------------------------------------------------------------------
+
+DOOR_X, KNOB, STEM = 1.184, .025, .024     # the front of a door in the bench, and the grip that the hand knows how to hold
+KNOB_HEIGHT = (.955, 1.20)                 # of the handle in the bench
+ASIDE = .125                               # the robot stands this far from the handle, towards the hinge
+SWING_LIMIT = .60                          # a wider door swings into the robot
+
+
+class NoDoor(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class DoorPlace:
+    """The robot in front of one door of a measured room. The bench knows the parts by the names of the kitchen cupboard."""
+    record: dict
+    door: dict
+    turn: tuple                 # rows of the rotation, room to bench
+    move: tuple                 # then this shift
+    low: float
+    scan_points: object = None
+    offset: tuple = (0., 0.)    # where the robot stands for another start
+
+    name = "room"
+    kitchen = False
+    camera = camera_pose = None
+    counter = COUNTER
+    work_volume = ((.13, -.55, -.25), (1.05, .55, .52))
+    geoms = ((), ())
+    stance = Place.stance
+
+    @property
+    def shift(self):
+        return np.array(self.move) + (*self.offset, 0.)
+
+    @property
+    def cell(self):
+        matrix = np.eye(4)
+        matrix[:3, :3], matrix[:3, 3] = np.array(self.turn), self.shift
+        return tuple(float(v) for v in matrix.T.ravel().round(12))
+
+    @property
+    def palette(self):
+        from .vision_perception import PALETTE
+        return {k: PALETTE[k] for k in ("handle", "door")}
+
+    @cached_property
+    def scan(self):
+        if self.scan_points is None:
+            return None
+        view = replace_backdrop(self.scan_points, np.array(self.turn), self.shift)
+        view.palette = np.array(list(self.palette.values()), np.uint8)
+        return view
+
+    def visuals(self, _):
+        return ()
+
+    def variation(self, seed=None):
+        hinge = dict(side=self.door["hinge"], damping=self.door["damping"], friction=self.door["friction"], handle_height=self.door["handle"][2] + self.low)
+        place = self
+        if seed is not None:            # another start: a little to one side, and a hinge that turns more or less easily
+            rng = np.random.default_rng(seed)
+            hinge.update({k: hinge[k] * float(rng.uniform(.7, 1.3)) for k in ("damping", "friction")})
+            place = replace(self, offset=tuple(float(v) for v in rng.uniform(-.01, .01, 2)))
+        return dict(object={}, hinge=hinge, station=place)
+
+    def _put(self, position):
+        return np.array(self.turn) @ np.array(position) + self.shift
+
+    def add_to(self, root, world):
+        text = room_physics._text
+        world.find("geom[@name='floor']").set("pos", text((0, 0, self.low)))
+        yaw = math.atan2(self.turn[1][0], self.turn[0][0])
+        outward, along = rooms.door_frame(self.door, self.record["statics"])
+        depth = float(np.abs(outward) @ self.door["panel"]["size"])
+        for s in self.record["statics"]:
+            if s.get("role") == "floor":
+                continue
+            position, size = np.array(s["position"]), np.abs(np.array(s["size"]))
+            if s["id"] == self.door["collider"]:         # the panel takes the front of its box
+                position, size = position - outward * depth / 2, size - np.abs(outward) * depth
+            ET.SubElement(world, "geom", name="env_" + s["id"], type="box", pos=text(self._put(position)), size=text(size / 2),
+                          quat=text(scan_room._turned(yaw, s["quaternion"])), friction=text(s.get("friction", (.8, .005, .0001))))
+        assets = root.find("asset")
+        if assets is None:
+            assets = ET.SubElement(root, "asset")
+        for o in self.record["objects"]:
+            if o["shape"]:
+                geom = room_physics.object_geom(assets, "env_object_" + o["id"], o)
+                ET.SubElement(world, "geom", dict(geom, pos=text(self._put(o["position"])), quat=text(scan_room._turned(yaw, o["quaternion"]))))
+
+    def add_items(self, root, world, items):
+        pass
+
+    def add_door(self, world, hinge, friction_scale=1.):
+        """Body and joint of the door, turning about its outer edge away from the handle."""
+        text, door = room_physics._text, self.door
+        size, handle = np.array(door["panel"]["size"]), np.array(door["handle"])
+        outward, along = rooms.door_frame(door, self.record["statics"])
+        depth, width = float(np.abs(outward) @ size), float(np.abs(along) @ size)
+        pivot = np.array(door["panel"]["position"]) - along * width / 2
+        turn = np.array(self.turn)
+        out, side = turn @ outward, turn @ along                        # (1, 0, 0) and (0, +-1, 0) in the bench
+        sign = 1 if side[1] > 0 else -1
+        body = ET.SubElement(world, "body", name="cupboard_door", pos=text(self._put(pivot)))
+        ET.SubElement(body, "joint", name="cupboard_hinge", type="hinge", axis=text((0, 0, -sign)), range=f"0 {math.radians(door['maxAngleDeg']):.6f}",
+                      damping=str(hinge["damping"]), frictionloss=str(hinge["friction"]))
+        gap = .002                                                      # so that the edges do not rub
+        ET.SubElement(body, "geom", name="door_panel", type="box", pos=text(side * width / 2), size=text((depth / 2, width / 2 - gap, size[2] / 2 - gap)),
+                      mass=str(door["massKg"]), rgba=".69 .45 .25 1", contype="1", conaffinity="1")
+        knob = turn @ (handle - pivot)
+        stem = knob - out * (knob @ out - depth / 2) / 2
+        ET.SubElement(body, "geom", name="handle_stem", type="box", pos=text(stem), size=text(((knob @ out - depth / 2) / 2, .012, .012)), mass=".016", rgba=".26 .24 .22 1")
+        ET.SubElement(body, "geom", name="cupboard_handle", type="sphere", pos=text(knob), size=str(KNOB), mass=".028",
+                      friction=text((1.5 * friction_scale, .01, .001)), rgba=".30 .32 .34 1")
+
+
+def replace_backdrop(points, turn, shift):
+    moved = object.__new__(scan_room.Backdrop)
+    moved.__dict__.update(points.__dict__, points=points.points @ turn.T + shift)
+    return moved
+
+
+def door_place(record, door, scan=None):
+    """The robot in front of this door, or NoDoor with the reason why it cannot open it."""
+    label = door["label"]
+    box = next((s for s in record["statics"] if s["id"] == door["collider"]), None)
+    if box is None or rooms.aligned(box) is None:
+        raise NoDoor("no_door", f"The {label} no longer has its solid box.")
+    outward, along = rooms.door_frame(door, record["statics"])
+    size, handle, panel = np.array(door["panel"]["size"]), np.array(door["handle"]), np.array(door["panel"]["position"])
+    if float(np.abs(along) @ size) > SWING_LIMIT:
+        raise NoDoor("door_wide", f"The {label} is too wide. It would swing into the robot.")
+    low = round(min(CROUCH, max(0., .985 - handle[2])), 9)
+    if not KNOB_HEIGHT[0] <= handle[2] + low <= KNOB_HEIGHT[1]:
+        raise NoDoor("out_of_reach", f"The handle of the {label} is too {'low' if handle[2] < 1 else 'high'} for the robot's hand.")
+    turn = np.array([outward, np.cross((0, 0, 1.), outward), (0, 0, 1.)])
+    front = panel + outward * float(np.abs(outward) @ size) / 2
+    at = np.array([front @ outward, (handle - along * ASIDE) @ turn[1], 0.])
+    move = np.array([DOOR_X, BASE[1], low]) - at
+    floors = [s for s in record["statics"] if s.get("role") == "floor"]
+    feet = turn.T @ (np.array([BASE[0], BASE[1], low]) - move)
+    if not any((np.abs((feet - f["position"])[:2]) <= np.array(f["size"][:2]) / 2).all() for f in floors):
+        raise NoDoor("nowhere_to_stand", f"There is no floor in front of the {label}.")
+    sweep = float(np.abs(along) @ size) + .02
+    for s in record["statics"]:
+        if s is box or s.get("role") == "floor":
+            continue
+        middle = turn @ np.array(s["position"]) + move
+        half = np.abs(turn @ rooms.rotation(s["quaternion"])) @ (np.array(s["size"]) / 2)
+        lowest, highest = middle - half, middle + half
+        if highest[2] < low + .04 or lowest[2] > low + 1.6:
+            continue
+        stands = lowest[0] < BASE[0] + .22 and highest[0] > BASE[0] - .22 and lowest[1] < BASE[1] + .24 and highest[1] > BASE[1] - .24
+        hinge = turn @ (panel - along * float(np.abs(along) @ size) / 2) + move
+        way = float((turn @ along)[1])
+        across = sorted((hinge[1], hinge[1] + way * sweep))
+        swings = (lowest[0] < DOOR_X + .5 and highest[0] > DOOR_X + .03 and lowest[1] < across[1] and highest[1] > across[0]
+                  and lowest[2] < front[2] + size[2] / 2 + low and highest[2] > front[2] - size[2] / 2 + low)
+        if stands or swings:
+            raise NoDoor("nowhere_to_stand" if stands else "door_blocked",
+                         f"“{s.get('name') or s['id']}” is in the way " + ("of the robot in front of" if stands else "of") + f" the {label}.")
+    points = None
+    if scan is not None:
+        points = scan_room.Backdrop(record, _Whole, scan)
+    return DoorPlace(record, door, tuple(map(tuple, turn.tolist())), tuple(move.tolist()), low, points)
+
+
+class _Whole:
+    """The room in its own frame, for cleaning its scan."""
+    palette = {"handle": (76, 82, 87), "door": (176, 115, 64)}
+    cell = tuple(np.eye(4).ravel())

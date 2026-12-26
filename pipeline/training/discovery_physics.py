@@ -148,7 +148,7 @@ class Bench:
         x0, y0, x1, y1 = room.surface
         self.base_min = np.array([x1+.36, y0+.11])
         self.base_max = np.array([x1+.48, y1-.11])
-        self.home = np.array([x1+.09, (y0+y1)/2, room.height+.035])
+        self.home = np.array([x1+.09, (y0+y1)/2, room.height+getattr(room,"start",.035)])
 
     def _reset(self, start_seed):
         data = mj.MjData(self.model)

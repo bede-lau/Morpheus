@@ -156,7 +156,7 @@ class RoomStore:
 
     def change(self, ident, data):
         """Save the next revision. `baseDigest` names the one the caller was looking at."""
-        allowed = {"baseDigest", "name", "calibration", "environment", "objects", "replacements", "rest"}
+        allowed = {"baseDigest", "name", "calibration", "environment", "objects", "doors", "replacements", "rest"}
         if not isinstance(data, dict) or not {"baseDigest"} < set(data) <= allowed:
             raise ValueError("Say which version you changed, and what.")
         record = self.load(ident, data["baseDigest"] or "")
@@ -170,8 +170,8 @@ class RoomStore:
             points = rooms.room_points(record, scan)
             points = None if points is None else points[scan.solid]
             data = dict(data, objects=[*kept, *(rooms.seat(o, points) for o in added)])
-        if set(data) & {"name", "calibration", "environment", "objects"}:
-            record = rooms.update(record, scan=scan, **{k: data[k] for k in ("name", "calibration", "environment", "objects") if k in data})
+        if set(data) & {"name", "calibration", "environment", "objects", "doors"}:
+            record = rooms.update(record, scan=scan, **{k: data[k] for k in ("name", "calibration", "environment", "objects", "doors") if k in data})
         if "rest" in data:
             record = dict(room_physics.rest(record, data["rest"]), revision=record["revision"] + (set(data) == {"baseDigest", "rest"}))
         return self._save(dict(record, parentDigest=data["baseDigest"]), data["baseDigest"])

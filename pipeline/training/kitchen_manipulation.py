@@ -389,7 +389,8 @@ def _camera_labels(goals):
 
 def _camera_trial(bench, plan, *, phase, record, check, frame_hook):
     labels = (("handle","door") if bench.open_goal is not None else ()) + (("unfamiliar",) if bench.lift else ())
-    sensor = CameraRun(bench.model,labels,phase,frame_hook,scene="manipulation",publish=record)
+    sensor = CameraRun(bench.model,labels,phase,frame_hook,scene="manipulation",publish=record,room=bench.place,
+                       backdrop=bench.place is None)
     partial = dict(steps=0,frames=[],evidence=None)
     try:
         result = bench.execute(plan,camera=sensor,record=record,check=check,on_blind=partial.update)

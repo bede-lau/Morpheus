@@ -79,17 +79,19 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
     ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
     place = station(variation)
     measured = hasattr(place,"add_to")
-    if cupboard and place.name!="kitchen":
+    if cupboard and not measured and place.name!="kitchen":
         raise ValueError("The cupboard is only modelled in the kitchen.")
     if measured:
         place.add_to(root,world)
-        place.add_items(root,world,variation["semantic_objects"])
+        place.add_items(root,world,variation.get("semantic_objects",()))
+        if cupboard:
+            place.add_door(world,variation["hinge"],friction_scale)
     else:
         look = {} if place.rgba is None else dict(rgba=place.rgba)
         if place.friction!=.9:
             look["friction"] = _vec((place.friction*friction_scale,.008,.001))
         _box(world, "manip_counter", (.72,.53,1.42,1.13), place.counter-.035, place.counter, **look)
-    if cupboard:
+    if cupboard and not measured:
         hinge = variation["hinge"]
         side = 1 if hinge["side"]=="left" else -1
         pivot_y = Y_LOW if side==1 else Y_HIGH
@@ -162,7 +164,8 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
         finger = ET.SubElement(hand,"body",name=f"{side}_finger",pos=_vec((0,sign*.062,0)))
         _drive(finger,actuators,f"jaw_{side}",(0.,GRIP),900,10,24,axis=_vec((0,-sign,0)))
         _geom(finger,f"{side}_pad","box",(-.011,0,0),(.043,.010,.014),
-              mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA))
+              mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA),
+              **(dict(priority="2") if measured else {}))     # the pads grip a measured object as they grip any other
     model = mj.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
     if model.neq or model.nmocap or not measured and model.nmesh != sum(
             "local_mesh" in prop for prop in variation.get("semantic_objects",())):
@@ -204,6 +207,7 @@ class ManipulationBench:
             self.visuals = tuple(visuals)
         place = station(variation)
         measured = hasattr(place,"add_to")
+        self.place = place if measured else None
         self.supports = {m.geom(n).id for n in (place.geoms[0] if measured else ("manip_counter",))}
         self.fixtures = {m.geom(n).id for n in place.geoms[1]} if measured else set()
         self.stance = place.stance if measured else _STANCE

@@ -56,6 +56,7 @@ class ScanRoom(Room):
     revision: int = 1
     title: str = ""
     cell: tuple = ()
+    start: float = .035         # height of the push tool above the surface before it moves
 
     # Not fields, so they never enter a provenance hash.
     scan = None
@@ -292,10 +293,12 @@ def _assemble(record, cell):
     gaps = [math.dist(a.xy, b.xy) - a.radius - b.radius for i, a in enumerate(objects) for b in objects[i + 1:]]
     gaps += [2 * (math.hypot(*(max(r[k] - a.xy[k], a.xy[k] - r[k + 2], 0) for k in range(2))) - a.radius) for a in objects for r, _ in obstacles]
     jitter = round(max(.002, min([.010, *(g / 4 for g in gaps)])), 4)
+    tallest = max(2 * o.half_height for o in objects)
+    start = .035 if tallest <= .07 else round(min(.15, tallest + .045), 6)      # above things that it would knock over on its way across
     matrix = np.eye(4)
     matrix[:3, :3], matrix[:3, 3] = cell["spin"], -shift
     return ScanRoom(record["id"] or "room", surface, height, .5, tuple(objects), tuple(obstacles), (), jitter, statics=tuple(statics), fixed=tuple(fixed),
-                    digest=record["digest"], revision=record["revision"], title=record["name"], cell=tuple(float(v) for v in matrix.T.ravel().round(12)))
+                    digest=record["digest"], revision=record["revision"], title=record["name"], cell=tuple(float(v) for v in matrix.T.ravel().round(12)), start=start)
 
 
 class Backdrop:

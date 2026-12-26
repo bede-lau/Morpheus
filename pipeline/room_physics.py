@@ -35,7 +35,8 @@ def object_geom(assets, name, item):
         shape = dict(type="cylinder", size=_text((x, z)))
     else:
         shape = dict(type=item["shape"], size=_text((x, y, z)))
-    return dict(shape, name=name, friction=_text(item["friction"]), rgba=_text(item["rgba"]), condim="4")
+    # MuJoCo takes the higher friction of two shapes, so a table's default would override the grip saved for the object. Priority makes that one count.
+    return dict(shape, name=name, friction=_text(item["friction"]), rgba=_text(item["rgba"]), condim="4", priority="1")
 
 
 def add_static(world, collider):
@@ -166,6 +167,9 @@ def check(record, scan=None, expected_digest=None):
                 if collider.get("role") != "floor" and rooms.blocks_site(collider, item["replaces"]):
                     problems.append(_problem("leftover_collider", f"“{collider.get('name') or collider['id']}” still fills the place where the {item['label']} was.",
                                              "Save the room again, or lower that shape in the Room builder.", item))
+    for door in record.get("doors", ()):
+        if not door["reviewed"]:
+            problems.append(_problem("unreviewed", f"The weight and hinge of the {door['label']} are estimates nobody has checked.", "Correct them if you can, then confirm.", door))
     try:
         model = compile_scene(record)
     except ValueError as exc:
