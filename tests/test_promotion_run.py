@@ -159,10 +159,10 @@ def test_an_object_really_dropped_in_a_carry_fails_and_counts_as_unsafe(monkeypa
     def pull(bench, data, phase):
         ticks[0] += phase=="carry"
         data.xfrc_applied[bench.props[0],2] = -60. if 60<ticks[0]<460 else 0.
-    c = case(id="65400900-cup",seed=65_400_900,layout="tabletop",station=station,role="earlier",family="cup",categories=["cup","lemon"],
+    c = case(id="65400902-cup",seed=65_400_902,layout="tabletop",station=station,role="earlier",family="cup",categories=["cup","lemon"],
              request="Move the cup to the right")
     clean,_ = R.episode(c,"unused")
-    assert clean["unsafe"]==[] and clean["steps"]>0
+    assert clean["verified"] and clean["unsafe"]==[]       # otherwise the pull below would prove nothing
     monkeypatch.setattr(V,"run",lambda *a,**k: real(*a,disturb=pull,**k))
     dropped,more = R.episode(c,"unused")
     assert ticks[0]>60 and more["stop"] in {"carry_lost","carry_slipping","carry_unseen"}
