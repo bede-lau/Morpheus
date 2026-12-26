@@ -3,6 +3,7 @@
 
 Made from coloured boxes, CC0. Same files as a prepared SimReady model, so the Builder and Discover find them by themselves.
 """
+import gzip
 import json
 from pathlib import Path
 import struct
@@ -63,6 +64,10 @@ def write(ident, category, name, rows):
     (folder / "metadata.json").write_text(json.dumps(dict(
         id=ident, category=category, name=name, sourceUrl="https://github.com/bede-lau/Morpheus/blob/main/scripts/make-room-models.py", license="CC0-1.0", attribution="Morpheus", revision="1", meshCount=1, triangles=count,
         units="m", upAxis="Z", sourceMetersPerUnit=1., sourceUpAxis="Z", sourceCenterMeters=[0., 0., 0.], dimensions=(high - low).round(6).tolist()), indent=2) + "\n")
+    # The same boxes for the MuJoCo export, as the prepared SimReady models have them.
+    points = np.concatenate([np.array(a) + corners * np.subtract(b, a) - centre for a, b, _ in rows])
+    lines = [f"v {x:.6f} {y:.6f} {z:.6f}" for x, y, z in points] + ["f %d %d %d" % tuple(f + 1 + 8 * i) for i in range(len(rows)) for f in faces]
+    (folder / "visual.obj.gz").write_bytes(gzip.compress(("\n".join(lines) + "\n").encode(), mtime=0))
     picture = Image.new("RGB", (384, 384), (245, 245, 245))
     draw = ImageDraw.Draw(picture)
     view = np.array([(.82, -.57, 0), (.35, .50, .79)]) * 1150
