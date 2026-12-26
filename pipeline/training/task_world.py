@@ -1,0 +1,427 @@
+"""The simulated G1 station as a task world: one continuous scene, one camera, no resets between steps.
+
+Every decision here rests on camera depth, the robot's own commands and its finger positions. ``grader`` is the only
+object that reads simulator truth. Its answer can stop a task, and nothing here uses it to choose an action.
+"""
+from dataclasses import replace
+from functools import partial
+import json
+from pathlib import Path
+
+import mujoco as mj
+import numpy as np
+
+from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_placement as places
+from .discovery_physics import Cancelled, poll
+from .grasp_policy import VERSION, _close_to
+from .kitchen_manipulation_physics import BASE, HOME, ROOT_Z, STATIONS, ManipulationBench
+from .policy_interface import InvalidObservation, Setpoint, Stop, Target, check_frame, limit
+from .policy_perception import make_target, visibility
+from .policy_rig import G1, command, to_base
+from .policy_runner import _Eyes, _issued, run_episode
+from .semantic_perception import LABEL, SelectionError, SemanticTracker, discover_candidates
+from .sensor_integrity import integrity_reason
+from .task_grader import TaskGrader
+from .task_sequence import NEVER_RESUMED, REASONS, Fault, Outcome, Seen
+from .vision_camera import HeadCamera, mount
+from .vision_perception import WORK_VOLUMES, Estimate
+from .vision_policy import Blind
+from .vision_verifier import CameraRun
+
+TASK_POLICY = 1
+STAYED = (.60,.15)          # share of a remembered surface still there, and share the camera now sees past
+SAME_VIEW = .90             # likeness to the remembered picture that a restart asks for on top of that
+KEEP_POINTS = 400
+PARK_HEIGHT = .30
+_STATE = mj.mjtState.mjSTATE_INTEGRATION
+
+
+class _Bench(ManipulationBench):
+    """The usual bench, except that the scene is set up once and then goes on."""
+    live = None
+
+    def reset(self):
+        if self.live is None:
+            self.live = super().reset()[0]
+        return self.live,np.array((*HOME,0.,0.))
+
+
+class _Chosen(SemanticTracker):
+    """Follows the surface that the last look settled on. Names were matched there, not here."""
+    def __init__(self, camera, points, name):
+        super().__init__(camera,name,None,{},None,None,None)
+        self.points = points
+
+    def recognize(self, rgb, depth, time, camera):
+        if self.selection is not None or self.error is not None:
+            return
+        found = discover_candidates(rgb,depth,camera)
+        shares = [float(np.mean(_close_to(self.points,c.grasp_cloud[0],.012))) for c in found]
+        if not shares or max(shares)<.5:
+            self.error = SelectionError("The object is no longer where it was seen.",status="target_lost",query=self.query)
+            return
+        pick = found[int(np.argmax(shares))]
+        self.selection = dict(status="selected",query=self.query,branch="task")
+        self.selected_views,self.grasp_cloud = (pick.crop,*pick.context),pick.grasp_cloud
+        self.estimates[LABEL] = pick.estimate
+
+
+class _Blank:
+    """A tracker for driving the empty hand home: nothing to follow, but every frame is still checked."""
+    labels = (LABEL,)
+
+    def __init__(self, camera):
+        self.selection,self.error,self.first_seen,self.missing = {},None,{},{LABEL:0}
+        self.estimates = {LABEL:Estimate(LABEL)}
+
+    def update(self, rgb, depth, time):
+        return ()
+
+
+class SimulatedWorld:
+    def __init__(self, items, *, station="kitchen", room=None, hook=None, disturb=None, check=None, memory=None, progress=None):
+        self.items,self.info = items,STATIONS[station]
+        self.room = room or dict(id=station,revision="built-in-1")
+        self.hook,self.disturb,self.stop_check,self.progress = hook,disturb,check,progress
+        self.memory = memory or {}          # from a saved task: name -> grasp and picture
+        self.pose = None if self.info.camera is None else mount(*self.info.camera)
+        self.bench = _Bench([dict(type="lift")],dict(semantic_objects=items,object={},hinge={},station=station),wrist_yaw=True)
+        self.data,_ = self.bench.reset()
+        self.sensor = HeadCamera(self.bench.model,kitchen=self.info.kitchen,manipulating=True,visuals=self.bench.visuals,
+                                 scale=4,pose=self.pose)
+        self.camera = dict(self.sensor.calibration,work_volume=WORK_VOLUMES["manipulation"],pixel_scale=self.sensor.pixel_scale)
+        self.model = grasp_model.load()
+        self.grader = TaskGrader(self.bench,items)
+        self.commands = self.step = 0
+        self.last = None            # time of the last detailed frame
+        self.mine = {}              # surfaces that this process has watched without a break
+        self.expected = {}          # where the arm just put something
+        self.learned = {}           # grasps that worked, for a saved task
+        self.attempts = []
+        self.holding = None         # the step whose object is meant to stay in the hand
+
+    provenance = property(lambda self:dict(task=TASK_POLICY,policy=VERSION,grasp_model=self.model.digest,rig=G1.name,
+                                           recognition=semantic_model.REVISION,selector=semantic_ranking.digest()))
+
+    # The room across processes ---------------------------------------------------------------------------------------
+    def snapshot(self, path):
+        """The physical state of the room. This is the world going on by itself, not part of what the robot remembers."""
+        state = np.empty(mj.mj_stateSize(self.bench.model,_STATE))
+        mj.mj_getState(self.bench.model,self.data,state,_STATE)
+        np.savez(path,state=state,firsts=json.dumps({k:list(v) for k,v in self.grader.firsts.items()}))
+
+    def restore(self, path):
+        with np.load(path,allow_pickle=False) as saved:
+            mj.mj_setState(self.bench.model,self.data,saved["state"],_STATE)
+            self.grader.firsts = {int(k):np.array(v) for k,v in json.loads(str(saved["firsts"])).items()}
+        mj.mj_forward(self.bench.model,self.data)
+
+    # The robot's own body --------------------------------------------------------------------------------------------
+    def commanded(self):
+        """The setpoint that the actuators hold now."""
+        x,y,z,jaw,*rest = self.data.ctrl[self.bench.ctrl]
+        return Setpoint(tuple(map(float,to_base(np.add((x,y,z),(*BASE,ROOT_Z))))),float(rest[-1]),float(jaw))
+
+    def _wait(self, seconds):
+        for _ in range(round(seconds/self.bench.dt)):
+            if self.disturb is not None:
+                self.disturb(self.bench,self.data,"wait")
+            mj.mj_step(self.bench.model,self.data)
+            self.step += 1
+        mj.mj_forward(self.bench.model,self.data)
+
+    def hand_empty(self):
+        """Closed fingers that stopped short of where they were sent have something between them."""
+        now = self.commanded()
+        if now.jaw<=.001:
+            return True
+        self._wait(.2)
+        fingers = self.data.qpos[self.bench.q[3:5]]
+        return bool(now.jaw>=.9*G1.jaw_max and np.min(fingers)>now.jaw-.002)
+
+    # Looking ---------------------------------------------------------------------------------------------------------
+    def _frame(self):
+        actual = self.sensor.capture(self.data,step=self.step,phase="look")
+        frame = actual if self.hook is None else self.hook(actual)
+        if frame is None:
+            frame = replace(actual,rgb=np.zeros_like(actual.rgb),depth=np.zeros_like(actual.depth))
+        try:
+            check_frame(frame.rgb,frame.depth,frame.t,shape=actual.depth.shape,previous_t=self.last,now=actual.t,
+                        limits=(self.camera["depth_min"],self.camera["depth_max"]))
+        except InvalidObservation as exc:
+            raise Fault(exc.code,str(exc)) from exc
+        reason = integrity_reason(frame.rgb,frame.depth,self.camera)
+        if reason is not None:
+            raise Fault("blind",reason)
+        self.last = float(frame.t)
+        return frame
+
+    def _still(self):
+        """A picture of a room at rest: two looks a tenth of a second apart that agree."""
+        self._wait(.1)
+        before = self._frame()
+        for _ in range(25):
+            self._wait(.1)
+            now = self._frame()
+            both = (before.depth>0)&(now.depth>0)
+            if np.count_nonzero(np.abs(before.depth-now.depth)[both]>.004)<=40:
+                return now
+            before = now
+        raise Fault("target_moved","Something in view kept moving.")
+
+    def _view(self, points, rgb):
+        """An encoding of the picture around a surface, to know it again after a restart."""
+        t = np.asarray(self.camera["T_mount_camera"]).reshape(4,4)
+        local = (points-t[:3,3])@t[:3,:3]
+        u = local[:,0]*self.camera["fx"]/local[:,2]+self.camera["cx"]
+        v = local[:,1]*self.camera["fy"]/local[:,2]+self.camera["cy"]
+        side = max(24,int(1.3*max(np.ptp(u),np.ptp(v))))
+        x = int(np.clip((u.min()+u.max()-side)/2,0,rgb.shape[1]-side))
+        y = int(np.clip((v.min()+v.max()-side)/2,0,rgb.shape[0]-side))
+        return self._embed(np.ascontiguousarray(rgb[y:y+side,x:x+side]))
+
+    def _embed(self, crop):
+        return semantic_model.load().embed([crop])[0].tolist()
+
+    def _name(self, name, frame, found):
+        """Match a name to one visible object. The calibrated selector of issue 29 decides, or refuses."""
+        model = semantic_model.load()
+        supports = lambda views,query,bare: semantic_lift._supports_description(
+            views,query,bare,model=model,confirmer=semantic_owl.load())
+        tracker = SemanticTracker(self.camera,name,model.score,{},None,model.embed,
+                                  (self.memory.get(name) or {}).get("view"),supports)
+        tracker.recognize(frame.rgb,frame.depth,frame.t,self.camera)
+        if tracker.error is not None:
+            status = tracker.error.evidence.get("status","absent")
+            return None,status if status in REASONS else "absent",str(tracker.error)
+        return tracker.grasp_cloud,"seen",None
+
+    def observe(self, names, known):
+        frame = self._still()
+        found = discover_candidates(frame.rgb,frame.depth,self.camera)
+        image = places.point_image(frame.depth,self.camera)[frame.depth>0]
+        objects = {}
+        for name in names:
+            cloud = self._again(name,known.get(name),frame,found,image)
+            status,reason = "seen",None
+            if cloud is None:
+                cloud,status,reason = self._name(name,frame,found)
+            if cloud is None:
+                self.mine.pop(name,None)
+                objects[name] = dict(status=status,reason=reason)
+                continue
+            points,support = np.asarray(cloud[0]),float(cloud[1])
+            self.mine[name] = points,support
+            objects[name] = dict(status="seen",position=[float(v) for v in np.median(points,axis=0)],support=support,
+                                 points=np.round(points[::max(1,len(points)//KEEP_POINTS)],4).tolist(),
+                                 view=self._view(points,frame.rgb))
+        self.expected.clear()
+        return Seen(float(frame.t),objects,(frame,found))
+
+    def _again(self, name, known, frame, found, image):
+        """The same object as before, without asking for its name again. None if there is any doubt."""
+        if name in self.expected:
+            return self._arrived(found,image,*self.expected[name])
+        watched = name in self.mine
+        if not watched and not (known and known["points"]):
+            return None
+        points,support = self.mine[name] if watched else (np.array(known["points"],dtype=float),float(known["support"]))
+        present,gone,_ = visibility(points,frame.depth,self.camera)
+        if present<STAYED[0] or gone>STAYED[1]:
+            return None
+        cloud = points,support
+        for c in found:             # refresh it, unless the camera now sees it joined to something else
+            own = np.asarray(c.grasp_cloud[0])
+            if np.mean(_close_to(points,own,.012))>=.6 and np.mean(_close_to(own,points,.012))>=.6:
+                cloud = own,float(c.grasp_cloud[1])
+        if not watched:             # nobody watched during a restart, so it must also look the same
+            if float(np.dot(self._view(cloud[0],frame.rgb),known["view"]))<SAME_VIEW:
+                return None
+        return cloud
+
+    def _arrived(self, found, image, points, support, reference):
+        """What now stands where the arm let go, if it is about the right size."""
+        middle = np.median(points[:,:2],axis=0)
+        if reference is not None:
+            above = places.standing(image,reference,middle)
+            return None if above is None or len(above)<.3*len(points) else (above,support)
+        near = [c for c in found if np.linalg.norm(np.median(c.grasp_cloud[0][:,:2],axis=0)-middle)<.045
+                and .3*len(points)<len(c.grasp_cloud[0])<3.*len(points)]
+        return near[0].grasp_cloud if len(near)==1 else None
+
+    # Checking a plan before any motion --------------------------------------------------------------------------------
+    def _destination(self, step, surfaces):
+        to = step.to
+        points,support = surfaces[to.reference] if to.reference else (None,0.)
+        return places.Destination(to.relation,to.side,points,support)
+
+    def _surfaces(self, seen):
+        return {n:self.mine[n] for n,o in seen.objects.items() if o["status"]=="seen" and n in self.mine}
+
+    def preflight(self, plan, seen, done):
+        """Plan every remaining step on this picture, moving the surfaces along as if each one had worked."""
+        frame,found = seen.detail
+        surfaces = self._surfaces(seen)
+        home = Setpoint(G1.home,0.,0.)
+        for step in plan.steps:
+            if step.id in done:
+                continue
+            points,support = surfaces[step.target]
+            whole = [c for c in found if np.mean(_close_to(points,c.grasp_cloud[0],.012))>=.5]
+            if step.target in {s.target for s in plan.steps if s.id<step.id and s.id not in done}:
+                whole = None                    # it will have been moved by then
+            if whole is not None and (not whole or len(whole[0].grasp_cloud[0])>1.6*len(points)):
+                return "no_grasp",f'The "{step.target}" touches or stands on something, so I cannot grasp it alone.'
+            target = make_target((points,support),tuple(np.median(points,axis=0)),frame.depth,self.camera,G1,home.tool)
+            # Everything that was planned to move is drawn where it will be, not where it is.
+            clutter = target.clutter
+            for name,(new,_) in surfaces.items():
+                old = self.mine[name][0]
+                if name!=step.target and new is not old:
+                    clutter = np.concatenate((clutter[~_close_to(clutter,old,.010)],new))
+            if self.mine[step.target][0] is not points:
+                clutter = clutter[~_close_to(clutter,self.mine[step.target][0],.010)]
+            target = replace(target,clutter=clutter)
+            low,high = np.subtract(G1.low,.02),np.add(G1.high,.02)
+            if np.any(np.median(points,axis=0)[:2]<low[:2]) or np.any(np.median(points,axis=0)[:2]>high[:2]):
+                return "unreachable",f'The "{step.target}" is out of reach.'
+            policy = self._policy(step,surfaces)
+            policy.reset(target,G1)
+            stop = policy._replan()
+            if stop is not None:
+                return "no_grasp",f'"{step.target}": {stop.reason}'
+            if step.to is None:
+                continue
+            spot = policy._spot(target.surface)
+            if spot is None:
+                where = step.to.reference
+                if where and np.any(np.median(surfaces[where][0],axis=0)[:2]>high[:2]):
+                    return "unreachable",f'The "{where}" is out of reach.'
+                return "no_space",f'There is no clear space for the "{step.target}" '+(
+                    f'{step.to.relation} the "{where}".' if where else "on that side.")
+            surfaces[step.target] = points+np.array((*(spot[:2]-policy.plan[:2]),spot[2]-policy.plan[2])),support+spot[2]-policy.plan[2]
+        return None
+
+    def holds(self, step, seen, start):
+        if step.to is None:
+            return self.holding==step.id and not self.hand_empty()
+        surfaces = self._surfaces(seen)
+        if any(n not in surfaces for n in step.names()):
+            return None
+        points,support = surfaces[step.target]
+        reference = surfaces.get(step.to.reference,(None,None))
+        return places.holds(step.to.relation,step.to.side,points,reference[0],start=start,support=support,
+                            reference_support=reference[1])
+
+    # Acting ----------------------------------------------------------------------------------------------------------
+    def _policy(self, step, surfaces):
+        prior = (self.memory.get(step.target) or {}).get("grasp")
+        destination = places.Destination("hold") if step.to is None else self._destination(step,surfaces)
+        policy = places.PlacePolicy(self.model,destination,prior=prior)
+        if step.to is None:
+            policy.place = None
+        return policy
+
+    def _count(self):
+        self.commands += 1
+
+    def _each(self, bench, data, phase):
+        self.grader.tick(data)
+        if self.disturb is not None:
+            self.disturb(bench,data,phase)
+
+    def act(self, step, seen):
+        surfaces = self._surfaces(seen)
+        points,support = surfaces[step.target]
+        policy = self._policy(step,surfaces)
+        camera = CameraRun(self.bench.model,(LABEL,),"task",self.hook,scene="manipulation",visuals=self.bench.visuals,
+                           tracker=partial(_Chosen,points=points,name=step.target),recognition_sensor=self.sensor,
+                           pose=self.pose,backdrop=self.info.kitchen)
+        before = self.commands
+        index = self.grader.index(step.target)
+        if index is not None:
+            self.grader.firsts.setdefault(step.id,self.data.xpos[self.bench.props[index]].copy())
+        self.grader.begin(self.data)
+        progress = None if self.progress is None else lambda phase,attempt:self.progress(step,phase)
+        stop = None
+        try:
+            stop = run_episode(self.bench,policy,camera,G1,check=self.stop_check,on_control_step=self._count,disturb=self._each,
+                               on_phase=progress)["stop"]
+        except Cancelled:
+            stop = Stop("Stopped by you.","cancelled")
+        except SelectionError as exc:
+            stop = Stop(str(exc),"target_lost")
+        except Blind as exc:
+            stop = Stop(str(exc),"blind")
+        commands = self.commands-before
+        ok,code,evidence = self.grader.grade(step,self.data)
+        self.attempts.append(dict(step=step.id,stop=stop and stop.code,verdict=code,ok=ok,commands=commands,evidence=evidence,
+                                  tries=len(policy.episode.attempts),recoveries=policy.episode.recoveries))
+        if commands and code in NEVER_RESUMED and (stop is None or stop.code not in NEVER_RESUMED):
+            return Outcome(False,code,REASONS[code]+" The arm touched or moved something else.",commands,evidence)
+        if stop is not None:
+            return Outcome(False,stop.code,stop.reason,commands,evidence)
+        if not ok:
+            return Outcome(False,"grader_disagrees",f"The finished motion did not pass independent verification ({code}).",commands,evidence)
+        self.learned[step.target] = dict(grasp=policy.memory(),view=seen.objects[step.target]["view"])
+        if step.to is None:
+            self.holding = step.id
+            return Outcome(True,None,None,commands,evidence)
+        shift = np.array((*(policy.goal_spot[:2]-policy.plan[:2]),policy.goal_spot[2]-policy.plan[2]))
+        self.expected[step.target] = (policy.target.points+shift,support+float(shift[2]),
+                                      surfaces[step.to.reference][0] if step.to.relation=="on" else None)
+        return Outcome(True,None,None,commands,evidence)
+
+    def park(self):
+        """Raise the empty hand and draw it back so that it hides nothing."""
+        now = self.commanded()
+        home = Setpoint(tuple(G1.home),0.,0.,"park")
+        near = lambda a,b:np.linalg.norm(np.subtract(a.tool,b.tool))<.002 and abs(a.yaw-b.yaw)<.01 and a.jaw<=.001
+        if near(now,home):
+            return Outcome(True,None,None,0)
+        camera = CameraRun(self.bench.model,(LABEL,),"park",self.hook,scene="manipulation",visuals=self.bench.visuals,
+                           tracker=_Blank,recognition_sensor=None,pose=self.pose,backdrop=self.info.kitchen)
+        eyes = _Eyes(camera,G1)
+        commands,before,step = [now],self.commands,0
+        height = float(min(G1.high[2],max(PARK_HEIGHT,now.tool[2])))
+        ticks = self.bench.frame_steps
+        self.grader.begin(self.data)
+        try:
+            self._wait(.05)
+            camera.capture(self.data,[_issued(now)],0)
+            eyes.start()
+            for _ in range(400):
+                poll(self.stop_check)
+                if near(now,home):
+                    break
+                x,y,z = now.tool
+                if now.jaw>.001:
+                    goal = Setpoint((x,y,z),now.yaw,0.,"park")
+                elif np.linalg.norm(np.subtract((x,y),home.tool[:2]))>.01:
+                    goal = Setpoint((x,y,height) if z<height-.01 else (*home.tool[:2],height),now.yaw,0.,"park")
+                else:
+                    goal = home
+                following = limit(G1,now,goal,ticks*self.bench.dt)
+                start,finish = command(now),command(following)
+                for i in range(1,ticks+1):
+                    self.data.ctrl[self.bench.ctrl] = self.bench.signals(start+(finish-start)*(i/ticks))
+                    self._count()
+                    self._each(self.bench,self.data,"park")
+                    mj.mj_step(self.bench.model,self.data)
+                    step += 1
+                mj.mj_forward(self.bench.model,self.data)
+                now = following
+                commands.append(now)
+                eyes.frame(self.data,commands,step)
+        except InvalidObservation as exc:
+            return Outcome(False,exc.code,str(exc),self.commands-before)
+        except Blind as exc:
+            return Outcome(False,"blind",str(exc),self.commands-before)
+        except Cancelled:
+            return Outcome(False,"cancelled","Stopped by you.",self.commands-before)
+        around = self.grader.disturbed()
+        used = self.commands-before
+        if around["touched"] or around["motion"]>=.015:
+            code = "distractor_contact" if around["touched"] else "distractor_motion"
+            return Outcome(False,code,REASONS[code]+" The arm touched something on its way back.",used,around)
+        return Outcome(True,None,None,used) if near(now,home) else Outcome(False,"timeout","The arm did not get back.",used)

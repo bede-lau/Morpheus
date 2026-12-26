@@ -40,6 +40,7 @@ REASONS = {
     "hand_not_empty":"Something is in the hand. Take it out, then ask again.",
     "replan_limit":"It kept failing, so I stopped trying.",
     "timeout":"It took too long.",
+    "cancelled":"Stopped by you.",
     **dict.fromkeys(NEVER_RESUMED,"I stopped for safety."),
 }
 STOPS = set(REASONS)|RETRY
@@ -60,6 +61,13 @@ class Outcome:
     reason: str | None
     commands: int
     evidence: dict | None = None
+
+
+class Fault(RuntimeError):
+    """The camera or the room could not be trusted during a look."""
+    def __init__(self, code, reason):
+        super().__init__(reason)
+        self.code = code
 
 
 class CheckpointError(ValueError):
@@ -200,7 +208,9 @@ class Run:
     def _undone(self, before):
         """The first finished step that no longer holds. Its object may since have been moved by a later step."""
         for i in range(before):
-            later = {s.target for s in self.plan.steps[i+1:before]}
+            # The step at hand counts once it has been tried, because its result is what this look is for.
+            tried = before<len(self.plan.steps) and self.record["steps"][before]["tries"]>0
+            later = {s.target for s in self.plan.steps[i+1:before+tried]}
             step = self.plan.steps[i]
             if not later&set(step.names()) and self._holds(i) is not True:
                 return i
@@ -220,7 +230,11 @@ class Run:
         for i,step in enumerate(self.plan.steps):
             if self.record["steps"][i]["state"]=="verified":
                 continue
-            result = self._do(i,step,check)
+            try:
+                result = self._do(i,step,check)
+            except Fault as fault:
+                tried = self.record["steps"][i]["tries"]
+                result = self._stop(fault.code,str(fault),i=i,state="failed" if tried else None)
             if result is not None:
                 return result
         self._write(status="done")
@@ -284,6 +298,9 @@ class Run:
                 if not self.world.hand_empty():
                     return self._stop("hand_not_empty",i=i,state="failed")
                 parked = self._park()
+                if parked.code=="cancelled":
+                    self._write(status="interrupted")
+                    return self.record
                 if not parked.ok:
                     return self._stop(parked.code,parked.reason,i=i,state="failed")
             self._look()
@@ -300,7 +317,10 @@ def start(text, world, path, *, plan=None):
                   plan=parsed.to_json(),steps=[dict(blank) for _ in parsed.steps],objects={},status="ready",stop=None,
                   replans=0,commands=0)
     run = Run(record,world,path,parsed)
-    problem = ("hand_not_empty",None) if not world.hand_empty() else run.check()
+    try:
+        problem = ("hand_not_empty",None) if not world.hand_empty() else run.check()
+    except Fault as fault:
+        problem = fault.code,str(fault)
     if problem is None:
         run._write()
     else:

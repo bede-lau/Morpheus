@@ -364,3 +364,41 @@ def test_a_step_that_already_holds_is_not_moved(tmp_path):
     room.at["cup"] = ("on","book")
     final = drive(room,tmp_path/"c.json")
     assert final["status"]=="done" and [i for i,_ in room.log]==[2,3] and final["steps"][0]["commands"]==0
+
+
+@pytest.mark.parametrize("text",[
+    "put the cup on the book, then move the cup to the left",
+    "put the cup on the book, then pick up the cup",
+    "put the lemon beside the cup, then move the cup to the left, then put the sponge beside the cup",
+    "move the cup to the left, then put the cup on the book"])
+def test_a_later_step_may_undo_an_earlier_one_on_purpose(tmp_path, text):
+    steps = len(task_plan.parse(text).steps)
+    assert drive(Room(),tmp_path/"c.json",text)["status"]=="done"
+    for act,point in itertools.product(range(steps),("before","approach","placed")):
+        if point=="placed" and "pick up" in text and act==1:
+            continue
+        room = Room()
+        room.kill = act,point
+        assert drive(room,tmp_path/"c.json",text) is None
+        room.kill = None
+        final = S.resume(tmp_path/"c.json",room).go()
+        never_blind(room)
+        assert final["status"]=="done",(act,point,final["stop"])
+
+
+@pytest.mark.parametrize("look",range(1,8))
+def test_a_camera_fault_during_any_look_ends_the_task(tmp_path, look):
+    room,path = Room(),tmp_path/"c.json"
+    def fail():
+        raise S.Fault("stale_observation","The picture is old.")
+    room.before_look[look] = fail
+    final = drive(room,path)
+    moved = len(room.log)
+    if room.looks<look:
+        assert final["status"]=="done"
+        return
+    assert final["stop"]["code"]=="stale_observation" and room.looks==look
+    assert look>1 or room.commands==0
+    with pytest.raises(S.CheckpointError):
+        S.resume(path,room)
+    assert len(room.log)==moved

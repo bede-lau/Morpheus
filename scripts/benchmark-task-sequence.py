@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Whole instructions in one continuous scene, graded from simulator truth that the robot never sees.
+
+    python scripts/benchmark-task-sequence.py --set pairs --names given --first 66000000 --count 24 --out pairs.jsonl
+
+``--names given`` tells the robot which visible surface each name means, to measure the steps without recognition.
+It exists only here. ``--names camera`` is the real thing. Refused requests stay in every count.
+"""
+import argparse
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+import json
+import math
+from pathlib import Path
+import tempfile
+import time
+
+import recognition_scenes as scenes
+import numpy as np
+
+KINDS = ("avocado","cup","water bottle","sponge","lemon","apple","fish")
+STEADY = ("avocado","cup","water bottle","sponge")      # kinds that stay where they are put
+DIRECTIONS = ("to the left","to the right","forward","back")
+
+
+def jobs(which, first, count):
+    rows = []
+    for n in range(count):
+        seed = first+n
+        rng = np.random.default_rng(seed)
+        station = ("kitchen","workshop")[n%2]
+        if which=="pairs":              # two of the moves that the single-step skills already had
+            kinds = [str(k) for k in rng.choice(KINDS,3,replace=False)]
+            ways = rng.choice(DIRECTIONS,2)
+            text = f"move the {kinds[0]} {ways[0]}, then move the {kinds[1]} {ways[1]}"
+        else:
+            kinds = [str(k) for k in rng.choice(STEADY,2,replace=False)]+["book"]
+            text = (f"put the {kinds[0]} on the book, then put the {kinds[1]} beside it",
+                    f"put the {kinds[0]} beside the {kinds[1]}, then put the {kinds[1]} on the book",
+                    f"put the {kinds[1]} on the book, then move the {kinds[0]} {rng.choice(DIRECTIONS)}")[n//2%3]
+        rows.append(dict(seed=seed,station=station,text=text,layout="tabletop",wide=bool(n//4%2),
+                         categories=[scenes.asset(k) for k in rng.permutation(kinds)],duplicate=None))
+    return rows
+
+
+def build(job, **options):
+    from pipeline.training import semantic_scene
+    from pipeline.training.kitchen_manipulation_physics import BASE
+    from pipeline.training.task_world import SimulatedWorld
+    items = scenes.arrange(semantic_scene.scene(job["seed"],categories=job["categories"],layout=job["layout"]),job)
+
+    class Given(SimulatedWorld):
+        def _name(self, name, frame, found):
+            index = self.grader.index(name)
+            if index is None:
+                return None,"absent","Not in the scene."
+            at = self.data.xpos[self.bench.props[index]]
+            gaps = [math.hypot(BASE[0]-c.estimate.pos_base[0]-at[0],BASE[1]-c.estimate.pos_base[1]-at[1]) for c in found]
+            if not gaps or min(gaps)>.05:
+                return None,"absent","No separate surface is visible there."
+            return found[gaps.index(min(gaps))].grasp_cloud,"seen",None
+
+        def _embed(self, crop):         # no model: a small picture stands in for the encoding
+            from PIL import Image
+            v = np.asarray(Image.fromarray(crop).resize((16,16)),dtype=float).ravel()-128.
+            return (v/max(np.linalg.norm(v),1e-9)).tolist()
+    return (Given if job["names"]=="given" else SimulatedWorld)(items,station=job["station"],**options)
+
+
+def run(job):
+    from pipeline.training import task_plan, task_sequence
+    scenes.props([k for k in job["props"]])
+    start = time.time()
+    try:
+        world = build(job)
+        with tempfile.TemporaryDirectory() as folder:
+            task = task_sequence.start(job["text"],world,Path(folder)/"task.json")
+            final = task.go()
+        truth = world.grader.finished(task.plan,world.data)
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        return dict(job,status="error",code=repr(exc),steps=[],commands=0,seconds=round(time.time()-start,1))
+    stop = final["stop"] or {}
+    return dict(job,status=final["status"],code=stop.get("code"),reason=stop.get("reason"),failed_step=stop.get("step"),
+                steps=[{k:s[k] for k in ("state","tries","failures","commands")} for s in final["steps"]],
+                commands=final["commands"],replans=final["replans"],attempts=world.attempts,truth=truth,
+                wrong_move=any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in world.attempts),
+                false_done=final["status"]=="done" and not all(truth),
+                seconds=round(time.time()-start,1),simulated_s=round(float(world.data.time),1))
+
+
+def summarize(rows):
+    out = {}
+    for station in ("all",*sorted({r["station"] for r in rows})):
+        part = [r for r in rows if station in ("all",r["station"])]
+        first = [r for r in part if r["steps"] and r["steps"][0]["state"]=="verified"]
+        both = [r for r in first if all(s["state"]=="verified" for s in r["steps"])]
+        out[station] = dict(requests=len(part),refused=sum(r["status"]=="refused" for r in part),first_step=len(first),
+                            whole_task=len(both),second_after_first=[len(both),len(first)],
+                            commands_on_refused=sum(r["commands"] for r in part if r["status"]=="refused"),
+                            wrong_moves=sum(r.get("wrong_move",False) for r in part),false_done=sum(r.get("false_done",False) for r in part),
+                            retries=sum(r.get("replans",0) for r in part),
+                            codes=dict(Counter(f"{r.get('failed_step') or 'check'}:{r['code']}" for r in part if r["code"])),
+                            median_seconds=float(np.median([r["seconds"] for r in part])))
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--set",choices=("pairs","places"),default="pairs")
+    parser.add_argument("--names",choices=("given","camera"),default="camera")
+    parser.add_argument("--first",type=int,default=66000000)
+    parser.add_argument("--count",type=int,default=24)
+    parser.add_argument("--workers",type=int,default=1)
+    parser.add_argument("--out",type=Path,required=True,help="JSON lines file; finished cases are kept on restart")
+    args = parser.parse_args()
+    kinds = (*KINDS,"book")
+    scenes.props(kinds)
+    rows = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
+    done = {r["seed"] for r in rows}
+    todo = [dict(j,names=args.names,props=kinds) for j in jobs(args.set,args.first,args.count) if j["seed"] not in done]
+    with ProcessPoolExecutor(args.workers) as pool, args.out.open("a") as stream:
+        for row in pool.map(run,todo):
+            rows.append(row)
+            stream.write(json.dumps(row)+"\n")
+            stream.flush()
+            print(row["seed"],row["station"],row["text"],"|",row["status"],row["code"],row.get("failed_step"),row["seconds"],"s",flush=True)
+    print(json.dumps(summarize(rows),indent=1))
+
+
+if __name__=="__main__":
+    main()
