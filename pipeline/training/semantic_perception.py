@@ -49,6 +49,8 @@ class Candidate:
     grasp_cloud: tuple | None = None
     shallow: bool = False
     thin_surface: bool = False
+    relief: np.ndarray | None = None
+    surface_rgb: np.ndarray | None = None
 
 
 def point_image(depth, camera):
@@ -270,7 +272,12 @@ def discover_candidates(rgb, depth, camera):
             cx = round(camera["cx"]+camera["fx"]*px/pz)
             cy = round(camera["cy"]+camera["fy"]*py/pz)
             context = (crop(cx,cy,2*round(.70*side)),crop(cx,cy,2*round(.90*side)))
-        candidates.append(Candidate(estimate,square,context,foreground,(xyz,proposal_support),shallow))
+        candidate = Candidate(estimate,square,context,foreground,(xyz,proposal_support),shallow)
+        if scale>1:
+            relief,count,fraction = semantic_relief.shade(candidate,depth,camera)
+            if count>=MIN_PIXELS and fraction>=semantic_relief.MIN_VALID_FRACTION:
+                candidate = replace(candidate,relief=relief,surface_rgb=rgb[ys,xs])
+        candidates.append(candidate)
     if claimed is not None:
         for ys,xs in _thin_surface_components(valid,points,support,plane,claimed):
             xyz = points[ys,xs]
@@ -398,7 +405,168 @@ def _batches(model, views, size, *args):
     return np.concatenate([np.asarray(model(views[i:i+size],*args)) for i in range(0,len(views),size)])
 
 
+class _UnresolvedRGB(SelectionError):
+    """The RGB pass was inconclusive and may be checked using observed depth."""
+
+
 def choose(candidates, query, score, cache, *, confirm=None, embed=None, reference=None,
+           primary_evidence=None, verified_depth=None):
+    try:
+        return _choose_rgb(candidates,query,score,cache,confirm=confirm,embed=embed,
+                           reference=reference,primary_evidence=primary_evidence,verified_depth=verified_depth)
+    except _UnresolvedRGB as refusal:
+        evidence = refusal.evidence or {}
+        if (reference is not None or confirm is None or len(candidates)<2
+                or "confidence" not in evidence or evidence.get("margin",0.)<=0.
+                or evidence.get("ambiguity")=="model_conflict"
+                or (evidence.get("ambiguity")=="duplicate_targets"
+                    and (evidence.get("confirmer") or {}).get("view")!="wide")
+                or not all(c.relief is not None and c.foreground is not None
+                           and len(c.context)>=2 for c in candidates)):
+            raise
+        recovered = _recheck_views(candidates,query,score,confirm,evidence.get("ambiguity"))
+        if recovered is None:
+            raise
+        return recovered
+
+
+def _oblique_views(candidate):
+    # Two orthographic reprojections of the same visible points. The horizontal
+    # axes bracket the forward direction of the mount by 45 degrees. The small
+    # cross-shaped point splats fill sampling gaps without inventing unseen backs.
+    xyz = candidate.grasp_cloud[0]
+    for sign in (-1.,1.):
+        horizontal = np.array([sign,-1.,0.])/np.sqrt(2.)
+        vertical = np.array([0.,0.,-1.])
+        xy = xyz @ np.stack((horizontal,vertical)).T
+        span = np.ptp(xy,axis=0).max()
+        if not np.isfinite(span) or span<=0.:
+            raise SelectionError("Invalid observed surface.",status="absent")
+        centre = (xy.max(axis=0)+xy.min(axis=0))*.5
+        x,y = np.rint((xy-centre)*53/span+35).astype(int).T
+        order = np.argsort(-(xyz @ np.cross(horizontal,vertical)))
+        image = np.full((72,72,3),128,dtype=np.uint8)
+        for dx,dy in ((0,1),(0,-1),(1,0),(-1,0),(0,0)):
+            image[y[order]+dy,x[order]+dx] = candidate.surface_rgb[order]
+        yield image
+
+
+def _recheck_views(candidates,query,score,confirm,ambiguity):
+    # A single wide crop may include a neighbour while a mask can erase texture.
+    # Recheck the whole description on aligned crops and normal-shaded depth.
+    def read(model,images):
+        values = _batches(model,images,MAX_CROPS,query)
+        if (values.shape!=(len(images),) or not np.isfinite(values).all()
+                or np.any((values<0.)|(values>1.))):
+            raise SelectionError("Invalid evidence in the independent view check.",status="absent")
+        return values
+
+    groups = [(c.crop,*c.context[-2:],c.foreground) for c in candidates]
+    rgb = read(score,[image for row in groups for image in row]).reshape(-1,4)
+    base = descriptive_base(query)
+    if np.max(rgb)<MIN_SUPPORT_SCORE and base is None:
+        return None
+    owl = np.stack([read(confirm,list(images)) for images in zip(*groups)],axis=1)
+
+    def unique(values,threshold,gap):
+        i,j = np.argsort(-values)[:2]
+        if values[i]>=threshold and values[i]-values[j]>=gap:
+            return int(i)
+
+    def selected(i,primary,detector,branch):
+        highest = float(primary[i])
+        runner = float(np.max(np.delete(primary,i)))
+        top = float(detector[i])
+        second = float(np.max(np.delete(detector,i)))
+        return candidates[i].estimate,dict(status="selected",branch=branch,proposal=i,
+            query=query,candidates=len(candidates),confidence=highest,runner_up=runner,
+            margin=highest-runner,wide_owl_confidence=float(owl[i,2]),
+            confirmer=dict(model=semantic_owl.MODEL,view=branch,status="selected",
+                           confidence=top,runner_up=second,margin=top-second))
+
+    def primary_lead(values,threshold,ratio):
+        i,j = np.argsort(-values)[:2]
+        if values[i]>values[j] and values[i]>=threshold and values[i]*(1-values[j])>=ratio*values[j]*(1-values[i]):
+            return int(i)
+
+    # Local appearance and the first contextual crop can disambiguate nearby
+    # detections if each independently favours the same proposal.
+    local = primary_lead(rgb[:,0],STRONG_SCORE,STRONG_RATIO)
+    if (local is not None and all(unique(owl[:,v],semantic_owl.STRONG_SCORE,
+            semantic_owl.STRONG_MARGIN)==local for v in (0,1,2))
+            and primary_lead(rgb[:,1],STRONG_SCORE,MIN_SUPPORT_RATIO)==local
+            and rgb[local,3]>=STRONG_SCORE and owl[local,3]>=semantic_owl.MIN_SCORE
+            and primary_lead(rgb[:,3],MIN_SCORE,MIN_RATIO) in (local,None)
+            and owl[local,1]>OWL_DISAGREEMENT_RATIO*np.max(np.delete(owl[:,1],local))
+            and np.count_nonzero(owl[:,0]>=semantic_owl.STRONG_SCORE)==1):
+        return selected(local,rgb[:,0],owl[:,0],"tight-context-consensus")
+
+    if ambiguity or np.any(np.sum(owl>=semantic_owl.STRONG_SCORE,axis=0)>1):
+        return None
+    consensus = [unique(v,semantic_owl.MIN_SCORE,semantic_owl.STRONG_MARGIN) for v in owl.T]
+    i = consensus[0]
+    if (i is not None and all(index==i for index in consensus)
+            and all(primary_lead(v,MIN_SUPPORT_SCORE,MIN_RATIO)==i for v in rgb[:,1:3].T)):
+        return selected(i,rgb[:,1],owl[:,3],"four-view-consensus")
+
+    # The relief has no texture or neighbouring object pixels. Unlike another
+    # intensity crop, it provides independent shape evidence.
+    relief = [c.relief for c in candidates]
+    shape = read(confirm,relief)
+    shape_rgb = read(score,relief)
+    i = unique(shape,semantic_owl.MIN_SCORE,semantic_owl.MIN_MARGIN)
+    if i is not None and not np.any(np.delete(owl,i,axis=0)>=semantic_owl.STRONG_SCORE):
+        wide = primary_lead(rgb[:,2],MIN_SCORE,MIN_RATIO)
+        tight = primary_lead(rgb[:,0],MIN_SCORE,MIN_RATIO)
+        if (wide==i and (tight==i and max(owl[i,0],owl[i,3])>=semantic_owl.MIN_SUPPORT_SCORE
+                         or shape[i]>=semantic_owl.STRONG_SCORE)
+                or tight==i and primary_lead(shape_rgb,MIN_SCORE,MIN_RATIO)==i):
+            return selected(i,rgb[:,2] if wide==i else rgb[:,0],shape,"depth-consensus")
+    if (consensus[0] is not None and len(set(consensus))==1
+            and primary_lead(shape_rgb,MIN_SCORE,MIN_RATIO)==consensus[0]):
+        return selected(consensus[0],shape_rgb,owl[:,3],"relief-consensus")
+
+    # Long descriptions can be weak on isolated silhouettes. Use the noun as
+    # a second prompt only when the full instruction is independently supported.
+    model = getattr(score,"__self__",None)
+    if (base is None or not callable(getattr(model,"evidence",None))
+            or np.any(owl>=semantic_owl.STRONG_SCORE)
+            or not all(c.surface_rgb is not None and c.grasp_cloud is not None for c in candidates)):
+        return None
+    context = [c.context[-1] for c in candidates]
+    total = np.zeros(len(candidates))
+    for text in (query,base):
+        logits,margins = model.evidence(context+relief,text)
+        if (logits.shape!=(2*len(candidates),) or margins.shape!=logits.shape
+                or not np.isfinite([logits,margins]).all()):
+            return None
+        wide,depth = np.split(logits,2)
+        leader = unique(depth,-np.inf,semantic_competition.agreement_gap()/2.)
+        if (leader is None or wide[leader]<np.log(MIN_SCORE/(1-MIN_SCORE))
+                or margins[leader]<-np.log(MIN_RATIO) or wide[leader]<np.max(wide)-semantic_competition.agreement_gap()):
+            return None
+        if text==query:
+            target = leader
+        elif leader!=target:
+            return None
+        total += wide
+    if (total[target]<=np.max(np.delete(total,target))
+            or any(primary_lead(v,MIN_SCORE,MIN_RATIO) not in (target,None)
+                   for v in rgb[:,[0,3]].T)):
+        return None
+    sides = [view for c in candidates for view in _oblique_views(c)]
+    paired = read(confirm,sides).reshape(-1,2)
+    # A side can expose a detail hidden in the other projection. Require the
+    # peak and the average to pick the same unique target across both sides.
+    average = paired.mean(axis=1)
+    if average[target]<semantic_owl.MIN_SUPPORT_SCORE or average[target]<=np.max(np.delete(average,target)):
+        return None
+    support = paired.max(axis=1)
+    if unique(support,semantic_owl.MIN_SUPPORT_SCORE,semantic_owl.MIN_SUPPORT_MARGIN)==target:
+        return selected(target,np.exp(-np.logaddexp(0.,-total/2)),support,"oblique-consensus")
+
+
+def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, reference=None,
            primary_evidence=None, verified_depth=None):
     if not candidates:
         raise SelectionError("Requested object is absent: no visible depth proposals.",
@@ -503,7 +671,8 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
                 message = ("OWLv2 strongly disagrees with the visual reference." if reference is not None
                            else "The vision models selected different proposals.") if conflict else (
                                "Multiple depth proposals credibly match the request.")
-                raise SelectionError(message,status="ambiguous",**dict(
+                rejection = _UnresolvedRGB if duplicate and not conflict and view=="wide" else SelectionError
+                raise rejection(message,status="ambiguous",**dict(
                     evidence,confirmer=details,ambiguity="model_conflict" if conflict else "duplicate_targets"))
 
         wide = read_view("wide",wide_crops)
@@ -689,7 +858,7 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
             if any((top := float(np.max(values)))>=semantic_owl.MIN_SCORE
                    and top-values[best]>=semantic_owl.STRONG_MARGIN
                    and top>OWL_DISAGREEMENT_RATIO*values[best] for _,values in views):
-                raise SelectionError("The vision models selected different proposals.",
+                raise _UnresolvedRGB("The vision models selected different proposals.",
                                      status="ambiguous",**evidence)
             for name,values in views:
                 top = float(values[best])
@@ -703,18 +872,18 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
             if confirmed and same:
                 return selected("wide-support")
         if confirmed:
-            raise SelectionError("The vision models selected different proposals.",
+            raise _UnresolvedRGB("The vision models selected different proposals.",
                                  status="ambiguous",**evidence)
     if reference is not None:
-        raise SelectionError("The visual reference lacks fresh language evidence.",status="absent",**evidence)
+        raise _UnresolvedRGB("The visual reference lacks fresh language evidence.",status="absent",**evidence)
     if confirm is not None and primary_pass:
-        raise SelectionError("Requested object is absent or not independently recognizable by OWLv2.",
+        raise _UnresolvedRGB("Requested object is absent or not independently recognizable by OWLv2.",
                              status="absent",**evidence)
     if scores[best]<MIN_SCORE or runner_up<MIN_COMPETITOR and not separated:
-        raise SelectionError("Requested object is absent or not recognizable in the camera view.",
+        raise _UnresolvedRGB("Requested object is absent or not recognizable in the camera view.",
                              status="absent",**evidence)
     if not separated:
-        raise SelectionError("Requested object is ambiguous among the visible candidates.",
+        raise _UnresolvedRGB("Requested object is ambiguous among the visible candidates.",
                              status="ambiguous",**evidence)
     return selected("primary-only")
 
