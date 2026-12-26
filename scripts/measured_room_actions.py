@@ -23,6 +23,7 @@ FIXTURES = ROOT / "tests/fixtures/rooms"
 # label, model, size in metres, solid shape, weight, place on the surface in room metres, turn
 MUG, CUP = ("kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21), ("kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16)
 BOOK = ("morpheus_book", (.12, .165, .0243), "box", .22)
+LARGE = (.16, .22, .0324), .45     # the first test book, m and kg; the galley camera often does not pick it out
 THINGS = {
     "galley": [("mug", *MUG, (.16, .88), .3), ("book", *BOOK, (-.14, .93), -math.pi / 2)],
     "reading-room": [("cup", *CUP, (.05, -.20), 0.), ("book", *BOOK, (.04, .12), 0.)],
@@ -35,7 +36,7 @@ DOORS = {
 }
 
 
-def furnished(name, *, moved=None):
+def furnished(name, *, moved=None, large=False):
     """The record of a test room with things to handle. ``moved`` gives other places on the surface by label."""
     record = json.loads((FIXTURES / f"{name}.json").read_text())
     height = next(c["position"][2] + c["size"][2] / 2 for c in record["environment"]["colliders"] if c.get("role") == "surface")
@@ -43,6 +44,8 @@ def furnished(name, *, moved=None):
     objects = []
     for i, (label, asset, size, shape, mass, at, yaw) in enumerate(THINGS[name]):
         x, y, yaw = (moved or {}).get(label, (*at, yaw))
+        if label == "book" and large:
+            size, mass = LARGE
         objects.append(dict(id=label.replace(" ", "-"), label=label, assetId=asset, position=[x, y, height + size[2] / 2], quaternion=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)],
                             dimensions=list(size), shape=shape, massKg=mass, movable=True, reviewed=True, replaces=replaced[i] if i < len(replaced) else None))
     return dict(record, objects=objects, doors=[copy.deepcopy(DOORS[name])])
@@ -80,6 +83,22 @@ def scattered(name, seed):
     raise RuntimeError("No arrangement was found.")
 
 
+def turned(name, seed):
+    """The measured places, with the book turned any way at all."""
+    return {label: (*at, float(np.random.default_rng([seed, 2]).uniform(-math.pi, math.pi)) if label == "book" else yaw) for label, *_, at, yaw in THINGS[name]}
+
+
+def facing(place):
+    """Which side of the book the robot looks at. Its spine is on the low side of its own x axis."""
+    from pipeline.training.kitchen_manipulation_physics import BASE
+    book = next((o for o in place.items if o["category"] == "book"), None)
+    if book is None:
+        return None
+    to_robot = np.subtract(BASE[:2], book["xy"])
+    along = -float(np.array((math.cos(book["yaw"]), math.sin(book["yaw"]))) @ to_robot) / math.hypot(*to_robot)
+    return "spine" if along > math.sqrt(.5) else "pages" if along < -math.sqrt(.5) else "end"
+
+
 def _statics(name):
     record = rooms.normalise(furnished(name))
     return rooms.resolve_statics(record["environment"]["colliders"], record["objects"])[0]
@@ -97,13 +116,13 @@ def other_door(name, seed):
     return door
 
 
-def trial(name, action, seed, *, moved, budget=300.):
+def trial(name, action, seed, *, moved, budget=300., book="small"):
     """One start of one kind of request. The request is drawn from what the room says is possible; refusals before that are counted apart."""
     import time
     from pipeline.training import kitchen_manipulation, vision_manipulation
     began = time.monotonic()
     check = lambda: time.monotonic() - began < budget
-    row = dict(room=name, action=action, seed=seed, arrangement="moved" if moved else "as measured")
+    row = dict(room=name, action=action, seed=seed, arrangement=moved or "as measured")
     if action == "open":
         store, record = store_with(name)
         if moved:
@@ -118,8 +137,10 @@ def trial(name, action, seed, *, moved, budget=300.):
         success = held is not None and held["passed"] == held["total"]
         return dict(row, text="Open the " + door["label"], status="passed" if success else "failed", code=skill.get("failure_code") or (None if success else "held_starts" if held else "no_program"),
                     reason=skill["reason"], trials=skill["trials"], held=held and [held["passed"], held["total"]], evidence=skill["evidence"], seconds=round(time.monotonic() - began, 1))
-    store, record = store_with(name, moved=scattered(name, seed) if moved else None)
+    spots = {"moved": scattered, "turned": turned}[moved](name, seed) if moved else None
+    store, record = store_with(name, moved=spots, large=book == "large")
     place = room_manipulation.workplace(record, store.scan(record["source"]["sha256"]))
+    row.update(book=book, facing=facing(place), bookTurnDeg=round(math.degrees(spots["book"][2])) if spots else None)
     rows = [r for r in place.actions() if r["action"] == action]
     ready = [r for r in rows if r["ready"]]
     if not ready:
@@ -153,6 +174,8 @@ def main():
     parser.add_argument("--actions", nargs="+", default=["lift", "move", "on", "beside", "open"])
     parser.add_argument("--seed", type=int, help="first seed; without it the script only lists what can be asked")
     parser.add_argument("--count", type=int, default=4, help="starts per room and action; every second one has the things in other places")
+    parser.add_argument("--arrangements", nargs="+", choices=("measured", "turned", "moved"), default=["measured", "moved"], help="taken in turn; “turned” keeps the places and turns the book any way")
+    parser.add_argument("--book", choices=("small", "large"), default="small")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     for name in args.rooms if args.seed is None else ():
@@ -172,8 +195,9 @@ def main():
                 seed = args.seed + 1000 * list(THINGS).index(name) + 10000 * ["lift", "move", "on", "beside", "open"].index(action) + i
                 if (name, action, seed) in done:
                     continue
-                row = trial(name, action, seed, moved=bool(i % 2))
-                print(row["status"], name, action, row["arrangement"], row.get("text"), row.get("code"), row.get("reason"), row.get("seconds"), flush=True)
+                kind = args.arrangements[i % len(args.arrangements)]
+                row = trial(name, action, seed, moved=None if kind == "measured" else kind, book=args.book)
+                print(row["status"], name, action, row["arrangement"], row.get("facing"), row.get("text"), row.get("code"), row.get("reason"), row.get("seconds"), flush=True)
                 if args.out:
                     with args.out.open("a") as out:
                         out.write(json.dumps(row, default=float) + "\n")

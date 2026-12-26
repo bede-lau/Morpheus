@@ -284,6 +284,7 @@ export default function Discovery(){
               <h3>{run.evidence.partial?'Partial physics evidence · before camera stop':'Physics evidence'}</h3>
               <Facts className="discover-evidence" rows={evidenceRows(run.evidence,goals)}/>
             </section>}
+            {ownRoom&&run.kind==='manipulation'&&run.frames.length>0&&<p className="hint">The scan is a still picture, so the scanned front of the door stays in place behind the door that opens.</p>}
             {recognition&&!recognition.refused&&<p className="hint" aria-label="Camera recognition">{recognition.text}</p>}
             {backdropSummary&&!unverifiedBackdrop&&<p className="hint">Camera backdrop: {backdropSummary}</p>}
             <a className="hint" href={discoveryUrl(room,run.id)}>Link to this run</a>

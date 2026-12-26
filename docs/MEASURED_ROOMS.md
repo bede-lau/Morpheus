@@ -22,6 +22,8 @@ Discover suggests only what the room allows and lists the reason for everything 
 
 The robot, the camera, the policies, the checks and their thresholds are the same as in the demo kitchen. If the hand hits something fixed, the run stops counting (`fixture_contact`).
 
+In the replay the scan is a still picture: the scanned front of the door stays in place behind the door that opens. The robot is put in front of the door; it does not walk there, and opening a door works only on its own, not together with other steps.
+
 A door is added to the record with `POST /api/training/rooms/{id}` and `doors`: the solid box it belongs to, the hinge side seen from the front, the panel, the handle, and its weight if you know it. There is no editor for this in the Builder yet. What is behind the door stays solid, because nobody measured the inside.
 
 ## What is checked before training
