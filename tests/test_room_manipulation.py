@@ -154,3 +154,47 @@ def test_a_model_stands_the_way_the_browser_draws_it():
     low = (np.abs(triangles[:, :, 2].mean(1) + .5) < .03) & (np.hypot(*triangles[:, :, :2].mean(1).T) < .15)
     high = (np.abs(triangles[:, :, 2].mean(1) - .5) < .03) & (np.hypot(*triangles[:, :, :2].mean(1).T) < .15)
     assert low.any() and not high.any()
+
+
+def furnished(name="galley"):
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    import measured_room_actions
+    _, record = measured_room_actions.store_with(name)
+    return record
+
+
+def test_requests_are_refused_with_a_reason_or_let_through():
+    where = room_manipulation.workplace(furnished())
+    for text in ("Pick up the mug", "pick up the blue mug", "Pick up the thing with a tree on it", "put the mug on the " + large(where)):
+        room_manipulation.require(where, text)
+    refused = {r["text"]: r["reason"] for r in where.actions() if not r["ready"]}
+    assert refused
+    for text, reason in refused.items():
+        with pytest.raises(ValueError, match=reason[:20]):
+            room_manipulation.require(where, text)
+
+
+def large(where):
+    return max(where.items, key=lambda o: o["dimensions"][0])["category"]
+
+
+def test_a_door_request_names_a_door_of_the_room():
+    record = furnished()
+    assert room_manipulation.named_door(record, "Open the fridge door to 60 degrees.") == (record["doors"][0], "Open the cupboard to 60 degrees")
+    assert room_manipulation.named_door(record, "Pick up the mug") is None
+    with pytest.raises(room_manipulation.NoDoor, match="fridge door"):
+        room_manipulation.named_door(record, "open the oven")
+
+
+def test_replayed_frames_are_in_the_frame_the_browser_draws():
+    record = furnished()
+    where = room_manipulation.workplace(record)
+    b = bench(where)
+    data, _ = b.reset()
+    b.selected = b.props[1]
+    frame = room_manipulation.replay([b.frame(data, 0, 1, "x", 0.)], where, where.area)[0]
+    for drawn, o in zip(frame["objects"], where.area.objects, strict=True):
+        assert drawn["name"] == o.name and np.allclose(drawn["pos"][:2], o.xy, atol=.002)
+        assert drawn["pos"][2] == pytest.approx(where.area.height + o.half_height, abs=.002)
+    assert frame["selected_object"] == where.area.objects[1].name

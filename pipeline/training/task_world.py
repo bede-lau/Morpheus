@@ -23,7 +23,7 @@ from .semantic_perception import LABEL, SelectionError, SemanticTracker, discove
 from .sensor_integrity import integrity_reason
 from .task_grader import TaskGrader
 from .task_sequence import NEVER_RESUMED, REASONS, Fault, Outcome, Seen
-from .vision_camera import HeadCamera, mount
+from .vision_camera import HeadCamera, merge_backdrops, mount
 from .vision_perception import WORK_VOLUMES, Estimate
 from .vision_policy import Blind
 from .vision_verifier import CameraRun
@@ -34,6 +34,7 @@ UNDER = (.20,.05)           # the same, for a surface that something stands on: 
 SAME_SURFACE = .85         # overlap both ways before a fresh surface replaces a watched one. A stack is seen as one surface
 SAME_VIEW = .90             # likeness to the remembered picture that a restart asks for on top of that
 KEEP_POINTS = 400
+REPLAY_GAP = .2             # s between the frames of a replay
 PARK_HEIGHT = .30
 _STATE = mj.mjtState.mjSTATE_INTEGRATION
 
@@ -81,11 +82,12 @@ class _Blank:
 
 
 class SimulatedWorld:
-    def __init__(self, items, *, station="kitchen", room=None, hook=None, disturb=None, check=None, memory=None, progress=None):
+    def __init__(self, items, *, station="kitchen", room=None, hook=None, disturb=None, check=None, memory=None, progress=None, record=False):
         self.items,self.info = items,place_of(dict(station=station))
         measured = self.info if hasattr(self.info,"add_to") else None       # a room that somebody measured (issue 34)
         self.measured = dict(room=measured) if measured else {}
         self.room = room or (measured.room if measured else dict(id=station,revision="built-in-1"))
+        self.frames,self.recording,self.backdrops = [],record,[]       # for a replay, and where the pictures came from
         self.hook,self.disturb,self.stop_check,self.progress = hook,disturb,check,progress
         self.memory = memory or {}          # from a saved task: name -> grasp and picture
         self.pose = None if self.info.camera is None else mount(*self.info.camera)
@@ -132,7 +134,18 @@ class SimulatedWorld:
                 self.disturb(self.bench,self.data,"wait")
             mj.mj_step(self.bench.model,self.data)
             self.step += 1
+            self._keep("wait")
         mj.mj_forward(self.bench.model,self.data)
+
+    def _keep(self, phase):
+        """A frame for the replay, a few times a second."""
+        now = float(self.data.time)
+        if self.recording and (not self.frames or now-self.frames[-1]["time"]>=REPLAY_GAP):
+            self.frames.append(self.bench.frame(self.data,self.step,max(self.step,1),phase,now))
+
+    def backdrop(self):
+        """What stood behind the objects in every picture that the robot used."""
+        return merge_backdrops([*self.backdrops,self.sensor.backdrop_provenance()])
 
     def hand_empty(self):
         """Closed fingers that stopped short of where they were sent have something between them."""
@@ -336,6 +349,7 @@ class SimulatedWorld:
 
     def _each(self, bench, data, phase):
         self.grader.tick(data)
+        self._keep(phase)
         if self.disturb is not None:
             self.disturb(bench,data,phase)
 
@@ -362,6 +376,7 @@ class SimulatedWorld:
             stop = Stop(str(exc),"target_lost")
         except Blind as exc:
             stop = Stop(str(exc),"blind")
+        self.backdrops.append(camera.backdrop_provenance())
         commands = self.commands-before
         ok,code,evidence = self.grader.grade(step,self.data)
         self.attempts.append(dict(step=step.id,stop=stop and stop.code,verdict=code,ok=ok,commands=commands,evidence=evidence,
@@ -428,6 +443,7 @@ class SimulatedWorld:
             return Outcome(False,"blind",str(exc),self.commands-before)
         except Cancelled:
             return Outcome(False,"cancelled","Stopped by you.",self.commands-before)
+        self.backdrops.append(camera.backdrop_provenance())
         around = self.grader.disturbed(park=True)
         used = self.commands-before
         if around["touched"] or around["motion"]>=.015:

@@ -244,21 +244,32 @@ def _actions(place):
 
 
 def require(place, text):
-    """Refuse a request that this room cannot serve, with the reason a person can act on. The camera decides everything else."""
-    said = " " + " ".join(text.lower().strip().removesuffix(".").split()) + " "
-    names = sorted((r["target"] for r in place.actions() if r["action"] == "lift"), key=len, reverse=True)
-    name = next((n for n in names if f" {n} " in said), None)
-    if name is None:
-        return                  # described in other words; the camera looks for it and may refuse
-    lift = next(r for r in place.actions() if r["action"] == "lift" and r["target"] == name)
-    if not lift["ready"]:
-        raise ValueError(lift["reason"])
-    from .vision_manipulation import parse
-    side = (parse(text) or (None, None))[1]
-    if side is not None:
-        move = next(r for r in place.actions() if r["action"] == "move" and r["target"] == name and r["side"] == side)
-        if not move["ready"]:
-            raise ValueError(move["reason"])
+    """Refuse a request that this room cannot serve, with a reason a person can act on. The camera decides everything else."""
+    from . import task_plan
+    try:
+        steps = task_plan.parse(text).steps
+    except task_plan.Unresolved:
+        return
+    rows = place.actions()
+    names = {r["target"] for r in rows}
+
+    def known(said):
+        """The label that a description ends with, as in “the blue mug”. None if it is described in other words."""
+        return next((n for n in sorted(names, key=len, reverse=True) if said and (said == n or said.endswith(" " + n))), None)
+
+    for step in steps:
+        target, to = known(step.target), step.to
+        if target is None:
+            continue
+        lift = next(r for r in rows if r["action"] == "lift" and r["target"] == target)
+        if not lift["ready"]:
+            raise ValueError(lift["reason"])
+        if to is None or len(steps) > 1:            # later steps start from places that are not known yet
+            continue
+        row = next((r for r in rows if r["target"] == target and (r["action"] == "move" and to.relation == "direction" and r["side"] == to.side
+                                                                 or r["action"] == to.relation and r.get("reference") == known(to.reference))), None)
+        if row is not None and not row["ready"]:
+            raise ValueError(row["reason"])
 
 
 def named_door(record, text):

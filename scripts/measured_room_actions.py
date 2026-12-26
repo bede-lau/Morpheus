@@ -21,13 +21,11 @@ from pipeline.training import room_manipulation, scan_room  # noqa: E402
 
 FIXTURES = ROOT / "tests/fixtures/rooms"
 # label, model, size in metres, solid shape, weight, place on the surface in room metres, turn
+MUG, CUP = ("kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21), ("kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16)
+BOARD, BOOK = ("morpheus_chopping_board", (.17, .27, .0184), "box", .34), ("morpheus_book", (.16, .22, .0324), "box", .45)
 THINGS = {
-    "galley": [("cup", "kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16, (-.17, .90), 0.),
-               ("mug", "kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21, (.13, .90), .3),
-               ("plate", "dishware_plastic_bigPlate_a01", (.172, .177, .014), "box", .20, (-.02, .86), 0.)],
-    "reading-room": [("mug", "kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21, (.05, -.17), 0.),
-                     ("bowl", "kitchenware_bowl_b01", (.084, .084, .046), "cylinder", .12, (.06, .19), 0.),
-                     ("plate", "dishware_plastic_bigPlate_a01", (.172, .177, .014), "box", .20, (.10, .01), 0.)],
+    "galley": [("mug", *MUG, (.16, .88), .3), ("chopping board", *BOARD, (-.14, .93), math.pi / 2)],
+    "reading-room": [("cup", *CUP, (.05, -.20), 0.), ("book", *BOOK, (.04, .12), 0.)],
 }
 DOORS = {
     "galley": dict(id="fridge-door", label="fridge door", collider="fridge", hinge="right",

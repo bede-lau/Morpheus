@@ -12,7 +12,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, scan_room, kitchen_manipulation as manipulation
-from . import local_props, room_manipulation, semantic_lift, semantic_scene, vision_manipulation
+from . import local_props, room_manipulation, semantic_lift, semantic_scene, task_service, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
@@ -154,6 +154,9 @@ class DiscoveryJobs:
     def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
                controller="search", station=None, room_digest=None):
         record = None
+        if controller=="steps" and not is_room(room):
+            return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
+                                      prop_revision=prop_revision,station=station)
         if is_room(room):
             if props is not None or variation is not None or layout is not None or station is not None:
                 raise ValueError("Those options belong to the demo kitchen.")
@@ -169,6 +172,9 @@ class DiscoveryJobs:
         if record:
             # In your own room the words decide how it is learned: push, pick up and move, or open a door.
             workplace,controller = self._room_task(record,scene,text)
+            if controller=="steps":
+                return self._launch_steps(room,text,seed=seed,variation=None,layout=None,props=None,prop_revision=None,station=None,
+                                          record=record,scene=scene,place=workplace[0])
         seed = manipulation._seed(seed)
         if controller not in CONTROLLERS and not (record and controller=="door"):
             raise ValueError("Controller must be search or vision.")
@@ -217,8 +223,7 @@ class DiscoveryJobs:
                                  best=None,segments=None),
                    frames=[],revalidation=dict(passed=0,total=3,as_is=0,replanned=0),paused=False)
         if record:
-            run["room_revision"] = dict({k:record[k] for k in ("id","name","revision","digest")},cell=list(scene.cell),
-                                        surface=list(scene.surface),height=scene.height)
+            run["room_revision"] = self._pinned(record,scene)
         run.update(observation=dict(mode="camera",camera=calibration()),
                    camera=dict(frames=[],stride=8,stored=0),
                    perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}))
@@ -236,17 +241,44 @@ class DiscoveryJobs:
             run["props"] = list(props)
         if prop_revision is not None:
             run["prop_revision"] = prop_revision
+        return self._begin(run,seed,scene if record else None,workplace and workplace[0])
+
+    def _launch_steps(self, room, text, *, seed, variation, layout, props, prop_revision, station,
+                      record=None, scene=None, place=None):
+        if record is None and room!="kitchen" or variation is not None:
+            raise ValueError("Several steps in a row work only at the kitchen counter and the workshop bench. Choose Kitchen.")
+        if props is not None:
+            props = semantic_scene.validate_categories(props)
+        semantic_scene.validate_revision(props,prop_revision)
+        if layout is not None and layout not in semantic_lift.LAYOUTS:
+            raise ValueError("Layout must be a supported language-lift layout.")
+        seed = manipulation._seed(seed)
+        steps = task_service.new_run(text,seed=seed,layout=layout,props=props,prop_revision=prop_revision,station=station)
+        if self.active:
+            raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
+        run = dict(id=secrets.token_hex(12),room=room,task=text,status="refine",frames=[],paused=False,
+                   observation=dict(mode="camera",camera=calibration()),camera=dict(frames=[],stride=8,stored=0),
+                   perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}),**steps)
+        if record is not None:
+            run.update(layout="room",station="room",room_revision=self._pinned(record,scene))
+        return self._begin(run,seed,scene,place)
+
+    @staticmethod
+    def _pinned(record, scene):
+        return dict({k:record[k] for k in ("id","name","revision","digest")},cell=list(scene.cell),surface=list(scene.surface),height=scene.height)
+
+    def _begin(self, run, seed, scene, place=None):
         self.cancel.clear()
         with self.lock:
             self.paused_at = None
             self.paused_for = 0.
             self.current = run
             self.current_images = {}
-        self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed,scene if record else None,workplace and workplace[0]))
+        self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed,scene,place))
         return {"id":run["id"],"status":"refine"}
 
     def _room_task(self, record, scene, text):
-        """What the hand would work on, and how: (place, "vision"), ((door, task), "door"), or (None, "search") for a push."""
+        """What the hand would work on, and how: ((door, task), "door"), ((place, None), "vision" or "steps"), or (None, "search") for a push."""
         text = text if isinstance(text,str) else ""
         found = room_manipulation.named_door(record,text)
         if found is not None:
@@ -256,11 +288,12 @@ class DiscoveryJobs:
             parse_request(scene,text)       # an exact distance is a push
             return None,"search"
         except ValueError:
-            if vision_manipulation.parse(text) is None:
+            single = vision_manipulation.parse(text) is not None
+            if not single and not task_service.preview(text)["steps"]:
                 return None,"search"
         place = room_manipulation.workplace(record,area=scene)
         room_manipulation.require(place,text)
-        return (place,None),"vision"
+        return (place,None),"vision" if single else "steps"
 
     def _room_library(self, run, name):
         """Skills learned in one version of a room are kept apart: they are not valid in another."""
@@ -325,7 +358,7 @@ class DiscoveryJobs:
             with self.lock:
                 return (time.monotonic() if self.paused_at is None else self.paused_at)-self.paused_for
 
-        limit = 28. if run["kind"]!="semantic-lift" else VISION_SECONDS if run["controller"]=="vision" else 65.
+        limit = task_service.SECONDS if run["kind"]=="steps" else 28. if run["kind"]!="semantic-lift" else VISION_SECONDS if run["controller"]=="vision" else 65.
         deadline = active_clock()+limit
         library = self.storage / "camera-skills.json"
 
@@ -337,6 +370,10 @@ class DiscoveryJobs:
         def set_progress(progress):
             with self.lock:
                 run["progress"] = progress
+
+        def publish(**changes):
+            with self.lock:
+                run.update(changes)
 
         result = dict(status="failed",frames=[],error="No validated program was found.")
         if run["room"]=="kitchen":
@@ -350,6 +387,10 @@ class DiscoveryJobs:
                 else:
                     self._semantic(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
                                    control_counter=control_counter)
+            elif run["kind"]=="steps":
+                task_service.execute(run,result,storage=self.storage,check=check,publish=publish,place=place,
+                                     library=None if place is None else self._room_library(run,task_service.LIBRARY_NAME),
+                                     stale=lambda:self._room_changed(run))
             elif run["kind"]=="manipulation":
                 self._manipulation(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
                                    place=None if place is None else (place,run["door_task"]))
@@ -585,6 +626,7 @@ def public_room(room, rooms=None, digest=None):
         result["language_examples"] = ["Pick up the avocado","Pick up the water bottle"]
         result["language_layouts"] = list(semantic_lift.LAYOUTS)
         result["controllers"] = list(CONTROLLERS)
+        result["step_examples"] = list(task_service.EXAMPLES)
         result["stations"] = list(STATIONS)
         result["policy_examples"] = ["Move the avocado to the left"]
         result["prop_catalogue"] = semantic_scene.catalogue()
@@ -623,13 +665,13 @@ def register_discovery(service, prefix, discovery, creation, busy):
             if busy():
                 raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
             if props and (len(props)>3 or any(name.startswith("local-") for name in props)):
-                if data["room"]!="kitchen" or not (
+                if data["room"]!="kitchen" or data.get("controller")!="steps" and not (
                         vision_manipulation.parse if data.get("controller")=="vision" else semantic_lift.parse)(data["task"]):
                     raise ValueError("Custom props require a language-selected kitchen lift.")
                 await asyncio.to_thread(semantic_scene.scene,manipulation._seed(data.get("seed",0)),
                                         categories=props,layout=data.get("layout") or "tabletop",**options)
             pinned = {}
-            if is_room(data["room"]) or "room_digest" in data:
+            if data.get("controller")!="steps" and (is_room(data["room"]) or "room_digest" in data):
                 if not is_room(data["room"]) or not isinstance(data.get("room_digest"),str):
                     raise ValueError("Say which version of your room to use.")
                 pinned["room_digest"] = data["room_digest"]
@@ -643,6 +685,12 @@ def register_discovery(service, prefix, discovery, creation, busy):
                                    layout=data.get("layout"),props=props,
                                    controller=data.get("controller","search"),station=data.get("station"),**options,**pinned)
         return web.json_response(run,status=202)
+
+    async def steps(req):
+        data = await req.json()
+        if not isinstance(data,dict) or set(data)!={"task"} or not isinstance(data["task"],str) or len(data["task"])>500:
+            raise ValueError("Expected a task.")
+        return web.json_response(task_service.preview(data["task"]))
 
     async def preview(req):
         data = await req.json()
@@ -721,6 +769,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
     path = prefix+"/discovery"
     service.router.add_post(path,create)
     service.router.add_post(path+"/preview",preview)
+    service.router.add_post(path+"/steps",steps)
     service.router.add_get(path+"/examples",examples)
     service.router.add_get(path+"/props/{name}",prop)
     service.router.add_get(path+"/{id}",read)

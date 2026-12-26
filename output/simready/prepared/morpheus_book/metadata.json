@@ -1,0 +1,25 @@
+{
+  "id": "morpheus_book",
+  "category": "book",
+  "name": "red book",
+  "sourceUrl": "scripts/make-room-models.py",
+  "license": "CC0-1.0",
+  "attribution": "Morpheus",
+  "revision": "1",
+  "meshCount": 1,
+  "triangles": 288,
+  "units": "m",
+  "upAxis": "Z",
+  "sourceMetersPerUnit": 1.0,
+  "sourceUpAxis": "Z",
+  "sourceCenterMeters": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "dimensions": [
+    0.16,
+    0.22,
+    0.0324
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "morpheus_chopping_board",
+  "category": "chopping board",
+  "name": "wooden chopping board",
+  "sourceUrl": "scripts/make-room-models.py",
+  "license": "CC0-1.0",
+  "attribution": "Morpheus",
+  "revision": "1",
+  "meshCount": 1,
+  "triangles": 96,
+  "units": "m",
+  "upAxis": "Z",
+  "sourceMetersPerUnit": 1.0,
+  "sourceUpAxis": "Z",
+  "sourceCenterMeters": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "dimensions": [
+    0.17,
+    0.27,
+    0.0184
+  ]
+}
