@@ -1,7 +1,14 @@
 """Properties of the grasp trainer that need no trained weights."""
+from contextlib import redirect_stdout
 from dataclasses import replace
+import io
+import json
 import math
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -38,8 +45,8 @@ class RobotTests(unittest.TestCase):
         np.testing.assert_allclose(b[:,3],a[:,3],atol=1e-9)
         # Offset from the cell edges, where rounding could go either way.
         grasps = np.array([[.0013,.0017,.0231,.2],[-.0121,.0073,.0312,1.1]])
-        for x,y in zip(grasp_model.features(block(),grasps),
-                       grasp_model.features(block(k),grasps*(k,k,k,1.),grasp_model.unit(small))):
+        for x,y in zip(grasp_model.features(block(),grasps,self.reach),
+                       grasp_model.features(block(k),grasps*(k,k,k,1.),small)):
             np.testing.assert_allclose(x,y,atol=1e-4)
 
     def test_training_takes_its_hand_from_the_robot(self):
@@ -57,13 +64,173 @@ class RobotTests(unittest.TestCase):
         T.examples(seed,narrow)
         self.assertEqual(max(s.jaw for s in issued),.050)
         self.assertLess(max(s.tool[0] for s in issued),.62+.02)
-        largest = lambda robot: max(max(p["size"])*i["scale"] for i in T.scene(seed,0.,robot) for p in i["parts"])
+        largest = lambda robot: max(max(p["size"])*i["scale"] for i in T.scene(seed,robot) for p in i["parts"])
         self.assertAlmostEqual(largest(narrow),.8*largest(base),places=6)
         self.assertNotEqual(T.recipe(narrow),T.recipe(base))
 
     def test_weights_are_kept_apart_by_hand(self):
         self.assertEqual(grasp_model.path(G1),grasp_model.path())
         self.assertNotEqual(grasp_model.path(replace(G1,name="other")),grasp_model.path(G1))
+
+
+def surface(width, length, height, yaw=0.):
+    """Top and near side of a box at (.6, 0), as a head camera sees it."""
+    grid = lambda x,y,z: np.stack(np.meshgrid(x,y,z),axis=-1).reshape(-1,3)
+    a,b = np.linspace(-width/2,width/2,40),np.linspace(-length/2,length/2,50)
+    points = np.concatenate((grid(a,b,(height,)),grid((-width/2,),b,np.linspace(.003,height,14))))
+    c,s = math.cos(yaw),math.sin(yaw)
+    points[:,:2] = points[:,:2]@np.array(((c,s),(-s,c)))+(.6,0.)
+    return Target(points-(0,0,.178),-.178,(.6,0.,-.15),np.empty((0,3)),np.empty((0,3)))
+
+
+class CandidateTests(unittest.TestCase):
+    def fitting(self, target):
+        """Candidates whose open fingers and palm come down beside the object, not onto it."""
+        rows = grasp_model.candidates(target,G1)
+        keep = []
+        for row in rows:
+            p = grasp_model.frame(target.points,row)
+            keep.append(not any(np.any(np.all(np.abs(p[:,:2]-c[:2])<h[:2],axis=1)&(p[:,2]>c[2]-h[2])) for c,h in G1.boxes))
+        return rows[np.array(keep,bool)] if len(rows) else rows
+
+    def test_a_wide_box_at_any_angle_gets_grasps_that_fit_around_it(self):
+        """The old fixed offsets left at most a few for an 85 mm box, and none that a small error would not spoil."""
+        for yaw in np.arange(0.,math.pi/2,.13):
+            with self.subTest(yaw=round(float(yaw),2)):
+                target = surface(.085,.14,.075,yaw)
+                rows = self.fitting(target)
+                self.assertGreater(len(rows),20)
+                inside = grasp_model.features(target,rows,G1)[1][:,2:4].min(axis=1)/10
+                self.assertGreater(inside.max(),.006)       # room left on the tighter side, in meters
+
+    def test_what_cannot_fit_gets_no_grasp(self):
+        self.assertEqual(len(grasp_model.candidates(surface(.13,.13,.12),G1)),0)
+
+    def test_the_hand_may_grip_the_narrow_part_above_a_wide_base(self):
+        base,neck = surface(.13,.13,.03),surface(.05,.05,.10)
+        target = replace(base,points=np.concatenate((base.points,neck.points[neck.points[:,2]>-.178+.03])))
+        rows = grasp_model.candidates(target,G1)
+        self.assertGreater(len(rows),0)
+        self.assertGreater(rows[:,2].min()-.014,-.178+.028)
+
+
+class VariationTests(unittest.TestCase):
+    def test_training_varies_the_grip_the_weight_and_the_balance(self):
+        """MuJoCo uses the larger friction of two surfaces, so changing only the objects never weakened a grip."""
+        robot = T.g1()
+        items = T.scene(T.SEEDS+7,robot)
+        grips,centres = set(),set()
+        for seed in range(6):
+            bench = robot.bench(items)
+            before = bench.model.body_ipos[bench.props[0]].copy()
+            T.vary(bench,items,np.random.default_rng(seed))
+            pad = bench.model.geom_friction[bench.jaws[0],0]
+            self.assertTrue(.9<=pad<=1.6)
+            grips.add(round(float(pad),3))
+            centres.add(tuple(np.round(bench.model.body_ipos[bench.props[0]]-before,5)))
+        self.assertEqual((len(grips),len(centres)),(6,6))
+        kinds,widths = set(),[]
+        for seed in range(300):
+            kind,parts = T.shape(np.random.default_rng(seed))
+            kinds.add(kind)
+            if kind=="box":
+                widths.append(2000*min(parts[0]["size"][:2]))
+        self.assertEqual(kinds,set(T.SHAPES))
+        self.assertLess(min(widths),35)
+        self.assertGreater(max(widths),104)
+
+    def test_held_out_families_and_stations_never_reach_training(self):
+        split = json.loads((Path(__file__).resolve().parents[1]/"scripts/grasp-split.json").read_text())
+        self.assertFalse(set(split["held_out"]["families"])&(set(T.SHAPES)|set(split["development"]["families"])))
+        self.assertNotIn("gallery",split["development"]["stations"])
+        low,high = (int(v) for v in split["training"]["scene_seeds"].split(" to "))
+        self.assertTrue(low==T.SEEDS<high<split["held_out"]["first_seed"])
+        self.assertLess(split["development"]["first_seed"]+100_000,low)
+
+
+class HoldTests(unittest.TestCase):
+    def outcome(self, size, *, friction=1.6, height=.5):
+        from pipeline.training.semantic_scene import _piece
+
+        robot = T.g1()
+        a,b,h = size
+        item = dict(category="shape",kind="box",xy=(1.15,.86),yaw=0.,scale=1.,mass=.15,friction=.1,rgba=(.5,.5,.5,1.),
+                    parts=[_piece("box",(a,b,h),(0,0,h))])
+        bench = robot.bench([item])
+        bench.model.geom_friction[list(bench.jaws),0] = friction
+        x,y,z = robot.to_base((1.15,.86,.67+max(.017,2*h*height)))
+        return T.rollout(bench,(x+.011,y,z,0.),0,np.random.default_rng(3),robot)
+
+    def test_a_label_means_a_lasting_hold_and_not_only_a_short_lift(self):
+        self.assertEqual(self.outcome((.03,.03,.04)),(True,True,False))
+        # The same grasp on slippery pads leaves the counter but does not last through the pushes.
+        weak = [self.outcome((.03,.03,.04),friction=f) for f in (.05,.08,.12)]
+        self.assertFalse(any(lasting for lasting,_,_ in weak))
+
+
+class BudgetTests(unittest.TestCase):
+    """The rollout budget is exact, and a stopped run carries on instead of starting again."""
+    def part(self, first):
+        rng = np.random.default_rng(first)
+        n = int(rng.integers(5,20))
+        return [rng.integers(-9,9,(n,*grasp_model.SHAPE)).astype(np.int8),rng.random((n,grasp_model.SCALARS)).astype(np.float32),
+                rng.random((n,3))<.5,np.full(n,"box"),np.arange(n)+first*10]
+
+    def test_exact_budget_and_resume(self):
+        calls = []
+
+        class Pool:
+            def __init__(self, *args, **kwargs): pass
+            def shutdown(self, **kwargs): pass
+            def submit(pool, function, first):
+                calls.append(first)
+                return SimpleNamespace(result=lambda: self.part(first))
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(T,"ProcessPoolExecutor",Pool), redirect_stdout(io.StringIO()):
+            folder = Path(folder)/"data"
+            whole,made = T.generate(folder,100,2,T.SEEDS)
+            self.assertEqual((len(whole[2]),made["rollouts"]),(100,100))
+            files = sorted(folder.glob("0*.npz"))
+            kept = files[1].stat().st_mtime_ns
+            files[-1].unlink()
+            calls.clear()
+            again,second = T.generate(folder,100,2,T.SEEDS)
+            self.assertEqual(files[1].stat().st_mtime_ns,kept)
+            self.assertGreaterEqual(min(calls),T.SEEDS+(len(files)-1)*T.PART)
+            self.assertEqual(second["data_digest"],made["data_digest"])
+            for a,b in zip(whole,again):
+                np.testing.assert_array_equal(a,b)
+            with mock.patch.object(T,"recipe",return_value="another recipe"), self.assertRaises(SystemExit):
+                T.generate(folder,100,2,T.SEEDS)
+
+
+class DeterminismTests(unittest.TestCase):
+    def test_a_small_training_run_repeats_exactly_and_learns(self):
+        """Six real scenes, simulated and trained on twice."""
+        def once():
+            rows = [r for r in map(T.examples,range(T.SEEDS+300,T.SEEDS+306)) if r is not None]
+            data = [np.concatenate(c) for c in zip(*rows)]
+            data[4] = np.arange(len(data[4]))*10        # one scene each, so that both halves of the split have some
+            with redirect_stdout(io.StringIO()):
+                return data,*T.fit(data,members=1,epochs=12,device="cpu")
+
+        (data,states,report),(again,repeated,_) = once(),once()
+        self.assertEqual(T._digest(data),T._digest(again))
+        for name,value in states[0].items():
+            np.testing.assert_array_equal(value.numpy(),repeated[0][name].numpy(),err_msg=name)
+        lasting = data[2][:,0]
+        self.assertTrue(.02<lasting.mean()<.98)
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder)/"small.pt"
+            grasp_model.save(states,report,file,G1)
+            model = grasp_model.load(file)
+            self.assertEqual(len(model.digest),64)
+            maps,scalars = model.torch.from_numpy(data[0]).float()*T.STEP,model.torch.from_numpy(data[1])
+            with model.torch.inference_mode():
+                p = model.members[0](maps,scalars)[:,0].numpy()
+            self.assertGreater(p[lasting].mean(),p[~lasting].mean()+.5)
+            with self.assertRaises(grasp_model.ModelMissing):
+                grasp_model.load(file,replace(G1,name="other hand"))
 
 
 if __name__=="__main__":

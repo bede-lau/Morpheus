@@ -16,17 +16,20 @@ CELL = .008
 ALONG = np.arange(-.104,.056-1e-9,CELL)
 ACROSS = np.arange(-.112,.112-1e-9,CELL)
 SHAPE = (4,len(ALONG),len(ACROSS))
-YAWS = tuple(math.remainder(i*math.pi/6,2*math.pi) for i in range(12))
+YAWS = tuple(math.remainder(i*math.pi/12,2*math.pi) for i in range(24))
+RISES = (.2,.35,.5,.65,.8)      # grip heights as shares of the object's visible height
 FAR = -.12
 OPENING = .104          # the jaw these lengths were chosen for; another hand scales them by its own opening
-VERSION = 1
+VERSION = 2
+SCALARS = 7
+OUTPUTS = 2             # holds through a long disturbed carry, survives a short lift
 ROOT = Path(__file__).resolve().parents[2]/".morpheus/assets/manipulation"
 
 
 def path(rig=None):
-    """Weights belong to one hand. The G1 keeps the file name it had before there were others."""
+    """Weights belong to one hand. The G1's file can be chosen by environment variable."""
     if rig is None or rig.name=="g1-supported-hand":
-        return Path(os.environ.get("MORPHEUS_GRASP_MODEL",ROOT/"grasp-v1.pt"))
+        return Path(os.environ.get("MORPHEUS_GRASP_MODEL",ROOT/"grasp-v2.pt"))
     return ROOT/f"grasp-{rig.name}.pt"
 
 
@@ -43,25 +46,63 @@ def frame(points, grasp):
     return np.stack((c*d[:,0]+s*d[:,1],-s*d[:,0]+c*d[:,1],d[:,2]),axis=1)
 
 
+def _faces(xy):
+    """Direction of a side of the smallest rectangle around the visible outline, within a quarter turn."""
+    turn = np.arange(0.,math.pi/2,math.pi/90)
+    c,s = np.cos(turn),np.sin(turn)
+    a,b = xy@np.stack((c,s)),xy@np.stack((-s,c))
+    return float(turn[np.argmin(np.ptp(a,axis=0)*np.ptp(b,axis=0))])
+
+
 def candidates(target, rig):
-    """Rows of x, y, z, yaw. Offsets extend past the silhouette because the far side is unseen."""
-    points,k = target.points,unit(rig)
-    top = float(np.quantile(points[:,2],.97))
-    height = top-target.support
-    if len(points)<24 or height<.012*k:
+    """Rows of x, y, z, yaw that let the open hand come down around the visible surface.
+
+    For each wrist angle and height the hand is centred on what lies between the fingers there, at several depths of
+    entry. Whatever is above the lower edge of the fingers must fit the opening. Parts below that edge may be wider.
+    """
+    k = unit(rig)
+    points = target.points[::max(1,len(target.points)//1500)]
+    if len(target.points)<24:
         return np.empty((0,4))
-    lower,upper = np.quantile(points[:,:2],(.03,.97),axis=0)
-    center = (lower+upper)/2
-    levels = {round(max(target.support+.017*k,min(top-.004*k,target.support+f*height)),4) for f in (.33,.5,.68)}
+    top = float(np.quantile(target.points[:,2],.97))
+    height = top-target.support
+    if height<.012*k:
+        return np.empty((0,4))
+    (palm,palm_half),(pad,half) = rig.boxes[0],rig.boxes[1]
+    face,back,tip = palm[0]+palm_half[0],pad[0]-half[0],pad[0]+half[0]
+    levels = []
+    for f in RISES:
+        z = max(target.support+.017*k,min(top-.004*k,target.support+f*height))
+        if not levels or z-levels[-1]>.003*k:
+            levels.append(z)
+    first = _faces(points[:,:2])
+    yaws = [*YAWS,*(math.remainder(first+i*math.pi/2,2*math.pi) for i in range(4))]
     rows = []
-    for yaw in YAWS:
-        along = np.array((math.cos(yaw),math.sin(yaw)))
-        across = np.array((-along[1],along[0]))
-        for u in (-.002,.011,.024):
-            for v in (-.014,0.,.014):
-                xy = center+k*u*along+k*v*across
-                rows.extend((*xy,z,yaw) for z in levels)
-    rows = np.array(rows)
+    for yaw in yaws:
+        c,s = math.cos(yaw),math.sin(yaw)
+        along,across = points[:,0]*c+points[:,1]*s,points[:,1]*c-points[:,0]*s
+        for z in levels:
+            above = points[:,2]>z+pad[2]-half[2]
+            if above.sum()<6:
+                continue
+            a,b = along[above],across[above]
+            near,far = np.quantile(a,(.01,.99))
+            deepest = min(near-face-.006*k,(near+far)/2-pad[0]+.013*k)
+            for step in range(4):
+                u = deepest-.014*k*step
+                if u+tip<near+.012*k:
+                    break
+                between = b[(a>u+back-.003*k)&(a<u+tip+.003*k)]
+                if len(between)<3:
+                    continue
+                low,high = between.min(),between.max()
+                slack = (rig.opening-(high-low))/2-.002*k
+                if slack<0:
+                    continue
+                shift = min(.010*k,slack)
+                for v in ((low+high)/2+d for d in ((0.,-shift,shift) if shift>.003*k else (0.,))):
+                    rows.append((u*c-v*s,u*s+v*c,z,yaw))
+    rows = np.array(rows).reshape(-1,4)
     return rows[np.all((rows[:,:3]>=rig.low)&(rows[:,:3]<=rig.high),axis=1)]
 
 
@@ -143,19 +184,37 @@ def _maps(points, grasp, *, lowest, unit=1.):
     return grid,bottom
 
 
-def features(target, grasps, unit=1.):
-    """Channels: target top, target bottom, target seen, clutter top, plus two heights, all relative to the hand's size."""
+def features(target, grasps, rig):
+    """Height maps of the target's top and bottom, where it was seen, and its surroundings, plus the fit in the hand.
+
+    The maps have 8 mm cells, too coarse to tell a snug fit from a collision, so the gaps are also given as numbers.
+    Every length is relative to the hand's size.
+    """
+    k = unit(rig)
     maps = np.zeros((len(grasps),*SHAPE),np.float32)
-    scalars = np.zeros((len(grasps),2),np.float32)
+    scalars = np.zeros((len(grasps),SCALARS),np.float32)
     top = float(np.quantile(target.points[:,2],.97))
-    points = target.points[::max(1,len(target.points)//4000)]
-    clutter = target.clutter[::max(1,len(target.clutter)//4000)]
+    points = target.points[::max(1,len(target.points)//2500)]
+    clutter = target.clutter
+    if len(clutter) and len(grasps):
+        # Only what some hand could reach matters.
+        reach = np.linalg.norm(clutter[:,:2]-np.median(points[:,:2],axis=0),axis=1)<.30*k
+        clutter = clutter[reach]
+        clutter = clutter[::max(1,len(clutter)//2500)]
+    pad,half = rig.boxes[1]
+    back,tip,edge = pad[0]-half[0],pad[0]+half[0],rig.boxes[0][0][0]+rig.boxes[0][1][0]
     for i,g in enumerate(grasps):
-        high,low = _maps(points,g,lowest=True,unit=unit)
-        other,_ = _maps(clutter,g,lowest=False,unit=unit)
+        high,low = _maps(points,g,lowest=True,unit=k)
+        other,_ = _maps(clutter,g,lowest=False,unit=k)
         seen = high>FAR
         maps[i] = high*10,np.where(seen,low,FAR)*10,seen,other*10
-        scalars[i] = (g[2]-target.support)*10/unit,(top-target.support)*10/unit
+        p = frame(points,g)
+        above = p[p[:,2]>pad[2]-half[2]]
+        level = above[(above[:,0]>back)&(above[:,0]<tip)&(above[:,2]<pad[2]+half[2]),1]
+        left,right = (rig.opening/2-level.max(),rig.opening/2+level.min()) if len(level) else (rig.opening/2,)*2
+        near = above[:,0].min() if len(above) else tip
+        scalars[i] = (g[2]-target.support)*10/k,(top-target.support)*10/k,left*10/k,right*10/k,(near-edge)*10/k,\
+            (tip-near)*10/k,(top-g[2])/max(top-target.support,1e-3)
     return maps,scalars
 
 
@@ -173,19 +232,19 @@ def network():
             self.body = nn.Sequential(*layers,nn.Flatten())
             with torch.no_grad():
                 size = self.body.eval()(torch.zeros(1,*SHAPE)).shape[1]
-            self.head = nn.Sequential(nn.Linear(size+2,96),nn.ReLU(),nn.Dropout(.2),nn.Linear(96,1))
+            self.head = nn.Sequential(nn.Linear(size+SCALARS,96),nn.ReLU(),nn.Dropout(.2),nn.Linear(96,OUTPUTS))
             self.train()
 
         def forward(self, maps, scalars):
-            return self.head(torch.cat((self.body(maps),scalars),1))[:,0]
+            return self.head(torch.cat((self.body(maps),scalars),1))
 
     return Scorer()
 
 
 class GraspModel:
-    def __init__(self, states, digest, unit=1.):
+    def __init__(self, states, digest, rig):
         import torch
-        self.torch,self.digest,self.unit,self.members = torch,digest,unit,[]
+        self.torch,self.digest,self.rig,self.members = torch,digest,rig,[]
         for state in states:
             net = network()
             net.load_state_dict(state)
@@ -195,12 +254,12 @@ class GraspModel:
         return [net.state_dict() for net in self.members]
 
     def score(self, target, grasps):
-        """Mean lift probability over the ensemble, less one standard deviation."""
+        """Mean probability of a lasting hold over the ensemble, less one standard deviation."""
         if not len(grasps):
             return np.empty(0)
-        maps,scalars = (self.torch.from_numpy(v) for v in features(target,grasps,self.unit))
+        maps,scalars = (self.torch.from_numpy(v) for v in features(target,grasps,self.rig))
         with self.torch.inference_mode():
-            p = self.torch.stack([self.torch.sigmoid(m(maps,scalars)) for m in self.members]).numpy()
+            p = self.torch.stack([self.torch.sigmoid(m(maps,scalars)[:,0]) for m in self.members]).numpy()
         return p.mean(axis=0)-p.std(axis=0)
 
 
@@ -209,27 +268,31 @@ class ModelMissing(RuntimeError):
 
 
 @lru_cache(maxsize=2)
-def _load(filename, stamp):
+def _load(filename, stamp, rig):
     import torch
     data = Path(filename).read_bytes()
     saved = torch.load(filename,map_location="cpu",weights_only=True)
     if saved.get("version")!=VERSION:
         raise ModelMissing("Unsupported grasp model version. Retrain it.")
-    return GraspModel(saved["members"],sha256(data).hexdigest(),saved.get("unit",1.))
+    if saved["rig"]!=rig.name:
+        raise ModelMissing(f"These weights were trained for {saved['rig']}, not {rig.name}.")
+    return GraspModel(saved["members"],sha256(data).hexdigest(),rig)
 
 
 def load(file=None, rig=None):
+    if rig is None:
+        from .policy_rig import G1 as rig
     file = Path(file or path(rig))
     if not file.is_file():
         raise ModelMissing("Missing grasp model. Run python -m pipeline.training.train_grasp first.")
-    return _load(str(file),file.stat().st_mtime_ns)
+    return _load(str(file),file.stat().st_mtime_ns,rig)
 
 
-def save(states, report, file=None, rig=None):
+def save(states, report, file, rig):
     import torch
-    file = Path(file or path(rig))
+    file = Path(file)
     file.parent.mkdir(parents=True,exist_ok=True)
     temp = file.with_suffix(".tmp")
-    torch.save(dict(version=VERSION,members=states,**({} if rig is None else dict(rig=rig.name,unit=unit(rig)))),temp)
+    torch.save(dict(version=VERSION,members=states,rig=rig.name),temp)
     temp.replace(file)
     file.with_suffix(".json").write_text(json.dumps(report,indent=2)+"\n")
