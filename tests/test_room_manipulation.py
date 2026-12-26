@@ -144,3 +144,13 @@ def test_the_robot_stands_in_front_of_a_door_and_it_turns_outwards():
     assert before[2] == pytest.approx(record["doors"][0]["handle"][2] + place.low, abs=1e-6)
     assert data.geom_xpos[handle][0] > before[0] + .1          # towards the robot
     assert room_manipulation.door_actions(record)[0]["ready"]
+
+
+def test_a_model_stands_the_way_the_browser_draws_it():
+    triangles, _ = room_manipulation.model("kitchenware_mug_b01")
+    points = triangles.reshape(-1, 3)
+    assert np.allclose(np.ptp(points, axis=0), 1, atol=1e-6)
+    # Open at the top: far more of its surface is near the bottom than across the top.
+    low = (np.abs(triangles[:, :, 2].mean(1) + .5) < .03) & (np.hypot(*triangles[:, :, :2].mean(1).T) < .15)
+    high = (np.abs(triangles[:, :, 2].mean(1) - .5) < .03) & (np.hypot(*triangles[:, :, :2].mean(1).T) < .15)
+    assert low.any() and not high.any()

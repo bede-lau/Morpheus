@@ -24,10 +24,10 @@ FIXTURES = ROOT / "tests/fixtures/rooms"
 THINGS = {
     "galley": [("cup", "kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16, (-.17, .90), 0.),
                ("mug", "kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21, (.13, .90), .3),
-               ("plate", "dishware_plastic_bigPlate_a01", (.172, .177, .0256), "cylinder", .20, (-.02, .86), 0.)],
+               ("plate", "dishware_plastic_bigPlate_a01", (.172, .177, .014), "box", .20, (-.02, .86), 0.)],
     "reading-room": [("mug", "kitchenware_mug_b01", (.074, .1078, .085), "cylinder", .21, (.05, -.17), 0.),
-                     ("cup", "kitchenware_cup_a01", (.0726, .0726, .113), "cylinder", .16, (.06, .19), 0.),
-                     ("plate", "dishware_plastic_bigPlate_a01", (.172, .177, .0256), "cylinder", .20, (.10, .01), 0.)],
+                     ("bowl", "kitchenware_bowl_b01", (.084, .084, .046), "cylinder", .12, (.06, .19), 0.),
+                     ("plate", "dishware_plastic_bigPlate_a01", (.172, .177, .014), "box", .20, (.10, .01), 0.)],
 }
 DOORS = {
     "galley": dict(id="fridge-door", label="fridge door", collider="fridge", hinge="right",
@@ -115,7 +115,7 @@ def trial(name, action, seed, *, moved, budget=300.):
             place = room_manipulation.door_place(record, door, store.scan(record["source"]["sha256"]))
         except room_manipulation.NoDoor as exc:
             return dict(row, status="refused", code=exc.code, reason=str(exc))
-        skill = kitchen_manipulation.discover(task, seed=seed, place=place, check=check, record=False)
+        skill = kitchen_manipulation.discover(task, seed=seed, place=place, check=check)
         held = kitchen_manipulation.revalidate(skill, seed=seed % 2 ** 32, place=place, check=check) if skill["status"] == "passed" else None
         success = held is not None and held["passed"] == held["total"]
         return dict(row, text="Open the " + door["label"], status="passed" if success else "failed", code=skill.get("failure_code") or (None if success else "held_starts" if held else "no_program"),
@@ -134,7 +134,7 @@ def trial(name, action, seed, *, moved, budget=300.):
                     recognition=(result.get("recognition") or {}).get("status"), seconds=round(time.monotonic() - began, 1))
     from pipeline.training import task_sequence
     from pipeline.training.task_world import SimulatedWorld
-    world = SimulatedWorld(place.variation(seed)["semantic_objects"], station=place, check=check, record=False)
+    world = SimulatedWorld(place.variation(seed)["semantic_objects"], station=place, check=check)
     task = task_sequence.start(chosen["text"], world, Path(tempfile.mkdtemp()) / "task.json")
     final = task.go(check=check)
     truth = world.grader.finished(task.plan, world.data)

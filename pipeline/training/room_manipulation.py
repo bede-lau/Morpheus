@@ -39,6 +39,8 @@ def model(ident):
     if not path.is_file() or path.stat().st_size > 32 * 2 ** 20:
         return None
     triangles, colours = _read_mesh(*_chunks(path.read_bytes()), max_vertices=200_000, max_triangles=120_000, max_texture_side=8192)
+    # The reader turns Y-up files upright. Prepared models already stand along Z, as the browser draws them, so turn them back.
+    triangles = np.stack([triangles[..., 0], triangles[..., 2], -triangles[..., 1]], axis=-1)
     low, high = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
     return ((triangles - (low + high) / 2) / (high - low)).astype(np.float32), colours
 
