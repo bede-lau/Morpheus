@@ -4,7 +4,9 @@ import { Shell } from './ui/shell';
 import { Facts, Fold, Notice, Offline, type Tone } from './ui/kit';
 import { readRecent, saveRecent, type Recent } from './ui/recent';
 import { ReuiSelect } from './reui-dropdown';
-import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, isManipulationTask, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
+import { RoomProblems } from './room-review';
+import { listRooms, type RoomCheck, type RoomSummary } from './rooms';
+import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
 import { discoveryScene } from './discovery-scene';
 import { CameraFeed } from './discovery-camera';
 import './discovery.css';
@@ -13,7 +15,7 @@ const api='/api/training/discovery';
 /** Everyday objects used by “Fill in for me”, after any object the task names. */
 const everyday=['avocado','cup','apple','lemon','sponge','bottle'];
 class ServiceDown extends Error{}
-const titles:Record<Room,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
+const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
 type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
   camera_backdrop?:CameraBackdrop};
 
@@ -39,6 +41,7 @@ export default function Discovery(){
   const [controllers,setControllers]=useState<string[]>([]),[controller,setController]=useState<'search'|'vision'>('search');
   const [stations,setStations]=useState<string[]>([]),[station,setStation]=useState('kitchen');
   const [policyExamples,setPolicyExamples]=useState<string[]>([]);
+  const [mine,setMine]=useState<RoomSummary[]>([]),[own,setOwn]=useState<{check:RoomCheck;current:boolean;room:{id:string;name:string;revision:number;digest:string}}|null>(null),[solid,setSolid]=useState(false);
   const [custom,setCustom]=useState(false),[seed,setSeed]=useState('0'),[attempt,setAttempt]=useState(-1);
   const [preview,setPreview]=useState<(Preview&{key:string})|null>(null),[previewing,setPreviewing]=useState(false);
   const [error,setError]=useState(''),[sceneError,setSceneError]=useState(''),[submitting,setSubmitting]=useState(false);
@@ -65,13 +68,18 @@ export default function Discovery(){
   const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1), index=frameIndex(frames,time);
   const drawScene=showDiscoveryScene(customEnabled||!!run?.props,frames);
 
+  // A run keeps the version of the room it used, so its replay stays true after later edits.
+  const ownRoom=isOwnRoom(room), ranOn=ownRoom&&run?.room===room?run.room_revision?.digest:undefined;
+  const roomName=ownRoom?own?.room.name??run?.room_revision?.name??mine.find(r=>r.id===room)?.name??'Your room':titles[room];
+  useEffect(()=>{listRooms().then(setMine).catch(()=>setMine([]));},[retry]);
   useEffect(()=>{
     const abort=new AbortController();
-    request<{examples:string[];experimental_examples?:string[];language_examples?:string[];language_layouts?:string[];prop_catalogue?:string[];prop_labels?:Record<string,string>;max_props?:number;controllers?:string[];stations?:string[];policy_examples?:string[];scene:Scene}>('/examples?room='+room,{signal:abort.signal})
-      .then(data=>{setExamples(data.examples);setExperimental([...(data.experimental_examples??[]),...(data.language_examples??[])]);setLanguageLayouts(data.language_layouts??[]);setCatalogue(data.prop_catalogue??[]);setPropLabels(data.prop_labels??{});setMaxProps(data.max_props??3);setControllers(data.controllers??[]);setStations(data.stations??[]);setPolicyExamples(data.policy_examples??[]);setLayout(data.scene);setOffline(false);})
+    setOwn(null);
+    request<{check?:RoomCheck;current?:boolean;room?:{id:string;name:string;revision:number;digest:string};examples:string[];experimental_examples?:string[];language_examples?:string[];language_layouts?:string[];prop_catalogue?:string[];prop_labels?:Record<string,string>;max_props?:number;controllers?:string[];stations?:string[];policy_examples?:string[];scene:Scene|null}>('/examples?room='+room+(ranOn?'&digest='+ranOn:''),{signal:abort.signal})
+      .then(data=>{setExamples(data.examples);setExperimental([...(data.experimental_examples??[]),...(data.language_examples??[])]);setLanguageLayouts(data.language_layouts??[]);setCatalogue(data.prop_catalogue??[]);setPropLabels(data.prop_labels??{});setMaxProps(data.max_props??3);setControllers(data.controllers??[]);setStations(data.stations??[]);setPolicyExamples(data.policy_examples??[]);setLayout(data.scene??undefined);setOwn(data.check&&data.room?{check:data.check,room:data.room,current:data.current!==false}:null);setOffline(false);})
       .catch(e=>{if(!abort.signal.aborted){if(e instanceof ServiceDown)setOffline(true);else setError(e.message);}});
     return ()=>abort.abort();
-  },[room,retry]);
+  },[room,retry,ranOn]);
 
   useEffect(()=>{
     if(!id)return;
@@ -111,6 +119,7 @@ export default function Discovery(){
       return ()=>{stage.current=null;renderer.dispose();};
     }catch{setSceneError('WebGL is unavailable. Discovery can still run without the scene.');}
   },[drawScene,layout,counterView]);
+  useEffect(()=>{stage.current?.setSolid(solid);},[drawScene,layout,counterView,solid]);
 
   const goals=run?.goals;
   // First-person record of the same run; null for archives saved before the camera was recorded.
@@ -160,12 +169,12 @@ export default function Discovery(){
 
   async function discover(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if(sceneControlsLocked||!task.trim()||customEnabled&&(!configuration||!readyPreview||!languageTask))return;
+    if(sceneControlsLocked||!task.trim()||ownRoom&&(!own?.check.ready||!own.current)||customEnabled&&(!configuration||!readyPreview||!languageTask))return;
     editTask(task);setSubmitting(true);panel.current?.scrollTo({top:0});
     try{
       const started=await request<{id:string;status:'refine'}>('',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-          room,task,...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
+          room,task,...(ownRoom&&own?{room_digest:own.room.digest}:{}),...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
           ...(languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
         }),
       });
@@ -225,7 +234,7 @@ export default function Discovery(){
     :run.paused?'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':policy?'Running the vision policy':'Exploring controls';
   const tone:Tone=!run||run.status==='refine'?'live':run.status==='passed'?archived?'warn':'ok':'bad';
   const setup=configuration?`${configuration.props.length} chosen objects · ${configuration.layout} · seed ${configuration.seed}`:customEnabled?'Not complete':'';
-  const blocker=!task.trim()?'Type a task or pick an example to start.':customEnabled&&!languageTask?'Ask to pick up one object, for example “Pick up the small metal lantern.” The prompt does not change the scene.'
+  const blocker=ownRoom&&!own?offline?'Start the simulator first.':'Checking your room…':ownRoom&&!own!.check.ready?'Fix the room first. What to do is listed above.':ownRoom&&!own!.current?'The room has changed since this run.':!task.trim()?'Type a task or pick an example to start.':customEnabled&&!languageTask?'Ask to pick up one object, for example “Pick up the small metal lantern.” The prompt does not change the scene.'
     :customEnabled&&!configuration?'Choose every object and a whole-number seed.':customEnabled&&!readyPreview?'Check the robot’s view first, then Discover.':'';
 
   return <Shell section="teach" page="discover" title="Discover skills" next={run?.status==='passed'?{label:'Compare robots',href:'/?view=workspace'}:undefined}>
@@ -272,6 +281,12 @@ export default function Discovery(){
             {(run||live)&&<h2>{live?'What it was asked':'Teach something else'}</h2>}
             <div className="seg" role="group" aria-label="Discovery room">{rooms.map(name=><button key={name} type="button" aria-pressed={name===room}
               disabled={sceneControlsLocked} onClick={()=>switchRoom(name)}>{titles[name]}</button>)}</div>
+            <div className="discover-own"><h3>Your rooms</h3>{mine.length>0&&<ul className="chips" aria-label="Your rooms">{mine.slice(0,6).map(r=><li key={r.id}><button type="button" aria-pressed={r.id===room}
+              disabled={sceneControlsLocked} onClick={()=>switchRoom(r.id as Room)}>{r.name}</button></li>)}</ul>}<a className="hint" href="/?view=builder">{mine.length?'Measure another room':'Measure and add your own room'}</a></div>
+            {ownRoom&&own&&!live&&(!own.current?<Notice tone="warn">This run used version {own.room.revision}. The room has changed since. <a href={discoveryUrl(room)}>Use the newest version</a></Notice>
+              :own.check.ready?<Notice tone="ok">Version {own.room.revision} is measured, checked and ready.</Notice>
+              :<RoomProblems problems={own.check.problems} id={room}/>)}
+            {ownRoom&&own?.check.warnings.length?<Fold title="Good to know about this room" value={String(own.check.warnings.length)}><ul className="room-problems">{own.check.warnings.map(w=><li key={w}>{w}</li>)}</ul></Fold>:null}
             <div className="field">
               <label htmlFor="discovery-task">What should the robot do?</label>
               <textarea id="discovery-task" aria-describedby="discovery-task-help" rows={2} maxLength={500} disabled={live}
@@ -281,7 +296,7 @@ export default function Discovery(){
             {languageTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
             {!languageTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
-              :help?`Objects you can name: ${help.objects}.`:'Loading the room…'}</p>}
+              :help?`Objects you can name: ${help.objects}.`:offline?'Start the simulator to see what the robot can do here.':own&&!own.check.ready?'Suggestions appear when the room is ready.':'Loading the room…'}</p>}
             {languageTask&&controllers.length>1&&<fieldset disabled={sceneControlsLocked}>
               <legend>How should it learn?</legend>
               <div className="seg">
@@ -354,11 +369,11 @@ export default function Discovery(){
                 {customEnabled&&<button type="button" className={'grow'+(readyPreview?'':' primary')} disabled={sceneControlsLocked||!configuration} onClick={()=>void capturePreview()}>
                   {previewing?'Capturing preview…':'Preview robot’s view'}</button>}
                 <button type="submit" form="discovery-form" className={'grow'+(customEnabled&&!readyPreview?'':' primary')} aria-describedby={blocker?'discover-blocker':undefined}
-                  disabled={sceneControlsLocked||!task.trim()||customEnabled&&(!readyPreview||!languageTask)}>Discover</button>
+                  disabled={sceneControlsLocked||!task.trim()||ownRoom&&(!own?.check.ready||!own.current)||customEnabled&&(!readyPreview||!languageTask)}>Discover</button>
               </div></>}
         </div>
       </section>
-      <section className="discover-stage" aria-label={titles[room]+' discovery replay'}>
+      <section className="discover-stage" aria-label={roomName+' discovery replay'}>
         <div className="stage">
           {!drawScene&&<section aria-label="First-person preview" className="discover-preview">
             <div className="between"><h2>First-person preview · before motion</h2><span className="tape">Simulation</span></div>
@@ -378,6 +393,7 @@ export default function Discovery(){
               :live?<><RotateCcw className="spin" size={26} aria-hidden="true"/><p>The replay appears here when the run finishes.</p></>
               :<><Box size={30} aria-hidden="true"/><p>Choose the objects, then look through the robot’s camera before it starts.</p></>}</div>}
           </section>}
+          {ownRoom&&!layout&&!offline&&<div className="stage-message"><Box size={36} aria-hidden="true"/><h2>{own?'This room is not ready yet':'Checking your room'}</h2><p>{own?'The list on the left says what to fix.':'Sizes, contact and stability are tested in simulation first.'}</p></div>}
           {drawScene&&<>
             <div ref={host} className="discover-canvas"/>
             <div className="stage-top">
@@ -391,6 +407,7 @@ export default function Discovery(){
               </nav>}
             </div>
             <div className="stage-bottom">
+              {ownRoom&&layout&&<button type="button" aria-pressed={solid} onClick={()=>setSolid(on=>!on)}>Show what is solid</button>}
               {sceneError?<div className="float"><p role="status">{sceneError}</p></div>:
                 room==='kitchen'&&<small className="float"><Hand size={14} aria-hidden="true"/> Drag to look around. {counterView?'The manipulation counter uses estimated kitchen registration.':
                   'The orange push board uses estimated kitchen registration.'}</small>}

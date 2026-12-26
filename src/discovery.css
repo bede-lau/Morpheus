@@ -84,3 +84,5 @@
   .discover-preview{padding:20px}
   .app .stage-bottom small.float{display:none}
 }
+.app .discover-own{display:grid;gap:8px}
+.app .discover-own h3{margin:0}

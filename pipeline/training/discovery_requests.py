@@ -4,6 +4,7 @@ import re
 
 from .discovery_goals import at, avoid, compile_goals, in_region, left_of, row, separate
 from .discovery_rooms import get_room
+from .scan_room import pushed
 
 EXAMPLES = {
     "kitchen": (
@@ -28,7 +29,8 @@ def parse_request(room, text):
 
     def obj(name):
         name = re.sub(r"^the\s+", "", name.strip())
-        name = re.sub(r" (?:blocks?|objects?|cubes?)$", "", name)
+        if name not in names:
+            name = re.sub(r" (?:blocks?|objects?|cubes?)$", "", name)
         if name not in names:
             raise ValueError(f"Unknown object: {name}")
         return name
@@ -37,7 +39,7 @@ def parse_request(room, text):
         if suffix is None:
             return []
         token = suffix.split()[-1]
-        if not scene.obstacles or (token == "rail") != (room == "workshop"):
+        if not scene.obstacles or (token == "rail") != (scene.name == "workshop"):
             raise ValueError(f"This room has no {token}")
         return [avoid(rect) for rect,_ in scene.obstacles]
 
@@ -48,6 +50,13 @@ def parse_request(room, text):
         if m:
             x,y = float(m[2]),float(m[3])
             goals.extend([at(obj(m[1]),(x,y),.042),*route(m[4])])
+            continue
+        m = hasattr(scene,"cell") and re.fullmatch(rf"push ({_OBJ}) ({_NUM}) (cm|m) (?:to (?:the )?)?(left|right|forward|back)",clause)
+        if m:
+            name,metres = obj(m[1]),float(m[2])/(100 if m[3]=="cm" else 1)
+            if not .05<=metres<=.5:
+                raise ValueError("Push an object by 5 to 50 cm.")
+            goals.append(at(name,pushed(scene,name,metres,m[4]),round(min(.042,.4*metres),4)))
             continue
         m = re.fullmatch(rf"(?:push|put|place) ({_OBJ}) into (?:the )?([a-z]+(?: [a-z]+)*?)(?: (around the obstacle|past the rail))?",clause)
         if m:

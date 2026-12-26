@@ -1,5 +1,8 @@
+import { isRoomId } from './rooms';
 export const rooms=['kitchen','workshop','studio'] as const;
-export type Room=typeof rooms[number];
+export type OwnRoom=`room-${string}`;
+export type Room=typeof rooms[number]|OwnRoom;
+export const isOwnRoom=(room:string):room is OwnRoom=>isRoomId(room);
 export type Rect=[number,number,number,number];
 export type Pose={pos:number[];quat:number[]};
 export type Prop=Pose&{name:string;type:string;shape?:string;size:number[];rgba:number[]};
@@ -11,6 +14,15 @@ export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop
 export function discoveryPose(p:Pose):[number,number,number,number]{
   return [p.quat[1],p.quat[2],p.quat[3],p.quat[0]];
 }
+/** An object from a measured room. Sizes are exact, per axis, in metres. */
+export type MeasuredObject={dimensions:[number,number,number];shape:'box'|'cylinder'|'ellipsoid';rgba:number[];asset?:string|null};
+export type MeasuredProp=Prop&{dimensions:[number,number,number];id:string;asset:string|null};
+export type OwnRoomScene=Omit<Scene,'name'|'objects'>&{name:OwnRoom;title:string;revision:number;digest:string;
+  statics:[string,number[],number[],[number,number,number],number[],string][];
+  objects:(MeasuredObject&{name:string;xy:number[];half_height:number;quaternion:number[]})[];
+  fixed:(MeasuredObject&{ident:string;xy:number[];half_height:number;quaternion:number[]})[];
+  scan:{matrix:number[];format:'spz'|'ply'|'splat';fileName:string;sites:{position:number[];size:number[];quaternion:number[]}[]}};
+export const ownScene=(scene?:unknown):OwnRoomScene|null=>{const s=scene as Partial<OwnRoomScene>|undefined;return s?.name&&isOwnRoom(s.name)&&s.scan?s as OwnRoomScene:null;};
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
   obstacles:[Rect,number][];regions:[string,Rect][];
   objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[]}[]};
@@ -26,6 +38,7 @@ export type Evidence={placed?:boolean;place_distance_m?:number;place_height_erro
   object?:{shape?:string;size?:number[];mass?:number}|null;
   hinge?:{side?:string;damping?:number;friction?:number;handle_height?:number}|null};
 export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refine';frames:DiscoveryFrame[];
+  room_revision?:{id:string;name:string;revision:number;digest:string};
   paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift';evidence?:Evidence|null;
   controller?:'search'|'vision';station?:string;reuse_skip_reason?:string;
   attempts?:{outcome?:string}[];recoveries?:{kind:string}[];
@@ -259,6 +272,8 @@ export function goalMarkers(goals:Goal[]=[]){
 
 export function taskHelp(scene:Pick<Scene,'name'|'surface'|'regions'|'obstacles'> & {objects:{name:string}[]}){
   const [west,south,east,north]=scene.surface;
+  if(isOwnRoom(scene.name))return {objects:scene.objects.map(({name})=>name).join(', '),bounds:`X ${west} to ${east} m; Y ${south} to ${north} m`,
+    patterns:['Push the A d cm to the left or right','Push the A d cm forward or back','Push A to (x, y)']};
   const patterns=['Push A to (x, y)', 'Put A left or right of B by d m', 'Separate A and B by at least d m',
     'Line up A, B and C along x or y spaced d m'];
   const regions=scene.regions.map(([name])=>name==='zone'?'marked zone':name);
@@ -325,7 +340,7 @@ export function discoveryUrl(room:Room,run?:string){
 
 export function discoveryLocation(query:string){
   const q=new URLSearchParams(query), room=q.get('room'), run=q.get('run');
-  return {room:rooms.find(r=>r===room)??'kitchen',run:run&&/^[0-9a-f]{24}$/.test(run)?run:undefined};
+  return {room:room&&isOwnRoom(room)?room:rooms.find(r=>r===room)??'kitchen',run:run&&/^[0-9a-f]{24}$/.test(run)?run:undefined};
 }
 
 export function frameIndex(frames:DiscoveryFrame[],time:number){
@@ -387,6 +402,7 @@ export function cameraBackdropSummary(run?:BackdropRecord|null):string|undefined
     case 'corrupt_scan': label='Kitchen scan corrupt or unreadable';break;
     case 'synthetic_override': label='Sample-free camera test';break;
     case 'legacy_unrecorded': label='Legacy run — camera backdrop not recorded';break;
+    case 'room_scan': label='Your measured room scan';break;
     case 'non_kitchen': label='Non-kitchen scene';break;
     case 'not_captured': label='No head-camera capture';break;
     default: label='Registered kitchen backdrop unverified';

@@ -333,6 +333,7 @@ The simulator steps sequentially with one MuJoCo worker and no parallel candidat
 
 - POST `/api/training/discovery` with `{room, task}` starts a local job; error 400 on invalid or unschedulable requests. GET `/api/training/discovery/{id}` reloads progress, result and recorded frames. POST `/api/training/discovery/{id}/cancel` accepts local cancellation. GET `/api/training/discovery/examples?room=kitchen` lists examples plus the scene descriptor used by the renderer.
 - POST `/api/training/discovery/{id}/pause` and `/resume` preserve the current optimizer, simulator and trial count. GET adds `paused`, `progress.source` (`search` or `reuse` once known), `progress.segments` (count once there is a candidate), and `revalidation.as_is` / `revalidation.replanned` (successful starts only).
+- `room` may also name a room you measured yourself, `room-…`. Then `room_digest` is required and an old version is refused with 409. See [measured rooms](MEASURED_ROOMS.md).
 - The UI is `/?view=discover&room=kitchen`, with `&run=<id>` for persistent runs. Recorded replays contain validated nominal data on pass; recoverable failures may include a best attempt for scrubbing. Reload is local to the same machine and output directory.
 
 ## First integration snapshot and Mac setup

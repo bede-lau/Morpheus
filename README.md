@@ -241,7 +241,7 @@ pipeline/.venv/bin/python -m pipeline.object_server     # :8001  SimReady object
 | `/?view=workspace` | Task runner, robot POV, verdicts, compare, fly camera |
 | `/?view=vision` | [First-person kitchen tracking](docs/KITCHEN_VISION.md) with G1 or Go2. Requires the local camera worker. |
 | `/?view=objects` | Manual select → identify with Decisions → replace |
-| `/?view=builder` | Collider editing, scale calibration, MuJoCo validate/export |
+| `/?view=builder` | Measure a scan, make it solid, save it. See [measured rooms](docs/MEASURED_ROOMS.md). MuJoCo validate/export |
 
 **No key needed to run the demo.** Rollouts, detections, Decisions traces, prepared meshes and the saved object scene are all committed. Keys only matter for producing new data:
 
