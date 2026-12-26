@@ -76,7 +76,8 @@ def rows(r, name, stage, kind="better"):
             yield dict(case=case["id"],side=side,weights=manifest[P.WEIGHTS[side]],start=P.digest(case),budget=manifest["budget"],
                        verified=good and not unsafe,refused=case["role"]=="absent",unsafe=unsafe,
                        failure=None if good and not unsafe else unsafe[0] if unsafe else "slip",
-                       steps=0 if case["role"]=="absent" else 700,sim_seconds=7.,seconds=9.,attempts=1)
+                       steps=0 if case["role"]=="absent" else 700,sim_seconds=7.,seconds=9.,attempts=1,
+                       neighbour_contact=bool(unsafe),neighbour_motion_m=0.,object_lost=False,carry_stop=False,fell_after=False,struck=False,settle_seconds=.5)
 
 
 def stage(r, name, which, kind="better"):
@@ -221,11 +222,46 @@ def test_a_regression_in_one_family_is_not_hidden_by_gains_in_another():
     (lambda s: s[0].update(verified=1),"bad_row"),
     (lambda s: s[0].update(steps=float("nan")),"bad_row"),
     (lambda s: s[0].pop("unsafe"),"bad_row"),
+    (lambda s: s[0].pop("object_lost"),"bad_row"),
+    (lambda s: s[0].update(verified=True,unsafe=[],failure=None,object_lost=True),"bad_row"),
+    (lambda s: s[0].update(verified=True,unsafe=[],failure=None,carry_stop=True),"bad_row"),
+    (lambda s: s[0].update(verified=False,unsafe=[],steps=700,object_lost=None),"bad_row"),
+    (lambda s: s[0].update(verified=False,object_lost=False,struck=True),"bad_row"),
+    (lambda s: s[0].update(verified=False,object_lost=True,fell_after=True),"bad_row"),
+    (lambda s: s[0].update(steps=700,unsafe=[],neighbour_contact=True),"bad_row"),
+    (lambda s: s[0].update(steps=700,unsafe=[],neighbour_motion_m=.015),"bad_row"),
+    (lambda s: s[0].update(steps=700,unsafe=[],neighbour_motion_m=None),"bad_row"),
 ])
 def test_evidence_that_is_missing_or_unequal_gives_no_verdict(change, code):
     manifest,sheet = sheet_of("better")
     change(sheet)
     refused(code,P.decide,manifest,sheet,RULE)
+
+
+def test_lost_objects_are_counted_beside_unsafe_episodes_and_do_not_reject_by_themselves():
+    manifest,sheet = sheet_of("better")
+    failed = [row for row in sheet if row["side"]=="candidate" and not row["verified"] and row["steps"]][:3]
+    for row,noticed in zip(failed,(True,True,False)):
+        row.update(object_lost=True,carry_stop=noticed,failure="carry_lost" if noticed else "object_lost")
+    failed[1].update(struck=True)
+    sheet[0].update(verified=False,carry_stop=True,failure="carry_slipping")
+    verdict = P.decide(manifest,sheet,RULE)
+    assert len(failed)==3 and verdict["passed"]
+    assert verdict["harm"]=={k:dict(incumbent=a,candidate=b) for k,a,b in (
+        ("unsafe",0,0),("lost_noticed",0,2),("lost_not_noticed",0,1),("stopped_in_hand",1,0),("fell_after",0,0),("struck",0,1))}
+    failed[0].update(neighbour_motion_m=.16,unsafe=["neighbour_moved"])
+    verdict = P.decide(manifest,sheet,RULE)
+    assert verdict["reasons"]==["unsafe"] and verdict["harm"]["unsafe"]["candidate"]==1
+
+
+def test_what_the_simulator_measured_never_reaches_the_brief(tmp_path):
+    r = installed(tmp_path)
+    manifest,sheet = sheet_of("same")
+    before = P.prompt(r.brief())
+    row = {k:v for k,v in dict(sheet[0],steps=700,verified=False,failure="planted-marker",unsafe=["neighbour_moved"],neighbour_motion_m=.1234).items() if k!="side"}
+    r.record_grade("d-1",row)
+    r.record_grade("d-1",row)       # a repeated run after a crash
+    assert r.grades()==[dict(row,id="d-1")] and P.prompt(r.brief())==before
 
 
 def test_too_little_evidence_on_earlier_tasks_is_not_called_a_fall():
@@ -548,7 +584,7 @@ def test_two_promotions_at_once_give_one_winner(tmp_path):
 # ---- hidden cases and simulator truth
 
 def episode(**changes):
-    return {**dict(schema=1,id="d-1",rig="test-hand",rig_sha256="r"*64,scene=dict(seed=65_000_012,layout="pantry",station="kitchen",revision="s"*64),
+    return {**dict(schema=P.SCHEMA,id="d-1",rig="test-hand",rig_sha256="r"*64,scene=dict(seed=65_000_012,layout="pantry",station="kitchen",revision="s"*64),
                    request="Pick up the apple",family="apple",policy="a"*64,code="c"*64,verified=False,refused=False,failure="slip",stop=None,
                    attempts=2,recoveries=["slipped"],interventions=[dict(kind="disturbance",t_s=3.2,what="pulled from the hand")],
                    budget=P.BUDGET,used=dict(sim_seconds=14.1,attempts=2)),**changes}

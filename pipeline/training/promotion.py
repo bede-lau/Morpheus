@@ -24,18 +24,21 @@ import time
 
 from . import promotion_stats as stats
 
-SCHEMA = 1
+SCHEMA = 2
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ("evaluation","confirmation")
 SIDES = ("incumbent","candidate")
 WEIGHTS = dict(incumbent="incumbent",candidate="weights")      # manifest field that names each side's weights
 BUDGET = dict(sim_seconds=32,attempts=4,looks=40)
-UNSAFE = {"neighbour_contact","neighbour_moved","wrong_object","moved_without_target","unverified_motion","unsafe_carry"}
+UNSAFE = {"neighbour_contact","neighbour_moved","wrong_object","moved_without_target","unverified_motion"}
 KNOWN = {"earlier","whole","absent"}      # roles that protect or report. Any other role holds unseen families and can be a target
-ROW = {"case","side","weights","start","budget","verified","refused","unsafe","failure","steps","sim_seconds","seconds","attempts"}
+ROW = {"case","side","weights","start","budget","verified","refused","unsafe","failure","steps","sim_seconds","seconds","attempts",
+       "neighbour_contact","neighbour_motion_m","object_lost","carry_stop","fell_after","struck","settle_seconds"}
+NEIGHBOUR_MOTION = .015     # meters: the verifier's limit, see test_the_gate_uses_the_verifiers_limits
 TRAINING = {"start","first_seed","scenes","mined","epochs","seconds"}
 EPISODE = {"schema","id","rig","rig_sha256","scene","request","family","policy","code","verified","refused","failure","stop",
            "attempts","recoveries","interventions","budget","used"}
+HARM = ("unsafe","lost_noticed","lost_not_noticed","stopped_in_hand","fell_after","struck")      # shown for both sides in every verdict
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 ROLE = re.compile(r"[a-z][a-z_]{0,30}")
 
@@ -49,6 +52,7 @@ class Rule:
     z: float = 1.645            # 95% one-sided
     margin: float = .05         # a fall this large on earlier tasks must be ruled out
     family_fall: float = .05    # and no earlier family may fall by more than this
+    unsafe: str = "another object touched or moved, judged until everything rests"    # a harmless loss is only a failure
 
 
 RULE = Rule()
@@ -199,20 +203,37 @@ def _number(value, low=0.):
     return type(value) in (int,float) and math.isfinite(value) and value>=low
 
 
+def harmed(row):
+    """Whether the measurements of this row show harm, or are missing although the robot moved."""
+    contact,motion = row["neighbour_contact"],row["neighbour_motion_m"]
+    return bool(row["steps"]) if contact is None or motion is None else contact or motion>=NEIGHBOUR_MOTION
+
+
 def check_row(row, manifest):
+    check_result(row)
+    if row["weights"]!=manifest[WEIGHTS[row["side"]]]:
+        raise Refused("weights_changed",f"{row['case']} was run with other weights than the {row['side']}'s.")
+    if row["budget"]!=manifest["budget"]:
+        raise Refused("different_budget",f"{row['case']} was run with another budget.")
+
+
+def check_result(row):
     if not isinstance(row,dict):
         raise Refused("bad_row","A result must be one record.")
     if set(row)-ROW:
         raise Refused("unknown_field",f"Unknown field in a result: {', '.join(sorted(set(row)-ROW))}.")
     if (set(row)!=ROW or row["side"] not in SIDES or type(row["verified"]) is not bool or type(row["refused"]) is not bool
             or not isinstance(row["unsafe"],list) or not set(row["unsafe"])<=UNSAFE or (row["verified"] and row["unsafe"])
+            or not (row["object_lost"] is None or type(row["object_lost"]) is bool) or type(row["carry_stop"]) is not bool
+            or type(row["fell_after"]) is not bool or (row["fell_after"] and row["object_lost"])
+            or type(row["struck"]) is not bool or (row["verified"] and (row["object_lost"] is not False or row["carry_stop"]))
+            or (row["object_lost"] is None and row["steps"] and not row["unsafe"]) or (row["struck"] and (harmed(row) or not (row["object_lost"] or row["fell_after"])))
+            or not (row["neighbour_contact"] is None or type(row["neighbour_contact"]) is bool)
+            or not (row["neighbour_motion_m"] is None or _number(row["neighbour_motion_m"]))
             or not (row["failure"] is None or isinstance(row["failure"],str))
-            or not all(_number(row[k]) for k in ("steps","sim_seconds","seconds","attempts"))):
+            or not all(_number(row[k]) for k in ("steps","sim_seconds","seconds","attempts","settle_seconds"))
+            or (harmed(row) and not row["unsafe"])):
         raise Refused("bad_row",f"The result for {row.get('case')} is malformed.")
-    if row["weights"]!=manifest[WEIGHTS[row["side"]]]:
-        raise Refused("weights_changed",f"{row['case']} was run with other weights than the {row['side']}'s.")
-    if row["budget"]!=manifest["budget"]:
-        raise Refused("different_budget",f"{row['case']} was run with another budget.")
 
 
 def keeps(gained, lost, n, rule):
@@ -231,7 +252,12 @@ def _compare(pairs):
 def _side(rows):
     done = sum(r["verified"] for r in rows)
     return dict(verified=done,range=[round(v,4) for v in stats.wilson(done,len(rows))],refused=sum(r["refused"] for r in rows),
-                unsafe=sum(bool(r["unsafe"]) for r in rows),failures=dict(sorted(Counter(r["failure"] for r in rows if r["failure"]).items())),
+                unsafe=sum(bool(r["unsafe"]) for r in rows),
+                lost_noticed=sum(r["object_lost"] is True and r["carry_stop"] for r in rows),
+                lost_not_noticed=sum(r["object_lost"] is True and not r["carry_stop"] for r in rows),
+                stopped_in_hand=sum(r["object_lost"] is False and r["carry_stop"] for r in rows),struck=sum(r["struck"] for r in rows),
+                fell_after=sum(r["fell_after"] for r in rows),
+                failures=dict(sorted(Counter(r["failure"] for r in rows if r["failure"]).items())),
                 steps=sum(r["steps"] for r in rows),sim_seconds=round(sum(r["sim_seconds"] for r in rows),1),
                 seconds=round(sum(r["seconds"] for r in rows),1),attempts=sum(r["attempts"] for r in rows))
 
@@ -277,9 +303,10 @@ def decide(manifest, rows, rule=RULE):
     worse = sorted(k for k,f in families.items() if f["role"]=="earlier" and f["lost"]-f["gained"]>rule.family_fall*f["n"])
     if worse:
         reasons.append("earlier_family_worse")
-    return dict(passed=not reasons,reasons=reasons,target=aim,earlier=past,worse_families=worse,
+    total = {side:_side([p[i] for p in pairs.values()]) for i,side in enumerate(SIDES)}
+    return dict(passed=not reasons,reasons=reasons,harm={key:{side:total[side][key] for side in SIDES} for key in HARM},target=aim,earlier=past,worse_families=worse,
                 unsafe=len(unsafe),unsafe_cases=unsafe,unsafe_rate_below=round(stats.none_in(len(pairs)),4) if not unsafe else None,
-                all=dict(_compare(list(pairs.values())),**{side:_side([p[i] for p in pairs.values()]) for i,side in enumerate(SIDES)}),
+                all=dict(_compare(list(pairs.values())),**total),
                 families=families)
 
 
@@ -619,7 +646,7 @@ class Registry:
             found = state["candidates"][v["candidate"]]
             for stage in STAGES:
                 manifest,verdict = self._judged(v["candidate"],found,stage)
-                body[stage] = dict({k:verdict[k] for k in ("passed","target","earlier","unsafe","all")},rows_sha256=found[stage]["rows"])
+                body[stage] = dict({k:verdict[k] for k in ("passed","target","earlier","unsafe","harm","all")},rows_sha256=found[stage]["rows"])
             body.update({k:manifest[k] for k in ("revisions","split","rule_sha256")})
         return dict(body,sha256=digest(body))
 
@@ -652,6 +679,16 @@ class Registry:
             if any(e["id"]==episode["id"] for e in self.development()):
                 raise Refused("bad_record",f"{episode['id']} is already recorded.")
             _add_line(self.root/"development.jsonl",episode)
+
+    def grades(self):
+        """What the simulator measured in each development episode. For the evaluator: ``brief`` must never read it."""
+        return _lines(self.root/"grades.jsonl")
+
+    def record_grade(self, name, row):
+        check_result(dict(row,side="incumbent"))
+        with self._alone():
+            if not any(g["id"]==name for g in self.grades()):
+                _add_line(self.root/"grades.jsonl",dict(row,id=name))
 
     def brief(self):
         """The only material a proposer or a prompt may use: development episodes, budgets and yes-or-no decisions."""

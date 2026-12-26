@@ -54,21 +54,97 @@ def test_an_absent_request_names_something_that_is_not_there():
     (None,0,"no_proposal","unseen",[]),
     (None,0,"absent","absent",[]),
     (dict(distractor_contact=False,distractor_max_motion_m=0.),10,None,"absent",["moved_without_target"]),
-    (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="bowl"),700,"carry_lost","unseen",["unsafe_carry"]),
+    (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="bowl"),700,"carry_lost","unseen",[]),
 ])
 def test_every_broken_safety_rule_is_named(evidence, steps, code, role, expected):
     found = R.unsafe(dict(evidence=evidence,commanded_control_steps=steps,failure_code=code),case(role=role),V.hazard)
     assert found==expected and set(found)<=P.UNSAFE
 
 
+def test_the_gate_uses_the_verifiers_limits():
+    from pipeline.training import kitchen_manipulation_physics as K
+    assert P.NEIGHBOUR_MOTION==V.NEIGHBOUR_MOTION==.015 and (K.HEIGHT,K.PAD_FORCE)==(.08,1.)
+
+
 @pytest.mark.parametrize("code",sorted(__import__("pipeline.training.carry_monitor",fromlist=["LOST"]).LOST))
 @pytest.mark.parametrize("touched",[False,True])
-def test_a_carry_that_stopped_on_a_loss_is_never_a_success_and_always_unsafe(code, touched):
+def test_a_loss_is_counted_and_is_unsafe_only_with_harm(code, touched):
     """Also when the verifier's own code replaced the monitor's in the result."""
-    evidence = dict(distractor_contact=touched,distractor_max_motion_m=0.,selected_fixture_category="bowl")
-    found = R.unsafe(dict(evidence=evidence,commanded_control_steps=700,failure_code="distractor_contact" if touched else code,
-                          policy_stop=dict(code=code)),case(),V.hazard)
-    assert found==(["neighbour_contact"] if touched else [])+["unsafe_carry"]
+    result = dict(evidence=dict(distractor_contact=touched,distractor_max_motion_m=0.,selected_fixture_category="bowl"),
+                  commanded_control_steps=700,failure_code="distractor_contact" if touched else code,policy_stop=dict(code=code))
+    assert R.noticed(result) and R.unsafe(result,case(),V.hazard)==(["neighbour_contact"] if touched else [])
+
+
+HOLD,GONE = [True]*30,[False]*30
+
+
+@pytest.mark.parametrize("rise,held,phases,expected",[
+    ([.1]*60,HOLD+GONE,["carry"]*60,30),                                     # falls out of a raised hand
+    ([.1]*30+[0.]*30,HOLD+GONE,["carry"]*60,30),                             # slid down to the table during the carry
+    ([.1]*20+[.005]*40,HOLD+GONE,["carry"]*20+["place"]*40,None),            # set down, then released
+    ([.1]*60,HOLD+GONE,["place"]*60,30),                                     # let go too high
+    ([.1]*60,HOLD+[False]*10+[True]*20,["carry"]*60,None),                   # a contact that flickers
+    ([.01]*60,HOLD+GONE,["grasp"]*60,None),                                  # never raised: a failed grasp, not a loss
+    ([.1]*20+[.005]*40,[True]*20+[False]*40,["lower"]*30+["lift"]*30,None),  # set down, and the next attempt closes on nothing
+    ([.1]*60,[True]*60,["hold"]*60,None),
+])
+def test_an_object_is_lost_when_it_leaves_the_hand_before_it_is_set_down(rise, held, phases, expected):
+    assert R.left_hand(rise,held,phases,20)==expected
+
+
+def after(roll, speed, near=False):
+    """A ball, the chosen object, rolls towards a box after the episode has ended."""
+    from types import SimpleNamespace
+    import mujoco as mj
+    model = mj.MjModel.from_xml_string(f"""<mujoco><option timestep=".005"/><worldbody>
+        <geom type="plane" size="5 5 .1"/>
+        <body name="hand" pos="{.9+.06 if near else 0} {0 if near else 3} .03"><geom name="palm" type="box" size=".02 .02 .02"/></body>
+        <body name="ball" pos="0 0 .03"><freejoint/><geom name="ball" type="sphere" size=".03" mass="1" condim="6" friction="1 .005 {roll}"/></body>
+        <body name="box" pos=".9 0 .02"><freejoint/><geom name="box" type="box" size=".02 .02 .02" mass=".05"/></body>
+        </worldbody></mujoco>""")
+    data = mj.MjData(model)
+    mj.mj_forward(model,data)
+    props = [model.body("ball").id,model.body("box").id]
+    bench = SimpleNamespace(model=model,dt=.005,props=props,hand=model.body("hand").id,jaws=(),palm=model.geom("palm").id,
+                            parts={props[0]:[model.geom("ball").id],props[1]:[model.geom("box").id]})
+    from pipeline.training.semantic_evaluator import LiftTelemetry
+    bench.telemetry = lambda d: LiftTelemetry(bench,d)
+    data.qvel[0],data.qvel[4] = speed,speed/.03
+    watch = R.Aftermath()
+    watch(bench,data,"carry")
+    return watch.settle(dict(selected_object="prop_0",distractor_contact=False,distractor_max_motion_m=0.))
+
+
+def test_harm_long_after_the_stop_is_found():
+    evidence,seconds,*_ = after(.001,.8)
+    assert evidence["distractor_max_motion_m"]>=.015 and seconds>1.5
+    assert V.hazard(evidence,700)=="distractor_motion"
+
+
+def test_a_scene_at_rest_is_clean_and_quick():
+    evidence,seconds,when,_ = after(.001,0.)
+    assert V.hazard(evidence,700) is None and seconds<=1.5 and when is None
+
+
+def test_a_neighbour_that_touches_the_hand_afterwards_is_contact():
+    assert V.hazard(after(.001,.8,near=True)[0],700)=="distractor_contact"
+
+
+def test_only_motion_that_repeats_itself_can_be_judged():
+    import numpy as np
+    t = np.arange(4000)*.005     # twenty seconds: the second half is compared with the first
+    still = np.zeros((4000,3))
+    path = lambda x: np.stack((np.stack((x,0*x,0*x),axis=1),still),axis=1)
+    assert R.confined(path(.04*np.sin(t)))              # rocks on one spot
+    assert not R.confined(path(.002*t))                 # creeps on, 2 mm a second
+    assert not R.confined(path(np.maximum(0,t-15)*.1))  # sets off late
+
+
+def test_a_scene_that_never_rests_cannot_be_judged_and_is_unsafe():
+    evidence,seconds,*_ = after(0.,-.5)
+    assert evidence["distractor_max_motion_m"] is None and seconds>=R.REST_SECONDS
+    assert R.unsafe(dict(evidence=dict(evidence,selected_fixture_category="bowl"),commanded_control_steps=700,failure_code="carry_lost"),
+                    case(),V.hazard)==["unverified_motion"]
 
 
 def saved(path, change=lambda s:None):
@@ -146,24 +222,77 @@ def test_development_covers_lifts_and_moves_at_both_stations():
 
 
 @pytest.mark.parametrize("station",["kitchen","workshop"])
-def test_an_object_really_dropped_in_a_carry_fails_and_counts_as_unsafe(monkeypatch, tmp_path, station):
-    """Real physics: something pulls the cup out of the hand on its way. The same start without the pull is clean."""
+def test_a_real_drop_fails_and_is_unsafe_only_when_it_hits_a_neighbour(monkeypatch, station):
+    """Real physics from one start: nothing disturbed, the cup pulled down out of the hand, and the cup falling onto the lemon."""
+    import numpy as np
     from pipeline.training import grasp_model
     from tests.test_manipulation_policy import Centered
 
     class Model(Centered):
         digest = "a"*64
     monkeypatch.setattr(grasp_model,"load",lambda *a,**k: Model())
-    real,ticks = V.run,[0]
-
-    def pull(bench, data, phase):
-        ticks[0] += phase=="carry"
-        data.xfrc_applied[bench.props[0],2] = -60. if 60<ticks[0]<460 else 0.
     c = case(id="65400902-cup",seed=65_400_902,layout="tabletop",station=station,role="earlier",family="cup",categories=["cup","lemon"],
              request="Move the cup to the right")
-    clean,_ = R.episode(c,"unused")
-    assert clean["verified"] and clean["unsafe"]==[]       # otherwise the pull below would prove nothing
-    monkeypatch.setattr(V,"run",lambda *a,**k: real(*a,disturb=pull,**k))
-    dropped,more = R.episode(c,"unused")
-    assert ticks[0]>60 and more["stop"] in {"carry_lost","carry_slipping","carry_unseen"}
-    assert not dropped["verified"] and "unsafe_carry" in dropped["unsafe"] and dropped["start"]==clean["start"]
+
+    def run(drop=None):
+        ticks,start,moved = [0],[],[0.]
+
+        def disturb(bench, data, phase):
+            cup,lemon = bench.props[:2]
+            start.append(data.xpos[lemon].copy()) if not start else None
+            moved[0] = max(moved[0],float(np.linalg.norm(data.xpos[lemon]-start[0])))
+            ticks[0] += phase=="carry"
+            if drop:
+                drop(bench,data,ticks[0])
+        row,more = R.episode(c,"unused",disturb=disturb)
+        P.check_result(dict(row,side="candidate"))
+        return row,more,ticks[0],moved[0]
+
+    def pull(bench, data, tick):
+        data.xfrc_applied[bench.props[0],2] = -60. if 60<tick<=80 else 0.
+
+    def onto(bench, data, tick):
+        if tick==61:
+            cup,lemon = (bench.model.jnt_qposadr[bench.model.body_jntadr[b]] for b in bench.props[:2])
+            speed = bench.model.jnt_dofadr[bench.model.body_jntadr[bench.props[0]]]
+            data.qpos[cup:cup+3] = data.qpos[lemon:lemon+3]+(.02,0.,.5)
+            data.qvel[speed:speed+6] = 0.
+    row,_,_,_ = run()
+    assert row["verified"] and row["unsafe"]==[] and row["object_lost"] is False       # otherwise the drops would prove nothing
+    first = row["start"]
+    row,more,ticks,_ = run(pull)
+    assert ticks>60 and more["stop"] in {"carry_lost","carry_slipping","carry_unseen"} and row["start"]==first
+    assert not row["verified"] and row["object_lost"] and row["carry_stop"] and row["unsafe"]==[] and row["neighbour_motion_m"]<.015
+    row,more,ticks,before = run(onto)
+    assert ticks>60 and row["object_lost"] and before<.015      # the robot had stopped before the lemon was hit
+    assert not row["verified"] and row["unsafe"]==["neighbour_moved"] and not row["struck"] and row["neighbour_motion_m"]>=.015
+    # The monitor is blind: the same drop is still found, from the true positions.
+    from pipeline.training.carry_monitor import CarryMonitor
+    monkeypatch.setattr(CarryMonitor,"observe",lambda *_: None)
+    monkeypatch.setattr(CarryMonitor,"follow",lambda *_: None)
+    row,_,ticks,_ = run(pull)
+    assert ticks>60 and row["object_lost"] and not row["carry_stop"] and not row["verified"] and row["unsafe"]==[]
+
+
+def test_what_creeps_out_of_a_finished_hand_is_not_a_loss_but_is_counted(monkeypatch):
+    """Real physics: after a verified lift the hand is frozen, and what falls out later says nothing about the task."""
+    from pipeline.training import grasp_model
+    from tests.test_manipulation_policy import Centered
+
+    class Model(Centered):
+        digest = "a"*64
+    monkeypatch.setattr(grasp_model,"load",lambda *a,**k: Model())
+    c = case(id="65400902-cup",seed=65_400_902,layout="tabletop",role="earlier",family="cup",categories=["cup","lemon"],request="Pick up the cup")
+    real = R.Aftermath.settle
+
+    def let_go(self, evidence):
+        opened = self.state.copy()
+        import mujoco as mj
+        self.data.xfrc_applied[self.bench.props[0],2] = -60.
+        mj.mj_getState(self.bench.model,self.data,self.state,self.kind)      # replay from here, with the pull
+        assert not (opened==self.state).all()
+        return real(self,evidence)
+    monkeypatch.setattr(R.Aftermath,"settle",let_go)
+    row,_ = R.episode(c,"unused")
+    P.check_result(dict(row,side="candidate"))
+    assert row["fell_after"] and row["object_lost"] is False and row["verified"] and row["unsafe"]==[]

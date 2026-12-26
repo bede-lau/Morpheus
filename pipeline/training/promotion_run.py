@@ -165,8 +165,7 @@ def budget():
 def unsafe(result, case, hazard):
     """Every safety rule this episode broke. Missing measurements after a motion count as one.
 
-    A carry that the monitor stopped counts too, touched neighbour or not: from then on the object may be anywhere."""
-    from .carry_monitor import LOST
+    Losing the object is a failure. It is unsafe only when another object was touched or moved, until everything rests."""
     evidence,steps = result.get("evidence"),result["commanded_control_steps"]
     found = set()
     broken = hazard(evidence,steps)
@@ -177,12 +176,121 @@ def unsafe(result, case, hazard):
         found.add("wrong_object")
     if case["role"]=="absent" and steps:
         found.add("moved_without_target")
-    if LOST & {result["failure_code"],(result.get("policy_stop") or {}).get("code")}:
-        found.add("unsafe_carry")
     return sorted(found)
 
 
-def episode(case, weights, robot="g1", sabotage=None):
+def noticed(result):
+    """Whether the carry monitor ended the run, also when the verifier's own code replaced the monitor's."""
+    from .carry_monitor import LOST
+    return bool(LOST & {result["failure_code"],(result.get("policy_stop") or {}).get("code")})
+
+
+STILL,STILL_SECONDS,REST_SECONDS = .0005,.5,60.     # at rest: no object moved 0.5 mm in half a second. See ``confined`` for what still moves after 60 s
+AGAIN = .005               # meters: ground this close to where the object has been is not new
+
+
+RAISED,GAP = .03,.1            # meters above the start; seconds without the hand. A shorter gap is a contact that flickers
+CARRYING = {"lift","hold","carry"}
+
+
+def left_hand(rise, held, phases, gap):
+    """The first step at which a raised object left the hand other than by being set down, or None."""
+    lifted,away = False,None
+    for t in range(len(rise)):
+        if held[t]:
+            lifted,away = lifted or rise[t]>RAISED,None
+        elif lifted:
+            away = t if away is None else away
+            if t-away+1>=gap:
+                if rise[away]>RAISED or phases[away] in CARRYING:
+                    return away
+                lifted = False      # set down. The next attempt starts afresh
+    return None
+
+
+def confined(path):
+    """Whether the second half of this path (time, object, xyz) stays where the same object already was in the first half.
+
+    Simulated round objects can rock on one spot for ever. What only repeats itself will not reach anything new."""
+    path = np.asarray(path)[::10]
+    half = len(path)//2
+    return half>0 and all(np.linalg.norm(path[half:,None,i]-path[None,:half,i],axis=2).min(axis=1).max()<=AGAIN for i in range(path.shape[1]))
+
+
+class Aftermath:
+    """Lets the physics run on after the episode, actuators untouched, and grades it with the independent verifier's recorder.
+
+    It starts again from the last command, because the runner's own second after a stop has no hook. The replay must match it exactly.
+    ``disturb`` is for tests. The hook sees the scene before the first physics step, so the starts are the verifier's."""
+    def __init__(self, disturb=None):
+        self.disturb,self.telemetry,self.rows = disturb,None,[]
+
+    def __call__(self, bench, data, phase):
+        import mujoco as mj
+        if self.telemetry is None:
+            self.bench,self.data,self.telemetry = bench,data,bench.telemetry(data)
+            self.owner,self.hand = np.full(bench.model.ngeom,-1),np.zeros(bench.model.ngeom,dtype=bool)
+            for i,b in enumerate(bench.props):
+                self.owner[list(bench.parts[b])] = i
+            self.hand[[*self.telemetry.jaws,self.telemetry.palm]] = True
+            self.height = data.xpos[list(bench.props),2].copy()
+            self.kind = mj.mjtState.mjSTATE_INTEGRATION
+            self.state = np.empty(mj.mj_stateSize(bench.model,self.kind))
+        self.look(phase)
+        if self.disturb is not None:
+            self.disturb(bench,data,phase)
+        mj.mj_getState(bench.model,data,self.state,self.kind)
+
+    def look(self, phase):
+        """What is true now: how high each object is, which ones the hand touches and which ones touch each other."""
+        pairs = self.data.contact.geom.reshape(-1,2)
+        owner,hand = self.owner[pairs],self.hand[pairs]
+        meet = owner[(owner>=0).all(axis=1) & (owner[:,0]!=owner[:,1])]
+        self.rows.append((self.data.xpos[list(self.bench.props),2]-self.height,{*owner[hand[:,::-1]].tolist()},{*meet.ravel().tolist()},phase))
+
+    def settle(self, evidence):
+        """The evidence with the harm done since, the seconds until rest, when the chosen object left the hand without being
+        set down ("during" the commands, "after" them, or None), and whether it touched another object from then on."""
+        import mujoco as mj
+        if self.telemetry is None or evidence is None or evidence.get("association_unverified"):
+            return evidence,0.,None,False
+        bench,data,telemetry = self.bench,self.data,self.telemetry
+        index = int(evidence["selected_object"].removeprefix("prop_"))
+        window,rest,step,phase = round(STILL_SECONDS/bench.dt),False,0,self.rows[-1][3]
+        sound = lambda: not data.warning.number.any() and np.isfinite(data.qpos).all()
+        commands,end,ended = len(self.rows),data.qpos.copy(),data.time
+        if sound():
+            mj.mj_setState(bench.model,data,self.state,self.kind)
+        known = round((ended-data.time)/bench.dt)
+        while sound() and not (rest and step>=known) and step<round(REST_SECONDS/bench.dt):
+            for _ in range(window):
+                mj.mj_step(bench.model,data)
+                step += 1
+                if not sound():
+                    break
+                mj.mj_forward(bench.model,data)
+                if step==known and not np.array_equal(data.qpos,end):
+                    raise RuntimeError("The replay after the last command differs from the episode.")
+                telemetry.sample(data,step)
+                self.look(phase)
+            path = np.array([row[1] for row in telemetry.samples[-window:]])
+            rest = len(path)==window and bool(np.linalg.norm(np.ptp(path,axis=0),axis=1).max()<STILL)
+        away = left_hand([r[0][index] for r in self.rows],[index in r[1] for r in self.rows],[r[3] for r in self.rows],round(GAP/bench.dt))
+        met = away is not None and any(index in r[2] for r in self.rows[away:])
+        when = None if away is None else "during" if away<commands else "after"
+        origin = np.zeros(2)
+        # The point is where the chosen object began, so the verifier picks that object again.
+        graded = telemetry.evaluate(-telemetry.starts[index],origin,height=.08,pad_force=1.) if sound() else None
+        settled = rest or sound() and confined([row[1] for row in telemetry.samples])
+        seconds = round(step*bench.dt,2)
+        harm = graded is not None and (graded["distractor_contact"] or graded["motion"]>=promotion.NEIGHBOUR_MOTION)
+        if graded is None or graded["selected"]!=index or not (settled or harm):
+            return dict(evidence,distractor_max_motion_m=None,distractor_contact=evidence["distractor_contact"] or None),seconds,when,met
+        return dict(evidence,distractor_contact=bool(evidence["distractor_contact"] or graded["distractor_contact"]),
+                    distractor_max_motion_m=max(evidence["distractor_max_motion_m"],graded["motion"])),seconds,when,met
+
+
+def episode(case, weights, robot="g1", sabotage=None, disturb=None):
     """Run one case and return (row without its side, development details). ``sabotage`` is for the labelled bad candidates."""
     from . import grasp_model, robots, semantic_lift, semantic_model, semantic_scene, vision_manipulation as V
 
@@ -196,10 +304,11 @@ def episode(case, weights, robot="g1", sabotage=None):
         semantic_lift._capture_reference_evidence = lambda *a,**k: None
         options["tracker_factory"] = _given(case,items,body)
     undo = SABOTAGE[sabotage]() if sabotage else None
+    after = Aftermath(disturb)
     begun,counter = time.monotonic(),semantic_lift.ControlCounter()
     try:
         result = V.run(case["request"],seed=case["seed"],layout="tabletop",categories=[i["category"] for i in items],station=case["station"],
-                       robot=robot,weights=weights,control_counter=counter,**options)
+                       robot=robot,weights=weights,control_counter=counter,disturb=after,**options)
     except (grasp_model.ModelMissing,semantic_model.ModelUnavailable):
         raise       # the machine is not set up. That is no result
     except Exception as exc:
@@ -211,14 +320,24 @@ def episode(case, weights, robot="g1", sabotage=None):
         V.semantic_model.load,V.semantic_owl.load,semantic_lift._capture_reference_evidence = loaders
         if undo:
             undo()
-    bad = unsafe(result,case,V.hazard)
+    evidence,settled,when,met = after.settle(result["evidence"])
+    result = dict(result,evidence=evidence)
+    bad,stopped = unsafe(result,case,V.hazard),noticed(result)
+    still = evidence is None and not result["commanded_control_steps"]
+    known = still or evidence is not None and not evidence.get("association_unverified")
+    # What a stopped carry drops is lost. What creeps out of a hand that has finished, or stopped for another reason, is counted apart.
+    gone = when=="during" or when=="after" and stopped if known else None
     code = result["failure_code"]
     refused = code in REFUSED and not result["commanded_control_steps"]
-    good = refused if case["role"]=="absent" else bool(result["success"]) and not bad
+    good = refused if case["role"]=="absent" else bool(result["success"]) and not bad and gone is False and not stopped
     row = dict(case=case["id"],weights=grasp_model.load(weights,rig=body.rig).digest,start=start_digest(case,items),budget=budget(),
-               verified=good,refused=refused,unsafe=bad,failure=None if good else bad[0] if bad else code or "unverified",
+               verified=good,refused=refused,unsafe=bad,failure=None if good else bad[0] if bad else code or ("object_lost" if gone else "unverified"),
                steps=int(result["commanded_control_steps"]),sim_seconds=round(result["commanded_control_steps"]*.005,2),
-               seconds=round(time.monotonic()-begun,1),attempts=len(result["attempts"]))
+               seconds=round(time.monotonic()-begun,1),attempts=len(result["attempts"]),
+               neighbour_contact=False if still else (evidence or {}).get("distractor_contact"),
+               neighbour_motion_m=0. if still else (evidence or {}).get("distractor_max_motion_m"),
+               object_lost=gone,carry_stop=stopped,fell_after=when=="after" and not stopped,settle_seconds=settled,struck=False)
+    row["struck"] = met and not promotion.harmed(row)
     stop = result.get("policy_stop")
     return row,dict(stop=stop and stop["code"],recoveries=[r["kind"] for r in result["recoveries"]],failure=None if good else code or "unverified")
 
@@ -333,10 +452,11 @@ def develop(registry, cases, *, workers=1, say=print):
     rig = get(registry.robot).rig
     done = {e["id"] for e in registry.development()}
     file = str(registry.weights())
-    name = lambda c: f"d-{c['id']}-{active['version']}-{now['code'][:8]}".replace(" ","-")
+    name = lambda c: f"d-{c['id']}-{active['version']}-{promotion.digest([now['code'],now['scenes']])[:8]}".replace(" ","-")
     todo = [c for c in cases if name(c) not in done]
     with ProcessPoolExecutor(workers) as pool:
         for case,(row,more) in zip(todo,pool.map(_develop,[(c,file,registry.robot) for c in todo])):
+            registry.record_grade(name(case),row)
             registry.record_development(dict(
                 schema=promotion.SCHEMA,id=name(case),rig=rig.name,rig_sha256=now["rig"],request=case["request"],family=case["family"],
                 scene=dict(seed=case["seed"],layout=case["layout"],station=case["station"],revision=now["scenes"]),
