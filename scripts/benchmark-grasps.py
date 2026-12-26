@@ -6,7 +6,7 @@ Recognition is replaced by the evaluator's answer. The policy still sees only ca
 """
 import argparse
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 import importlib.util
 import json
 import math
@@ -277,6 +277,30 @@ def _read(path):
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
+def finished(work, todo, workers, stall, deadline, setup=None, args=(), each=25):
+    """Yield results as they finish. Raises TimeoutError when no job ends for ``stall`` seconds or at ``deadline``.
+
+    Workers are replaced after ``each`` jobs by starting a new pool. max_tasks_per_child hangs for ever on Python 3.12
+    once every worker has retired.
+    """
+    for k in range(0,len(todo),each*workers):
+        pool = ProcessPoolExecutor(workers,initializer=setup,initargs=args)
+        try:
+            left = {pool.submit(work,job) for job in todo[k:k+each*workers]}
+            while left:
+                done,left = wait(left,timeout=max(0.,min(stall,deadline-time.time())),return_when=FIRST_COMPLETED)
+                if not done:
+                    raise TimeoutError(f"{len(left)} jobs of this batch did not finish in time. Finished scenes are saved; run again to go on.")
+                for f in done:
+                    yield f.result()
+        except BaseException:
+            for process in list((pool._processes or {}).values()):
+                process.kill()
+            raise
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split",choices=("development","held_out"),default="development")
@@ -285,6 +309,8 @@ def main():
     parser.add_argument("--place",action="store_true",help="Ask for a move instead of a lift")
     parser.add_argument("--limit",type=int)
     parser.add_argument("--workers",type=int,default=3)
+    parser.add_argument("--stall",type=float,default=300,help="Stop when no scene finishes for this many seconds")
+    parser.add_argument("--minutes",type=float,default=60,help="Stop after this long; the finished scenes stay")
     parser.add_argument("--out",type=Path,help="JSON lines file; finished scenes are kept on restart")
     parser.add_argument("--compare",type=Path,nargs=2,metavar=("BEFORE","AFTER"),help="Only compare two finished files")
     args = parser.parse_args()
@@ -296,8 +322,8 @@ def main():
     rows = _read(args.out)
     done = {r["seed"] for r in rows}
     todo = [j for j in jobs(args.split,args.limit,args.place) if j["seed"] not in done]
-    with ProcessPoolExecutor(args.workers,max_tasks_per_child=25,initializer=_setup,initargs=(args.root,args.weights)) as pool, args.out.open("a") as stream:
-        for row in pool.map(run,todo):
+    with args.out.open("a") as stream:
+        for row in finished(run,todo,args.workers,args.stall,time.time()+60*args.minutes,_setup,(args.root,args.weights)):
             rows.append(row)
             stream.write(json.dumps(row)+"\n")
             stream.flush()
