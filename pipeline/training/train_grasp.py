@@ -162,11 +162,12 @@ def vary(bench, items, rng):
 
 
 def rollout(bench, grasp, target, rng, robot):
-    """Try one grasp. Returns whether it lasted, whether it survived a short lift, and whether a neighbour was disturbed.
+    """Try one grasp. Returns whether it lasted, whether it held while nothing pushed, and whether a neighbour was disturbed.
 
-    It lasts when the object is carried sideways and then held for two seconds against three pushes, by the fingers
-    alone, without creeping far in the hand. A small pose error stands in for
-    camera and tracking error.
+    It holds when the fingers alone carry the object sideways and keep it for a second. It lasts when it then also
+    survives three pushes for two seconds, without creeping far or turning in the hand. Round objects seldom last, so
+    the first answer is what tells their better grips from the worse ones. A small pose error stands in for camera
+    and tracking error.
     """
     import mujoco as mj
     from .kitchen_manipulation_physics import PAD_FORCE
@@ -185,42 +186,45 @@ def rollout(bench, grasp, target, rng, robot):
     pushes = rng.normal(size=(3,3))
     pushes *= weight*rng.uniform(.3,.8,(3,1))/np.linalg.norm(pushes,axis=1,keepdims=True)
     side = (-.12 if y>(robot.rig.low[1]+robot.rig.high[1])/2 else .12)*k
-    chunk,lifted = 5,False
+    chunk,calm = 5,False
     gripped = turned = None
     moments = held = 0
     for name,goal,ticks in (("descend",Setpoint((x,y,z),yaw,0.),60),("close",Setpoint((x,y,z),yaw,shut),130),
                             ("lift",Setpoint((x,y,z+.125*k),yaw,shut),110),("carry",Setpoint((x,y+side,z+.125*k),yaw,shut),90),
-                            ("hold",Setpoint((x,y+side,z+.125*k),yaw,shut),400)):
+                            ("calm",Setpoint((x,y+side,z+.125*k),yaw,shut),200),("push",Setpoint((x,y+side,z+.125*k),yaw,shut),400)):
         finish = command(goal)
         ramp = 90 if name=="close" else ticks
         for i in range(chunk,ticks+1,chunk):
             data.ctrl[bench.ctrl] = bench.signals(now+(finish-now)*min(1.,i/ramp))
-            if name=="hold":
+            if name=="push":
                 turn,at = divmod(i,130)
                 data.xfrc_applied[body,:3] = pushes[turn] if turn<3 and 30<at<=60 else 0.
             mj.mj_step(bench.model,data,chunk)
             force,supported,hit = _touch(bench,data,target,wrench)
             if hit or data.warning.number.any():
-                return False,lifted,bool(hit)
-            if name in ("carry","hold"):
+                return False,calm,bool(hit)
+            if name in ("carry","calm","push"):
                 moments += 1
                 held += min(force)>=PAD_FORCE and not supported
                 if i%25==0 and data.xpos[body][2]-start[target][2]<.08*k:
-                    return False,lifted,False
+                    return False,calm,False
         now = finish
         mj.mj_forward(bench.model,data)
         relative = data.xpos[body]-data.xpos[bench.hand]
         if name=="close":
             gripped = relative.copy()
         elif name=="lift":
-            lifted = bool(data.xpos[body][2]-start[target][2]>=.08*k and np.linalg.norm(relative-gripped)<.025*k)
-            if not lifted:
-                break
+            if data.xpos[body][2]-start[target][2]<.08*k or np.linalg.norm(relative-gripped)>=.025*k:
+                return False,False,False
             gripped,turned = relative.copy(),data.xquat[body].copy()
+        elif name=="calm":
+            others = np.delete(data.xpos[props]-start,target,axis=0)
+            disturbed = bool(len(others) and np.linalg.norm(others,axis=1).max()>=.012*k)
+            calm = bool(held>=.9*moments and not disturbed)
+            if not calm:
+                return False,False,disturbed
     others = np.delete(data.xpos[props]-start,target,axis=0)
     disturbed = bool(len(others) and np.linalg.norm(others,axis=1).max()>=.012*k)
-    if not lifted:
-        return False,False,disturbed
     tilt = 2*math.acos(min(1.,abs(float(data.xquat[body]@turned))))
     lasting = held>=.95*moments and np.linalg.norm(relative-gripped)<CREEP*k and tilt<.35 and not disturbed
     return bool(lasting),True,disturbed
@@ -378,7 +382,6 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
     M,S,Y = torch.from_numpy(maps),*(torch.from_numpy(np.asarray(v,np.float32)) for v in (scalars,labels[:,:2]))
     train,test = np.flatnonzero(~holdout),np.flatnonzero(holdout)
     swap = [0,1,3,2,4,5,6]
-    weight = torch.tensor((1.,.5),device=device)
     states,scores = [],[]
     for member in range(members):
         torch.manual_seed(seed+member)
@@ -394,7 +397,7 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
                 m,s,y = M[at].to(device).float()*STEP,S[at].to(device),Y[at].to(device)
                 if rng.random()<.5:
                     m,s = m.flip(3),s[:,swap]      # the jaws are symmetric
-                loss = (F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02,reduction="none").mean(0)*weight).sum()
+                loss = (F.binary_cross_entropy_with_logits(net(m,s),y*.96+.02,reduction="none").mean(0)).sum()
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
@@ -403,20 +406,20 @@ def fit(data, *, members=3, epochs=14, seed=0, device=None):
         print(f"member {member+1}/{members} trained",flush=True)
         states.append(net.state_dict())
         with torch.inference_mode():
-            scores.append(torch.cat([torch.sigmoid(net(M[test[k:k+1024]].float()*STEP,S[test[k:k+1024]])[:,0]) for k in range(0,len(test),1024)]).numpy())
+            scores.append(torch.cat([torch.sigmoid(net(M[test[k:k+1024]].float()*STEP,S[test[k:k+1024]])).mean(1) for k in range(0,len(test),1024)]).numpy())
     p = np.mean(scores,axis=0)-np.std(scores,axis=0)
-    truth = labels[test,0].astype(bool)
+    lasting,truth = labels[test,0].astype(bool),labels[test,1].astype(bool)
     best = {}
-    for value,ok,ident,kind in zip(p,truth,objects[test],kinds[test]):
+    for value,ok,ident,kind,last in zip(p,truth,objects[test],kinds[test],lasting):
         if ident not in best or value>best[ident][0]:
-            best[ident] = value,ok,kind
+            best[ident] = value,ok,kind,last
     liftable = {i for i,ok in zip(objects[test],truth) if ok}
     order = np.argsort(p)
     ranks = np.empty(len(p)); ranks[order] = np.arange(len(p))
     auc = (ranks[truth].mean()-(truth.sum()-1)/2)/max(1,(~truth).sum())
-    report = dict(train=len(train),test=len(test),lasting=float(labels[:,0].mean()),lifted=float(labels[:,1].mean()),
+    report = dict(train=len(train),test=len(test),lasting=float(labels[:,0].mean()),held=float(labels[:,1].mean()),
                   disturbed=float(labels[:,2].mean()),auc=float(auc),
-                  test_objects=len(best),top_choice=float(np.mean([ok for _,ok,_ in best.values()])),
+                  test_objects=len(best),top_choice=float(np.mean([b[1] for b in best.values()])),top_choice_lasting=float(np.mean([b[3] for b in best.values()])),
                   top_choice_when_possible=float(np.mean([best[i][1] for i in liftable])),
                   top_choice_when_possible_by_shape={str(k):[int(sum(best[i][1] for i in liftable if best[i][2]==k)),
                                                      sum(best[i][2]==k for i in liftable)] for k in np.unique(kinds)})

@@ -22,7 +22,7 @@ FAR = -.12
 OPENING = .104          # the jaw these lengths were chosen for; another hand scales them by its own opening
 VERSION = 2
 SCALARS = 7
-OUTPUTS = 2             # holds through a long disturbed carry, survives a short lift
+OUTPUTS = 2             # still held after a carry and pushes, held through a calm carry
 ROOT = Path(__file__).resolve().parents[2]/".morpheus/assets/manipulation"
 
 
@@ -254,12 +254,12 @@ class GraspModel:
         return [net.state_dict() for net in self.members]
 
     def score(self, target, grasps):
-        """Mean probability of a lasting hold over the ensemble, less one standard deviation."""
+        """Mean of the two probabilities over the ensemble, less one standard deviation. A calm hold alone is worth half."""
         if not len(grasps):
             return np.empty(0)
         maps,scalars = (self.torch.from_numpy(v) for v in features(target,grasps,self.rig))
         with self.torch.inference_mode():
-            p = self.torch.stack([self.torch.sigmoid(m(maps,scalars)[:,0]) for m in self.members]).numpy()
+            p = self.torch.stack([self.torch.sigmoid(m(maps,scalars)).mean(1) for m in self.members]).numpy()
         return p.mean(axis=0)-p.std(axis=0)
 
 

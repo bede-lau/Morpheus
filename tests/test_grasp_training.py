@@ -172,7 +172,7 @@ class HoldTests(unittest.TestCase):
         # Sound grips count whatever the weight of the object, though all of them sink a little in the simulator.
         for size,mass in (((.03,.03,.04),.06),((.03,.03,.04),.2),((.02,.02,.05),.15)):
             self.assertEqual(self.outcome(size,mass=mass),(True,True,False))
-        # The same grasp on slippery pads leaves the counter but does not last through the pushes.
+        # The same grasp on slippery pads does not last through the pushes.
         weak = [self.outcome((.03,.03,.04),friction=f) for f in (.05,.08,.12)]
         self.assertFalse(any(lasting for lasting,_,_ in weak))
 
