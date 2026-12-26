@@ -16,6 +16,7 @@ import { currentEvent, ROBOTS, type Replay, type RobotId, type Verdict } from '.
 import { computeBounds, roomFootprintBounds } from './geometry';
 import { suggestedCutawayHeight } from './cutaway';
 import { AMBER, GREEN, backOut, captureAround, createFlash, createRing, createScanPlane, createSphereReveal, easeInOutCubic, easeOutCubic, fadeColliders, loadAsset, progress, project } from './demo-fx';
+import { loadTourObjects, objectFile } from './tour-objects';
 import './demo.css';
 
 type View={view:number;file:string;width:number;height:number};
@@ -57,18 +58,19 @@ class Show {
   private reveal:ReturnType<typeof createSphereReveal>|null=null; private revealStart=0; private revealRadius=1; private center=new THREE.Vector3(); private footprint:{min:THREE.Vector3;max:THREE.Vector3}|null=null;
   private scan:ReturnType<typeof createScanPlane>|null=null; private rings:ReturnType<typeof createRing>[]=[];
   private assets=new Map<string,Promise<THREE.Group>>(); private swaps:{flash:ReturnType<typeof createFlash>;item:Replacement}[]=[];
-  private saved:SavedObjects|null=null; layer:SavedObjectLayer|null=null; private layerReady=false;
+  private saved:SavedObjects|null=null; layer:SavedObjectLayer|null=null; private layerReady=false; private savedSet=false;
   private collidersOn=false; robotScene:RobotScene|null=null; pov:RobotPov|null=null; run:RobotRun|null=null; private onRunEnd:(()=>void)|null=null;
   constructor(private host:HTMLElement,private set:(fn:(u:UI)=>UI)=>void,private labels:()=>HTMLElement|null){
     this.viewer=new RoomViewer(host,{onSelect:()=>{},onChange:()=>{},onMeasure:()=>{},onStatus:status=>set(u=>({...u,status}))},{crop:true});
     this.whiten();this.viewer.sourceRoot.visible=false;
     this.raf=requestAnimationFrame(this.frame);
   }
-  private whiten(){this.viewer.scene.background=new THREE.Color('#e8e4e1');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
+  private whiten(){this.viewer.scene.background=new THREE.Color('#e7e5e0');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
   log(text:string,tone:Log['tone']='dim'){const id=++this.logId,at=stamp(this.t);this.set(u=>({...u,logs:[...u.logs.slice(-160),{id,at,text,tone}]}))}
   async loadKitchen(){
     this.set(u=>({...u,stage:'loading',status:'Reading the saved room'}));
-    const [envRaw,views,detections,report,objects,tasks]=await Promise.all([getJson('/api/environments/kitchen'),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),getJson('/api/objects/scene').catch(()=>{throw new Error('The tour needs the object service. Start it with python -m pipeline.object_server, then start the tour again.')}),fetchTasks()]);
+    const [envRaw,views,detections,report,{scene:objects,live},tasks]=await Promise.all([getJson('/api/environments/kitchen').catch(()=>{throw new Error('The kitchen service is not answering. Start it with python -m pipeline.server, then start the tour again.')}),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),loadTourObjects(),fetchTasks()]);
+    this.savedSet=!live;
     const env=parseEnvironment(envRaw);if(!env.visual.splatUrl)throw new Error('The kitchen has no visual scan.');
     const chosen=tasks.find(t=>t.slug==='aisle-clearance')??tasks.find(t=>t.slug==='wipe-the-table-and-clean-the-sink')??tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
     const replay=parseTaskEnvelope(await getJson(taskUrl(chosen.slug,'stretch')),env,'stretch').replay;
@@ -87,7 +89,7 @@ class Show {
     this.scan=createScanPlane(v.scene,new THREE.Vector3(min.x-pad,min.y-pad,min.z),new THREE.Vector3(max.x+pad,max.y+pad,max.z));
     try{this.saved=parseSavedObjects(objects,env)}catch(e){console.warn('Saved SimReady objects unavailable',e)}
     // Warm the HTTP cache so the SavedObjectLayer load in phase 04 is instant.
-    for(const r of reps)if(!this.assets.has(r.assetId)){const p=loadAsset(r.assetId);p.catch(()=>{});this.assets.set(r.assetId,p)}
+    for(const r of reps)if(!this.assets.has(r.assetId)){const p=loadAsset(objectFile(r.assetId,'model.glb'));p.catch(()=>{});this.assets.set(r.assetId,p)}
     // Render-in: hidden until the reveal mask is in place, then a growing sphere and a slow dolly toward the home view.
     this.reveal=createSphereReveal(v.splat!,this.center);this.revealStart=performance.now();v.sourceRoot.visible=true;
     // Frame the cropped room footprint (not exterior samples) and keep it clear of the right-hand console.
@@ -156,6 +158,7 @@ class Show {
     const d=this.data!,v=this.viewer,env=d.env,val=env.validation as Record<string,any>;
     // 01 SCAN
     this.phase(0);
+    if(this.savedSet)this.at(.1,()=>this.log('Object service is off · using the object set saved with Morpheus','warn'));
     this.at(.3,()=>this.log(`spz parsed · ${fmt(d.numSplats)} splats`,'ok'));
     this.at(1.4,()=>this.log(d.office?`splat surface sampled · ${fmt(d.samples)} points`:`companion mesh sampled · ${fmt(d.samples)} surface points`,'ok'));
     this.at(2.6,()=>this.log(`floor plane fitted · z≈${d.floor.toFixed(3)} m`,'ok'));
@@ -183,7 +186,7 @@ class Show {
     d.replacements.forEach((r,i)=>this.at(SWAP_T-.55+i*SWAP_DT,()=>this.lookAt(r.position,2,.6)));
     // SavedObjectLayer owns the SimReady meshes and their splat masks (robot-scene carries them); the demo only stages the reveal.
     this.at(START[3]+.05,()=>{if(!this.saved||!v.splat){this.log('no saved SimReady scene for this scan','warn');return}const layer=new SavedObjectLayer(v);this.layer=layer;layer.root.visible=false;
-      void layer.load(this.saved).then(()=>{if(this.disposed)return;this.saved!.replacements.forEach(item=>layer.getMesh(item.id)?.scale.setScalar(.0001));layer.root.visible=true;this.layerReady=true}).catch(e=>this.log(`SimReady layer failed: ${e instanceof Error?e.message:String(e)}`,'warn'))});
+      void layer.load(this.saved,id=>objectFile(id,'model.glb')).then(()=>{if(this.disposed)return;this.saved!.replacements.forEach(item=>layer.getMesh(item.id)?.scale.setScalar(.0001));layer.root.visible=true;this.layerReady=true}).catch(e=>this.log(`SimReady layer failed: ${e instanceof Error?e.message:String(e)}`,'warn'))});
     d.replacements.forEach((r,i)=>this.at(SWAP_T+i*SWAP_DT,()=>{this.swaps.push({flash:createFlash(v.scene,r.position),item:r});
       this.log(`${r.assetId} · scale ${r.scale.toFixed(3)} · masked ${r.selection.size.map(n=>n.toFixed(2)).join('×')} m`,'ok')}));
     this.at(SWAP_T+d.replacements.length*SWAP_DT+.2,()=>this.log(`${d.replacements.length} objects replaced · splats masked · pose/scale from reviewed fit`,'ok'));
@@ -286,7 +289,7 @@ function LunaCard({data,item,crop,local}:{data:Data;item:Replacement;crop?:strin
         <div className="d-src">{item.match?`terra · view ${pad(item.match.view)} · (${item.match.pixel.join(', ')}) · ${pct(item.match.confidence)}`:'operator selection · live splat crop'}</div></div></div>
     <div className="d-k" style={{marginTop:12}}>Closest 3D models</div>
     {ranked.map((c,i)=>{const win=decided&&c.asset.id===item.assetId;return <div key={c.asset.id} className={`d-cand ${win?'win':''} ${showRank?'on':''}`} style={{transitionDelay:`${i*450}ms`}}>
-      <img src={`/api/objects/assets/${encodeURIComponent(c.asset.id)}/preview.jpg`} alt={c.asset.name}/>
+      <img src={objectFile(c.asset.id,'preview.jpg')} alt={c.asset.name}/>
       <div><div className="d-cand-name">{c.asset.id}<small>{fmt(c.asset.triangles)} tris · {c.asset.dimensions.map(n=>n.toFixed(2)).join('×')} m</small></div>
         <div className="d-score"><em><i style={{width:showRank?`${c.score/3*100}%`:0}}/>{[1,2].map(k=><s key={k} style={{left:`${k/3*100}%`}}/>)}</em><b>{c.score.toFixed(2)}/3</b><span className={`band ${bandOf(c).toLowerCase()}`}>{bandOf(c)}</span></div>
         {win&&<div className="d-attrib">nvidia/simready-assets · {c.asset.id} · {c.asset.license}</div>}</div></div>})}
@@ -351,7 +354,7 @@ export default function Demo(){
       {phase===0&&<div className="d-counters"><div><b>{fmt(Math.round(d.numSplats*scanK))}</b><small>points of colour</small></div><div><b>{fmt(Math.round(d.samples*easeOutCubic(progress(now,1.2,2.2))))}</b><small>surface samples</small></div><div><b>{now>2.6?`z≈${d.floor.toFixed(3)}`:'—'}</b><small>floor level</small></div><div><b>{floor?`${floor.size[0].toFixed(2)}×${floor.size[1].toFixed(2)}`:'—'}</b><small>floor size, metres</small></div><div><b>{(d.cut).toFixed(2)} m</b><small>walls cut at</small></div></div>}
             {phase===1&&<Sheet data={d} now={now}/>}
       {phase===2&&<div className="d-luna-wrap">{d.replacements.slice(0,Math.max(0,lunaIndex)).map(r=><div key={r.id} className="d-done-chip"><Check size={14} aria-hidden="true"/> {r.decision?.category} → {r.assetId||'kept as scan'}</div>)}{luna&&<LunaCard key={luna.id} data={d} item={luna} crop={ui.crops[luna.id]} local={now-START[2]-lunaIndex*LUNA_SLOT}/>}</div>}
-            {phase===3&&<div className="d-swap">{d.replacements.map((r,i)=><div key={r.id} className={now>=SWAP_T+i*SWAP_DT?'on':''}><img src={`/api/objects/assets/${encodeURIComponent(r.assetId)}/preview.jpg`} alt=""/><span>{r.assetId}<small>×{r.scale.toFixed(2)} · [{r.position.map(n=>n.toFixed(2)).join(', ')}]</small></span></div>)}</div>}
+            {phase===3&&<div className="d-swap">{d.replacements.map((r,i)=><div key={r.id} className={now>=SWAP_T+i*SWAP_DT?'on':''}><img src={objectFile(r.assetId,'preview.jpg')} alt=""/><span>{r.assetId}<small>×{r.scale.toFixed(2)} · [{r.position.map(n=>n.toFixed(2)).join(', ')}]</small></span></div>)}</div>}
             {phase===4&&val&&now>START[4]+3.3&&<div className="d-stamp"><b>Checked in {val.engine} {String(val.engineVersion).split('.').slice(0,2).join('.')}</b><span>Scene loads: {val.compile==='passed'?'passed':'failed'}</span><span>Floor holds: {val.dropProbe?.status==='passed'?'passed':'not passed'}</span><small>{val.compiledGeomCount} geoms · rest z {Number(val.dropProbe?.actualRestZ).toFixed(3)} m</small></div>}
             {phase===5&&<div className="tour-result">
         {ui.robot&&<div className="d-task"><small>{ROBOT_NAME[ui.robot.id]}{ui.robot.replay.cleaningKit?' + simulated arm':''} · {ui.robot.replay.physics?'Recorded MuJoCo run':'Scripted simulation preview'}</small><b>{ui.robot.replay.task??''}</b><progress max={ui.robot.replay.duration} value={ui.robot.time} aria-label="Run progress"/></div>}

@@ -9,7 +9,7 @@ export const easeOutCubic=(t:number)=>1-Math.pow(1-clamp01(t),3);
 export const easeInOutCubic=(t:number)=>{t=clamp01(t);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2};
 export const backOut=(t:number)=>{t=clamp01(t);const c1=1.9,c3=c1+1;return 1+c3*Math.pow(t-1,3)+c1*Math.pow(t-1,2)};
 export const progress=(t:number,start:number,duration:number)=>clamp01((t-start)/duration);
-export const GREEN=0x8f6396, AMBER=0xf0a429, INK=0x111111;
+export const GREEN=0x2f9e78, AMBER=0xf0a429, INK=0x111111;
 
 function attachEdit(splat:SplatMesh,edit:SplatEdit){splat.edits=[...(splat.edits??[]),edit];splat.updateVersion()}
 function detachEdit(splat:SplatMesh,edit:SplatEdit){splat.edits=(splat.edits??[]).filter(e=>e!==edit);splat.updateVersion()}
@@ -63,7 +63,7 @@ export function createFlash(scene:THREE.Scene,position:number[]){
   return {update(p:number){const s=.05+easeOutCubic(p)*.45;a.scale.setScalar(s);b.scale.setScalar(s*1.25);m.opacity=p>0&&p<1?(1-p)*.95:0;g.opacity=p>0&&p<1?(1-p):0},
     dispose(){scene.remove(group);a.geometry.dispose();b.geometry.dispose();m.dispose();g.dispose()}};
 }
-export async function loadAsset(assetId:string){return (await new GLTFLoader().loadAsync(`/api/objects/assets/${encodeURIComponent(assetId)}/model.glb`)).scene}
+export async function loadAsset(url:string){return (await new GLTFLoader().loadAsync(url)).scene}
 export function freeObject(root:THREE.Object3D){root.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose()}}})}
 /** Project a world point to CSS pixels in the viewer canvas; null when behind the camera. */
 export function project(viewer:RoomViewer,p:THREE.Vector3){
