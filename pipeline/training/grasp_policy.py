@@ -32,6 +32,8 @@ CLIMB = .015            # an object squeezed this far up the fingers is not held
 STAYED = .008           # an object that follows the test lift by this much less was left behind or is slipping
 HELD_PIXELS = 24        # fewer pixels than this in the full-resolution picture show nothing
 NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now sees past
+REST = 8                # frames for a released object to settle before the hand leaves
+GENTLE = .006           # meters per frame while a finger may meet the object
 SET_DOWN = .002         # height of the object's base above the surface when the fingers open
 DIRECTIONS = {"left":(0.,1.),"right":(0.,-1.),"forward":(1.,0.),"back":(-1.,0.)}
 BACK = .032             # furthest that the back of any development object reached past its visible points
@@ -74,6 +76,7 @@ class GraspPolicy:
         self.plan = None
         self.goal_spot = None
         self.aside = False
+        self.rested = 0
         self.pending = None
         self.verdict = None
         self.skin = None
@@ -320,7 +323,10 @@ class GraspPolicy:
     def _descend(self, seen, now):
         x,y,z,yaw = self.plan
         if not self._there(now,x,y,z,yaw):
-            return self._to(x,y,z,yaw,0.,"descend")
+            # Slow from just above the object: at full speed a finger flips a thin one into its neighbour.
+            above = max(z,float(np.max(self.target.points[:,2]))+.03)
+            slow = max(z,now.tool[2]-GENTLE) if now.tool[2]<=above+.001 else above
+            return self._to(x,y,slow,yaw,0.,"descend")
         return self._look("open_hand")
 
     def _between(self, seen):
@@ -330,6 +336,15 @@ class GraspPolicy:
         return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)),float(hand_pose(seen.commands)[0][2]))
 
     def _after_open_hand(self, seen, now):
+        """A finger can knock the object on the way down. Closing on it then sweeps it into whatever stands beside it."""
+        view = seen.detail
+        here,gone,_ = visibility(self.target.points,view.depth,view.calibration,margin=.012)
+        if gone>GONE*(here+gone):
+            self._failed("knocked",0.,seen.t)
+            if self.count>=self.attempts:
+                return Stop("The hand kept pushing the object instead of closing around it. Turn or move the object, then ask again.","loose")
+            self._withdraw_for("release",self.travel)
+            return None
         self.before = self._between(seen)
         self._enter("close")
         return None
@@ -550,13 +565,17 @@ class GraspPolicy:
         self.wait += 1
         if now.jaw>.001:
             return self._to(*now.tool,now.yaw,self._ease(now),"place")
+        self.rested += 1
+        if self.rested<=REST:
+            return self._to(*now.tool,now.yaw,0.,"place")
         self._enter("retreat")
         return self._retreat(seen,now)
 
     def _retreat(self, seen, now):
         x,y,_,yaw = self.goal_spot
         if now.tool[2]<self.travel-.004:
-            height = now.tool[2]+(.010 if now.tool[2]<self.goal_spot[2]+.05 else .03)
+            # A round object leans on a finger. Pulling away fast sets it rolling.
+            height = now.tool[2]+(.003 if now.tool[2]<self.goal_spot[2]+.05 else .03)
             return self._to(x,y,min(height,self.travel),yaw,0.,"retreat")
         self.wait += 1
         if self.wait<20:

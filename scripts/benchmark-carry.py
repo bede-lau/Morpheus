@@ -91,7 +91,8 @@ class Truth:
             self.owner = {g:i for i,b in enumerate(bench.props) for g in bench.parts[b]}
             self.hand = {*bench.jaws,bench.palm}
         self.disturb(phase)
-        if self.step%5==0:
+        # A swap changes the joints at once, but the body positions only follow with the next physics steps.
+        if self.step%5==0 and (self.event is None or not 0<=self.step-self.event<5):
             self.look(phase)
         self.step += 1
 
@@ -138,7 +139,7 @@ class Truth:
         raised = at[self.target,2]-self.start[self.target,2]>.03
         if raised and held:
             self.lifted,self.lost = True,None
-        elif getattr(self,"lifted",False) and not held and self.lost is None and phase in ("lift","hold","carry"):
+        elif getattr(self,"lifted",False) and not held and self.lost is None and (phase in ("lift","hold","carry") or phase=="place" and raised):
             self.lost = self.step
 
     def settle(self):

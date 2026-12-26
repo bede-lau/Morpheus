@@ -338,8 +338,8 @@ class CarryMonitor:
                               "Clear the view, check the hand, then ask again.",seen.t,**measured)
         self.missing = 0
         if match<ALIKE:
-            return self._stop("identity_conflict","What the hand holds does not look like the object that was chosen. "
-                              "Check what it picked up before asking again.",seen.t,**measured)
+            return self._stop("identity_conflict","What shows in the hand does not look like the object that was chosen. "
+                              "Check the hand and the surface, then ask again.",seen.t,**measured)
         if self.reference is None:
             self.reference,self.path = Shape(points),[0.]
             share = 1.
