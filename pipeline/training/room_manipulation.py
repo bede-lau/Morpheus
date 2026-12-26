@@ -141,6 +141,8 @@ class Place:
                           size=text(v / 2 for v in size), friction=text(friction))
         for o in self.area.fixed:
             geom = room_physics.object_geom(assets, "env_object_" + o.ident, dict(dimensions=o.dimensions, shape=o.shape, friction=o.friction, rgba=o.rgba))
+            if _item(o)["triangles"] is not None:
+                geom["rgba"] = "0 0 0 0"        # drawn by `standing`
             ET.SubElement(world, "geom", dict(geom, pos=text(np.add((*o.xy, o.half_height), self.shift)), quat=text(o.quaternion)))
 
     def add_items(self, root, world, items):
@@ -154,6 +156,13 @@ class Place:
             if o["triangles"] is not None:
                 geom["rgba"] = "0 0 0 0"        # the camera draws its model instead
             ET.SubElement(body, "geom", geom)
+
+    @cached_property
+    def standing(self):
+        """The look of the objects outside the work area, which stay where they are."""
+        looks = [(o, _item(o)) for o in self.area.fixed]
+        return tuple((0, item["triangles"] @ rooms.rotation(o.quaternion).T + np.add((*o.xy, o.half_height), self.shift), item["colours"])
+                     for o, item in looks if item["triangles"] is not None)
 
     def actions(self):
         """What can be asked here, and why the rest cannot. Doors are included. The robot is put in front of each one; it does not walk there."""

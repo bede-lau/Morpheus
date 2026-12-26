@@ -105,6 +105,9 @@ class ScanRoom(Room):
         for o in self.objects:
             if o.shape == "cylinder" and abs(o.dimensions[0] - o.dimensions[1]) > 1e-6:
                 out.append((model.body(o.name).id, prism_triangles(o.dimensions), np.array(self.palette[o.name], np.uint8)))
+        for o in self.fixed:        # these belong to the world body
+            if o.shape == "cylinder" and abs(o.dimensions[0] - o.dimensions[1]) > 1e-6:
+                out.append((0, prism_triangles(o.dimensions) @ rooms.rotation(o.quaternion).T + (*o.xy, o.half_height), np.rint(np.clip(o.rgba[:3], 0, 1) * 255).astype(np.uint8)))
         return tuple(out)
 
 

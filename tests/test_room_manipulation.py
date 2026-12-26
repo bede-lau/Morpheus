@@ -304,3 +304,17 @@ def test_a_door_does_not_mix_with_other_steps(text):
     """The counter and the door are two simulations; nothing done in one is there in the other."""
     with pytest.raises(room_manipulation.NoDoor, match="only on its own"):
         room_manipulation.named_door(furnished(), text)
+
+
+def test_an_oval_thing_outside_the_work_area_is_drawn_and_solid():
+    def beside_the_edge(data):
+        mug = next(o for o in data["objects"] if o["label"] == "tin")
+        mug.update(shape="cylinder", dimensions=[.074, .108, .085], position=[.80, .95, .9425])
+    where = place("galley", beside_the_edge)
+    assert [o.name for o in where.area.fixed] == ["tin"] and len(where.standing) == 1
+    b = bench(where)
+    data, _ = b.reset()
+    geom = b.model.geom("env_object_" + where.area.fixed[0].ident)
+    corners = where.standing[0][1].reshape(-1, 3)
+    assert np.allclose((corners.min(axis=0) + corners.max(axis=0)) / 2, data.geom_xpos[geom.id], atol=.002) and geom.contype[0]
+    assert where.sensor(b).capture(data, step=0, phase="x").rgb.any()

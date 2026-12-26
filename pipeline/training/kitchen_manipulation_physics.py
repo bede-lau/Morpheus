@@ -210,6 +210,7 @@ class ManipulationBench:
         place = station(variation)
         measured = hasattr(place,"add_to")
         self.place = place if measured else None
+        self.visuals += getattr(place,"standing",())
         self.supports = {m.geom(n).id for n in (place.geoms[0] if measured else ("manip_counter",))}
         self.fixtures = {m.geom(n).id for n in place.geoms[1]} if measured else set()
         self.stance = place.stance if measured else _STANCE
