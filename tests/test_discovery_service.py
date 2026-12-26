@@ -173,7 +173,8 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
         task = "Pick up the fish"
         library = self.storage / semantic_lift.LIBRARY_NAME
         skill = dict(task=task,seed=41,layout="tabletop",categories=props,segments=[],
-                     visual_reference=[],provenance=semantic_lift.PROVENANCE,success=True,frames=[])
+                     visual_reference=[],provenance=semantic_lift.PROVENANCE,success=True,frames=[],
+                     camera_backdrop=dict(status="registered_scan",registered_kitchen=True))
         with patch.object(semantic_lift,"evaluate",return_value={"success":True}):
             semantic_lift.save_skill(library,skill)
         self.assertEqual(semantic_lift.load_skill(library,"  LIFT A FISH. ")["categories"],props)
@@ -181,14 +182,15 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
         for passed,total in ((2,3),(2,2),(3,3)):
             with (patch.object(semantic_lift,"load_skill",return_value=None) as load,
                   patch.object(semantic_lift,"discover",return_value=skill) as discover,
-                  patch.object(semantic_lift,"revalidate",return_value=dict(passed=passed,total=total)),
+                  patch.object(semantic_lift,"revalidate",return_value=dict(passed=passed,total=total,
+                                                                           registered_kitchen_passed=passed)),
                   patch.object(semantic_lift,"save_skill") as save):
                 result = dict(status="failed")
                 self.jobs._semantic(dict(task=task,seed=41,layout="tabletop",props=props,progress={}),result,
                                     check=lambda:True,active_clock=lambda:0.,set_progress=lambda _:None)
             load.assert_called_once_with(library,task)
             self.assertEqual(discover.call_args.kwargs["categories"],props)
-            self.assertEqual(result["revalidation"],dict(passed=passed,total=total))
+            self.assertEqual(result["revalidation"],dict(passed=passed,total=total,registered_kitchen_passed=passed))
             self.assertEqual(result["status"]=="passed",passed==total==3)
             self.assertEqual(save.called,passed==total==3)
 
@@ -207,7 +209,8 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(query,"fish")
             self.assertEqual(program,saved["segments"])
             self.assertEqual(reference,saved["visual_reference"])
-            return program,dict(success=True,mode="frozen",frames=[]),0
+            return program,dict(success=True,mode="frozen",frames=[],
+                                camera_backdrop=dict(status="registered_scan",registered_kitchen=True)),0
 
         result = dict(status="failed")
         with patch.object(semantic_lift,"_run",side_effect=run):

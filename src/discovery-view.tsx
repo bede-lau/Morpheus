@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { Brand } from './brand';
 import { ReuiSelect } from './reui-dropdown';
-import { cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, isManipulationTask, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type Room, type Run, type Scene } from './discovery-player';
+import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, isManipulationTask, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
 import { discoveryScene } from './discovery-scene';
 import { CameraFeed } from './discovery-camera';
 import './training.css';
@@ -9,7 +9,8 @@ import './discovery.css';
 
 const api='/api/training/discovery';
 const titles:Record<Room,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
-type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][]};
+type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
+  camera_backdrop?:CameraBackdrop};
 
 async function request<T>(path:string,options?:RequestInit):Promise<T>{
   const response=await fetch(api+path,options);
@@ -92,6 +93,7 @@ export default function Discovery(){
   const goals=run?.goals;
   // First-person record of the same run; null for archives saved before the camera was recorded.
   const trace=attempt<0?cameraTrace(run):null;
+  const backdrop=cameraBackdrop(run), backdropSummary=cameraBackdropSummary(run);
   const recognition=run&&recognitionSummary(run);
   const graspSource=run&&graspSourceSummary(run);
   const stopped=run&&stoppedBeforeMotion(run);
@@ -230,7 +232,10 @@ export default function Discovery(){
         </form>
         {error&&<p role="alert">{error}</p>}
         {run&&<section aria-label="Discovery progress">
-          <h2>{run.status==='passed'?'Verified':run.status==='failed'?(stopped?'Stopped before moving':run.progress.stage==='blind'?'Not verified: camera stopped':run.failure_code==='held_starts_failed'?'Not qualified: unseen starts':'Not verified'):run.paused?'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':'Exploring controls'}</h2>
+          <h2>{run.status==='passed'?(run.kind==='semantic-lift'&&run.room==='kitchen'&&!backdrop?.registered_kitchen?
+            'Archived lift · camera backdrop unverified':'Verified'):run.status==='failed'?(stopped?'Stopped before moving':run.progress.stage==='blind'?'Not verified: camera stopped':run.failure_code==='held_starts_failed'?'Not qualified: unseen starts':'Not verified'):run.paused?'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':'Exploring controls'}</h2>
+          {backdropSummary&&<p role={run.room==='kitchen'&&!backdrop?.registered_kitchen?'alert':undefined}>
+            Camera backdrop: {backdropSummary}</p>}
           {recognition&&<p aria-label={recognition.refused?'Request refusal':'Camera recognition'}>{recognition.text}</p>}
           <progress max={run.progress.budget} value={run.progress.trial} aria-label="Discovery trials"/>
           <p role="status">{run.progress.trial} / {run.progress.budget} trials
@@ -265,7 +270,9 @@ export default function Discovery(){
           <h2>First-person preview · before motion</h2>
           <p>Scene props: {(run?.props??configuration?.props??props.filter(Boolean)).map(name=>propLabels[name]??name).join(', ')||'None selected'}
             {configuration&&` · ${configuration.layout} · seed ${configuration.seed}`}</p>
-          {readyPreview?<><div className="discover-preview-images">
+          {readyPreview?<>{readyPreview.camera_backdrop&&!readyPreview.camera_backdrop.registered_kitchen&&
+            <p role="alert">Camera backdrop: {cameraBackdropSummary(readyPreview)}. This preview is not from the registered kitchen.</p>}
+          <div className="discover-preview-images">
             <figure><img src={readyPreview.rgb} alt="Initial head camera RGB"/><figcaption>Head camera · RGB</figcaption></figure>
             <figure><img src={readyPreview.depth} alt="Initial head camera depth"/><figcaption>Head camera · depth (mm)</figcaption></figure>
           </div><div className="discover-depth-legend" aria-label="Depth scale in millimeters">
