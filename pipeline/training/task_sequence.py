@@ -19,6 +19,7 @@ STEP_REPLANS = 2
 TASK_REPLANS = 3
 SAVED_STARTS = 3
 MAX_SKILLS = 64
+POLICY_KEYS = {"policy","grasp_model"}      # what may differ when an operator lets another policy continue
 # A failure that a fresh plan may fix, once a new look shows the target alone, at rest and out of the hand.
 RETRY = {"slipped","missed","loose","slip","lift_short","grasp_miss","destination_moved","target_moved","placement_unverified","not_complete"}
 # Nothing the robot saw can be trusted, or it touched what it should not have.
@@ -76,6 +77,7 @@ class CheckpointError(ValueError):
             "checkpoint_schema":"The saved progress comes from another version.",
             "checkpoint_room":"The room changed since this task was saved.",
             "checkpoint_provenance":"The robot's software changed since this task was saved.",
+            "checkpoint_policy":"Only an approved version that an operator named may continue this task.",
             "checkpoint_final":"This task has ended and cannot continue."}
 
     def __init__(self, code):
@@ -338,15 +340,32 @@ def start(text, world, path, *, plan=None):
     return run
 
 
-def resume(path, world):
-    """Pick a task up in a new process. The first thing it does is look."""
+def _policy_change(old, new, accept_policy, operator, approved):
+    """What to note when another policy takes a task over, or CheckpointError. Only the policy and its weights may differ."""
+    if accept_policy is None or any(old.get(k)!=new.get(k) for k in (set(old)|set(new))-POLICY_KEYS):
+        raise CheckpointError("checkpoint_provenance")
+    if (not isinstance(operator,str) or not operator.strip() or accept_policy!=new.get("grasp_model")
+            or accept_policy not in approved):
+        raise CheckpointError("checkpoint_policy")
+    return dict(operator=operator.strip(),before={k:old.get(k) for k in sorted(POLICY_KEYS)},
+                after={k:new.get(k) for k in sorted(POLICY_KEYS)})
+
+
+def resume(path, world, *, accept_policy=None, operator=None, approved=()):
+    """Pick a task up in a new process. It looks at every finished step again before the next one starts.
+
+    ``accept_policy`` is the weights digest of the one other policy that an operator allows to continue, for example
+    after a rollback. It must be the policy that is installed here and one of the ``approved`` digests.
+    """
     record = load(path)
     if record["room"]!=dict(world.room):
         raise CheckpointError("checkpoint_room")
-    if record["provenance"]!=json.loads(json.dumps(dict(world.provenance))):
-        raise CheckpointError("checkpoint_provenance")
+    now = json.loads(json.dumps(dict(world.provenance)))
+    change = None if record["provenance"]==now else _policy_change(record["provenance"],now,accept_policy,operator,approved)
     if record["status"] in ("done","refused") or (record["stop"] or {}).get("code") in NEVER_RESUMED:
         raise CheckpointError("checkpoint_final")
+    if change is not None:
+        record = dict(record,provenance=now,policy_changes=[*record.get("policy_changes",[]),change])
     run = Run(record,world,path,task_plan.validate(record["plan"],record["text"]))
     if not world.hand_empty():
         run._stop("hand_not_empty")
@@ -365,7 +384,7 @@ def _key(text):
 
 
 def _whole(record):
-    return (record["status"]=="done" and record["steps"] and all(s["state"]=="verified" for s in record["steps"])
+    return (record["status"]=="done" and record["steps"] and not record.get("policy_changes") and all(s["state"]=="verified" for s in record["steps"])
             and record["sha256"]==_digest(record))
 
 

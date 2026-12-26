@@ -341,6 +341,48 @@ def test_a_damaged_or_foreign_checkpoint_is_refused_before_looking(tmp_path):
     assert code(json.dumps(S.seal(record)))=="checkpoint_corrupt"
 
 
+def _handed_over(tmp_path, **changes):
+    """A task whose first step was verified by one policy, and the same room with another policy installed."""
+    room,path = Room(),tmp_path/"c.json"
+    room.provenance = {"policy":1,"grasp_model":"new-weights","selector":"s"}
+    room.kill = 2,"before"
+    drive(room,path)
+    other = copy.copy(room)
+    other.kill,other.provenance = None,{"policy":1,"grasp_model":"old-weights","selector":"s",**changes}
+    return other,path
+
+
+def test_another_policy_continues_only_if_named_by_an_operator_and_approved(tmp_path):
+    room,path = _handed_over(tmp_path)
+    looks,before = room.looks,path.read_text()
+    named = dict(accept_policy="old-weights",operator="Sam",approved=("old-weights",))
+    for wrong,code in ((dict(),"checkpoint_provenance"),(dict(named,operator=" "),"checkpoint_policy"),
+                       (dict(named,operator=None),"checkpoint_policy"),(dict(named,approved=()),"checkpoint_policy"),
+                       (dict(named,accept_policy="new-weights",approved=("new-weights",)),"checkpoint_policy")):
+        with pytest.raises(S.CheckpointError) as caught:
+            S.resume(path,room,**wrong)
+        assert caught.value.code==code and room.looks==looks and path.read_text()==before
+    changed,path_2 = _handed_over(tmp_path/"b",selector="other")
+    with pytest.raises(S.CheckpointError) as caught:
+        S.resume(path_2,changed,**named)
+    assert caught.value.code=="checkpoint_provenance", "only the policy may differ"
+    done = [i for i,_ in room.log]
+    final = S.resume(path,room,**named).go()
+    assert final["status"]=="done" and room.looks>looks
+    assert 1 not in [i for i,_ in room.log][len(done):], "the finished step is looked at, not repeated"
+    assert final["policy_changes"][0]["operator"]=="Sam" and final["policy_changes"][0]["after"]["grasp_model"]=="old-weights"
+    with pytest.raises(ValueError):
+        S.save_skill(tmp_path/"skills.json",final,[final]*3)
+
+
+def test_another_policy_does_not_continue_past_a_step_that_was_undone(tmp_path):
+    room,path = _handed_over(tmp_path)
+    room.at["cup"] = ("counter",0)
+    moves = len(room.log)
+    final = S.resume(path,room,accept_policy="old-weights",operator="Sam",approved=("old-weights",)).go()
+    assert final["stop"]["code"]=="completed_step_undone" and len(room.log)==moves
+
+
 def test_only_a_whole_verified_sequence_with_three_new_starts_is_saved(tmp_path):
     library = tmp_path/"skills.json"
     done = drive(Room(),tmp_path/"a.json")
