@@ -1,4 +1,5 @@
 """The calibrated selector: which proposal it picks, when it refuses, and what it tells the person."""
+from types import SimpleNamespace
 import numpy as np
 import pytest
 
@@ -258,3 +259,41 @@ def test_the_damping_only_shrinks():
     for name in ("damping","damping_alone"):
         size = np.linalg.eigvalsh(fitted[name]@fitted[name].T)
         assert size.min()>=-1e-6 and size.max()<1.
+
+
+def overhead(*boxes):
+    """A frame from straight above a counter: (rows, columns, height above the counter) in the detailed picture."""
+    camera = dict(width=640,height=480,fx=800.,fy=800.,cx=319.5,cy=239.5,pixel_scale=4.,work_volume=((-1.,-1.,-.01),(1.,1.,.6)),
+                  T_mount_camera=[1.,0.,0.,0., 0.,-1.,0.,0., 0.,0.,-1.,1., 0.,0.,0.,1.])
+    depth = np.full((480,640),1.)
+    for rows,columns,height in boxes:
+        depth[rows,columns] = 1.-height
+    return np.full((480,640,3),120,np.uint8),depth,camera
+
+
+BOOK,HAND = np.s_[100:200],np.s_[200:290]
+
+
+def test_a_large_thing_resting_on_the_counter_is_seen_but_a_hand_in_the_air_is_not():
+    found = perception.discover_candidates(*overhead((BOOK,HAND,.03)))
+    assert [c.large for c in found]==[True] and found[0].estimate.visible_px>7200
+    assert perception.discover_candidates(*overhead((BOOK,HAND,.31)))==()
+    assert perception.discover_candidates(*overhead((np.s_[50:400],np.s_[50:500],.03)))==()     # a shelf, not an object
+    assert [c.large for c in perception.discover_candidates(*overhead((np.s_[100:140],np.s_[200:240],.03)))]==[False]
+
+
+def test_a_large_thing_can_be_found_but_is_never_lifted(monkeypatch):
+    rgb,depth,camera = overhead((BOOK,HAND,.03))
+    model = Model("book",[{"request":8.}])
+    found = perception.discover_candidates(rgb,depth,camera)
+    assert ranking.locate(found,["book"],rgb,depth,camera,model)["book"][0] is found[0]
+    tracker = SimpleNamespace(query="book",competition=Model("book",[{"request":8.}]),reference=None)
+    with pytest.raises(perception.SelectionError,match="too large") as refused:
+        perception.SemanticTracker._select_calibrated(tracker,found,rgb,depth,camera)
+    assert refused.value.evidence["status"]=="too_large"
+
+
+def test_a_refusal_says_where_the_closest_match_is_so_a_person_can_be_asked():
+    rgb,depth,found = scene(2)
+    chosen,evidence = ranking.select(found,"teapot",rgb,depth,CAMERA,Model("teapot",[{"apple":7.},{"request":.5}]))
+    assert chosen is None and evidence["closest"] in [list(c.estimate.pos_base) for c in found]

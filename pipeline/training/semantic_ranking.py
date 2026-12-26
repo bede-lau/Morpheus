@@ -170,7 +170,7 @@ def decide(query, request, context, alone, pixels, fitted, *, modifier=None, mem
     best = int(order[0])
     confidence = 1./(1.+np.exp(-np.clip(margins+bar,-50.,50.)))
     evidence = dict(confidence=float(confidence[best]),runner_up=float(confidence[order[1]]) if len(order)>1 else 0.,
-                    threshold=fitted["threshold"],similarity=float(similarity[best]),margin=float(rows[best,1]),
+                    threshold=fitted["threshold"],closest=best,similarity=float(similarity[best]),margin=float(rows[best,1]),
                     nearest_name=names[others[best].argmax()] if rows[best,1]<0. and similarity[best]>=NAMEABLE else None)
     if not margins[best]>=0.:
         if margins[best]>=-slack:
@@ -187,6 +187,13 @@ def decide(query, request, context, alone, pixels, fitted, *, modifier=None, mem
     rest = copies(best,margins,look@look[best],pixels)
     evidence["copies"] = len(rest)
     return (None,"ambiguous",evidence) if len(rest) else (best,"selected",evidence)
+
+
+def _place(evidence, visible):
+    """Turn the best match's index into where it is, so a person can be asked whether it is the object."""
+    if "closest" in evidence:
+        evidence["closest"] = [float(v) for v in visible[evidence["closest"]].estimate.pos_base]
+    return evidence
 
 
 def explain(query, status, evidence):
@@ -259,7 +266,7 @@ def select(candidates, query, rgb, depth, camera, model, *, reference=None, exam
         rest = np.delete(alike,index)
         rival = float(rest.max()) if len(rest) else -1.
         evidence["memory"] = dict(similarity=float(alike[index]),margin=float(alike[index]-rival))
-    return None if index is None else visible[index],dict(base,**evidence,status=status)
+    return None if index is None else visible[index],dict(base,**_place(evidence,visible),status=status)
 
 
 def settle(ask, names):
@@ -289,5 +296,5 @@ def locate(candidates, names, rgb, depth, camera, model, *, examples=None):
     pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
     shown = {name:_shown((examples or {}).get(name)) for name in names}
     found = settle(lambda name,slack:_ask(name,look,pixels,model,fitted,shown=shown[name],slack=slack),names)
-    return {name:(None if index is None else visible[index],{**_base(name,candidates),**evidence,"status":status})
+    return {name:(None if index is None else visible[index],{**_base(name,candidates),**_place(evidence,visible),"status":status})
             for name,(index,status,evidence) in found.items()}
