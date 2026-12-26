@@ -234,7 +234,7 @@ export default function Discovery(){
     :run.paused?'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':policy?'Running the vision policy':'Exploring controls';
   const tone:Tone=!run||run.status==='refine'?'live':run.status==='passed'?archived?'warn':'ok':'bad';
   const setup=configuration?`${configuration.props.length} chosen objects · ${configuration.layout} · seed ${configuration.seed}`:customEnabled?'Not complete':'';
-  const blocker=ownRoom&&!own?'Checking your room…':ownRoom&&!own!.check.ready?'Fix the room first. What to do is listed above.':ownRoom&&!own!.current?'The room has changed since this run.':!task.trim()?'Type a task or pick an example to start.':customEnabled&&!languageTask?'Ask to pick up one object, for example “Pick up the small metal lantern.” The prompt does not change the scene.'
+  const blocker=ownRoom&&!own?offline?'Start the simulator first.':'Checking your room…':ownRoom&&!own!.check.ready?'Fix the room first. What to do is listed above.':ownRoom&&!own!.current?'The room has changed since this run.':!task.trim()?'Type a task or pick an example to start.':customEnabled&&!languageTask?'Ask to pick up one object, for example “Pick up the small metal lantern.” The prompt does not change the scene.'
     :customEnabled&&!configuration?'Choose every object and a whole-number seed.':customEnabled&&!readyPreview?'Check the robot’s view first, then Discover.':'';
 
   return <Shell section="teach" page="discover" title="Discover skills" next={run?.status==='passed'?{label:'Compare robots',href:'/?view=workspace'}:undefined}>
@@ -296,7 +296,7 @@ export default function Discovery(){
             {languageTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
             {!languageTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
-              :help?`Objects you can name: ${help.objects}.`:'Loading the room…'}</p>}
+              :help?`Objects you can name: ${help.objects}.`:offline?'Start the simulator to see what the robot can do here.':'Loading the room…'}</p>}
             {languageTask&&controllers.length>1&&<fieldset disabled={sceneControlsLocked}>
               <legend>How should it learn?</legend>
               <div className="seg">
