@@ -24,6 +24,18 @@ class Rig:
     opening: float      # clear width between open pads
     boxes: tuple        # gripper solids in the tool frame with the jaw open: (center, half extents)
     home: tuple         # tool position at reset
+    trail: float = .7   # frames by which the hand trails its command
+
+    def on_hand(self, points, tool, yaw, jaw, margin):
+        """Boolean per point in the tool frame: is it on the hand's own solids, with the fingers at ``jaw``?
+        Here the hand is level and both fingers slide to the middle. A hand that moves differently overrides this."""
+        hit = np.zeros(len(points),bool)
+        for i,(center,half) in enumerate(self.boxes):
+            center = np.array(center,float)
+            if i:
+                center[1] -= math.copysign(jaw,center[1])
+            hit |= np.all(np.abs(points-center)<np.add(half,margin),axis=1)
+        return hit
 
 
 @dataclass(frozen=True)
