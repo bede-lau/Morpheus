@@ -3,7 +3,7 @@
  "status": "Draft. It is frozen, with a new id, after issues 30 and 33 are merged and before any policy runs on it.",
  "training": {"objects": "procedural shapes in pipeline.training.train_grasp only", "first": 65500000, "last": 65999999},
  "development": {
-  "first": 65000000, "last": 65499999, "repeats": 8,
+  "first": 65000000, "last": 65499999, "repeats": 16,
   "families": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"]
  },
  "rounds": [

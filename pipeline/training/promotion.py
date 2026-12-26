@@ -137,6 +137,11 @@ def _lines(path):
 
 # ---- the split
 
+def ask(name, moves, k):
+    """A lift, or in turn a move to each of the sides in ``moves``."""
+    return f"Move the {name} to the {moves[k%len(moves)]}" if moves else f"Pick up the {name}"
+
+
 def cases(split, number, stage):
     """The hidden cases of one stage of one round. The first object of a scene is requested, the others keep it company."""
     seed,result = split["rounds"][number-1][stage],[]
@@ -146,7 +151,7 @@ def cases(split, number, stage):
             layout,station = places[k%len(places)]
             for objects in group["scenes"]:
                 result.append(dict(id=f"{seed}-{objects[0]}",seed=seed,layout=layout,station=station,track=group["track"],role=group["role"],
-                                   family=objects[0],categories=list(objects),request="Pick up the "+objects[0]))
+                                   family=objects[0],categories=list(objects),request=ask(objects[0],group.get("moves"),k)))
                 seed += 1
     return result
 

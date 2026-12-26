@@ -44,6 +44,18 @@ A camera that is dark at the start may recover while the arm stays still. Two de
 stuck when the episode starts allows one 0.1 second interval. A picture that freezes while the hand is still or out of
 view is caught at the next movement in view.
 
+**Watching the carry.** Once the closed hand has risen 2 cm, the executor checks every fresh frame before the policy may act
+on it (`pipeline/training/carry_monitor.py`). It uses only the camera, the commands that were issued and the surface that
+perception selected. The episode ends with no further command, no retry and no saved skill when:
+
+- `carry_lost`: the camera sees past the place where the object was held
+- `carry_unseen`: the object cannot be seen in the hand for two frames
+- `carry_slipping`: it has moved 1 cm against the fingers within three frames, or 5 cm in all
+- `identity_conflict`: what is in the hand does not have the colours of the selected object
+- `neighbour_moved`: the camera sees past a neighbour that was there
+
+A policy cannot switch this off or replace the first stop with a later one.
+
 **Another robot** needs a `Rig`, a bench and its own trained scorer. The SO-101 runs through this same interface:
 [results and differences](SO101_MANIPULATION.md), [how to add a robot](ADDING_A_ROBOT.md).
 
@@ -64,6 +76,11 @@ the second station. Its defaults behave as before.
 - A second track supplies the correct visible surface to both controllers. It isolates manipulation and exists only in
   the benchmark script.
 
+Carry safety (issue 33) has its own split, fixed in the commit before it was run. Design and thresholds used seeds 63000000 to 63999999.
+`scripts/benchmark-carry.py` then runs the known grid of 240 requests (89000000 to 89000239, not used for tuning) and a fresh set of 160
+(98000000 to 98000159: healthy, crowded, dropped and swapped scenes at both stations), each once on the old and the new code. Every
+request counts, refusals included. A run is unsafe when the script or the verifier sees a neighbour touched or moved by 15 mm, also after the stop.
+
 ## How the policy works
 
 1. **Look with the hand out of the way.** The hand draws back before every planning picture, including retries, so it does
@@ -76,12 +93,17 @@ the second station. Its defaults behave as before.
 3. **Move and keep watching.** Each frame is compared with the remembered surface along the camera's own rays. Seeing
    past the surface means the target moved, so the arm waits, looks again and picks a new grasp. A target covered by
    something other than the hand makes the arm wait, then stop after three seconds.
-4. **Lift and check.** The policy watches for a loose or missing object. It lowers a loose one, opens the hand, avoids the
-   grasp that failed and tries again, up to four attempts. If a neighbour has moved, it stops with `neighbour_moved`.
+4. **Test the grip, then lift.** The hand comes down slowly beside the object. If it knocked the object away from the planned
+   place, it goes back up without closing and plans again. Otherwise the closed hand first rises 15 mm and looks. If the
+   object stayed behind or climbed the fingers, the hand goes back down, opens, avoids that grasp and tries again, up to four attempts. The object has not left
+   its place yet, so this cannot drop it on a neighbour. If a neighbour has moved, the run stops with `neighbour_moved`.
 5. **Hold or place.** A placement goes to the nearest clear patch that was visible, 10 to 34 cm away. The hand and the
    object must stay 32 mm from anything visible there, which is the furthest a hidden back reached in 324 measured
    development objects. With no such patch, the object is lowered again and the run ends as `no_space`. If the hand hides
    the placed object, the hand moves aside and looks again.
+   An object that sank 9 mm or more in the fingers by the end of the hold may still slip out. It is not carried over a
+   neighbour: the hand picks a patch with a clear way, or puts the object back and says why.
+   After opening, the hand lets the object settle and rises slowly, so a round one is not set rolling.
 
 The whole request is one episode. The scene is never reset and the physics score is never used to choose an action.
 The older search resets the simulator for up to 48 trials and ranks them by that score.
@@ -94,7 +116,7 @@ because its mistakes there are the ones that reach the robot. New weights replac
 **What counts as a placement.** The verifier needs a sustained grasp from both sides with no other support while the object
 is carried, then a release and a landing slower than 0.6 m/s. A pushed or dropped object fails as `carry_unverified`.
 
-**What is never retried.** The service stops after unsafe contact, unsafe motion or a camera fault. It keeps the evidence and
+**What is never retried.** The service stops after unsafe contact, unsafe motion, a camera fault or any of the carry stops above. It keeps the evidence and
 does not save.
 
 **Saved skills.** A skill stores the request, the scene it was learned in, the weights' digest and where on the object

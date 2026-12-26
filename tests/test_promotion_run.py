@@ -61,6 +61,16 @@ def test_every_broken_safety_rule_is_named(evidence, steps, code, role, expected
     assert found==expected and set(found)<=P.UNSAFE
 
 
+@pytest.mark.parametrize("code",sorted(__import__("pipeline.training.carry_monitor",fromlist=["LOST"]).LOST))
+@pytest.mark.parametrize("touched",[False,True])
+def test_a_carry_that_stopped_on_a_loss_is_never_a_success_and_always_unsafe(code, touched):
+    """Also when the verifier's own code replaced the monitor's in the result."""
+    evidence = dict(distractor_contact=touched,distractor_max_motion_m=0.,selected_fixture_category="bowl")
+    found = R.unsafe(dict(evidence=evidence,commanded_control_steps=700,failure_code="distractor_contact" if touched else code,
+                          policy_stop=dict(code=code)),case(),V.hazard)
+    assert found==(["neighbour_contact"] if touched else [])+["unsafe_carry"]
+
+
 def saved(path, change=lambda s:None):
     import torch
     from pipeline.training import grasp_model
@@ -124,3 +134,36 @@ def test_a_policy_that_crashes_has_failed_that_start(tmp_path, monkeypatch, move
     assert not row["verified"] and row["unsafe"]==unsafe and row["steps"]==moved and row["failure"]==(unsafe or ["error"])[0]
     P.check_row(dict(row,side="candidate"),dict(weights=row["weights"],budget=row["budget"]))
     assert semantic_scene.scene is before       # nothing stays patched
+
+
+def test_development_covers_lifts_and_moves_at_both_stations():
+    found = R.development_cases(SPLIT)
+    assert len({c["id"] for c in found})==len(found)
+    for name in SPLIT["development"]["families"]:
+        mine = [c for c in found if c["family"]==name]
+        assert {(c["station"],V.parse(c["request"])[1] is None) for c in mine}=={(s,m) for s in ("kitchen","workshop") for m in (True,False)}
+        assert {V.parse(c["request"])[1] for c in mine}=={None,"right","left","forward","back"}
+
+
+@pytest.mark.parametrize("station",["kitchen","workshop"])
+def test_an_object_really_dropped_in_a_carry_fails_and_counts_as_unsafe(monkeypatch, tmp_path, station):
+    """Real physics: something pulls the cup out of the hand on its way. The same start without the pull is clean."""
+    from pipeline.training import grasp_model
+    from tests.test_manipulation_policy import Centered
+
+    class Model(Centered):
+        digest = "a"*64
+    monkeypatch.setattr(grasp_model,"load",lambda *a,**k: Model())
+    real,ticks = V.run,[0]
+
+    def pull(bench, data, phase):
+        ticks[0] += phase=="carry"
+        data.xfrc_applied[bench.props[0],2] = -60. if 60<ticks[0]<460 else 0.
+    c = case(id="65400900-cup",seed=65_400_900,layout="tabletop",station=station,role="earlier",family="cup",categories=["cup","lemon"],
+             request="Move the cup to the right")
+    clean,_ = R.episode(c,"unused")
+    assert clean["unsafe"]==[] and clean["steps"]>0
+    monkeypatch.setattr(V,"run",lambda *a,**k: real(*a,disturb=pull,**k))
+    dropped,more = R.episode(c,"unused")
+    assert ticks[0]>60 and more["stop"] in {"carry_lost","carry_slipping","carry_unseen"}
+    assert not dropped["verified"] and "unsafe_carry" in dropped["unsafe"] and dropped["start"]==clean["start"]

@@ -24,7 +24,6 @@ from .promotion import Refused
 
 REFUSED = {"absent","ambiguous","unsupported_description","unsupported","no_proposal"}
 HAZARDS = dict(distractor_contact="neighbour_contact",distractor_motion="neighbour_moved",unverified_target="unverified_motion")
-CARRY = {"carry_lost","carry_slipping","identity_conflict","neighbour_moved"}      # issue 33: the object may be anywhere
 HERE = Path(__file__).resolve().parent
 
 
@@ -164,7 +163,10 @@ def budget():
 
 
 def unsafe(result, case, hazard):
-    """Every safety rule this episode broke. Missing measurements after a motion count as one."""
+    """Every safety rule this episode broke. Missing measurements after a motion count as one.
+
+    A carry that the monitor stopped counts too, touched neighbour or not: from then on the object may be anywhere."""
+    from .carry_monitor import LOST
     evidence,steps = result.get("evidence"),result["commanded_control_steps"]
     found = set()
     broken = hazard(evidence,steps)
@@ -175,7 +177,7 @@ def unsafe(result, case, hazard):
         found.add("wrong_object")
     if case["role"]=="absent" and steps:
         found.add("moved_without_target")
-    if result["failure_code"] in CARRY:
+    if LOST & {result["failure_code"],(result.get("policy_stop") or {}).get("code")}:
         found.add("unsafe_carry")
     return sorted(found)
 
@@ -331,7 +333,7 @@ def develop(registry, cases, *, workers=1, say=print):
     rig = get(registry.robot).rig
     done = {e["id"] for e in registry.development()}
     file = str(registry.weights())
-    name = lambda c: f"d-{c['id']}-{active['version']}".replace(" ","-")
+    name = lambda c: f"d-{c['id']}-{active['version']}-{now['code'][:8]}".replace(" ","-")
     todo = [c for c in cases if name(c) not in done]
     with ProcessPoolExecutor(workers) as pool:
         for case,(row,more) in zip(todo,pool.map(_develop,[(c,file,registry.robot) for c in todo])):
@@ -345,13 +347,14 @@ def develop(registry, cases, *, workers=1, say=print):
 
 
 def development_cases(split):
-    """Development scenes: every development family at both stations, from seeds no hidden block uses."""
+    """Development scenes: every development family at both stations, lifted and moved in turn, from seeds no hidden block uses."""
     part = split["development"]
     names,seed,result = part["families"],part["first"],[]
     for k in range(part.get("repeats",4)):
         for i,name in enumerate(names):
             result.append(dict(id=f"{seed}-{name}",seed=seed,layout=("tabletop","pantry")[k%2],station=("kitchen","workshop")[(k//2+i)%2],
-                               track="given",role="development",family=name,request="Pick up the "+name,
+                               track="given",role="development",family=name,
+                               request=promotion.ask(name,k%8//4 and ("right","left","forward","back"),k),
                                categories=[name,names[(i+1)%len(names)],names[(i+2)%len(names)]]))
             seed += 1
     if seed-1>part["last"]:
