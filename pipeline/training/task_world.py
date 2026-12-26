@@ -386,7 +386,7 @@ class SimulatedWorld:
         if stop is not None:
             return Outcome(False,stop.code,stop.reason,commands,evidence)
         if not ok:
-            return Outcome(False,"grader_disagrees",f"The finished motion did not pass independent verification ({code}).",commands,evidence)
+            return Outcome(False,"grader_disagrees","The arm finished, but the check in simulation did not confirm the move.",commands,evidence)
         self.learned[step.target] = dict(grasp=policy.memory(),view=seen.objects[step.target]["view"])
         if step.to is None:
             self.holding = step.id
