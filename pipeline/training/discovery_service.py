@@ -28,7 +28,8 @@ from .vision_verifier import MAX_BYTES, MAX_FRAMES
 CONTROLLERS = ("search","vision")
 # Four whole camera episodes, each with several recognition passes, plus loading the models once.
 VISION_SECONDS = 240.
-RETRY_WITHOUT_SKILL = {"slipped","missed","slip","lift_short","grasp_miss","no_grasp"}
+# Only failures that left the object in its place. Losing it after that, whatever it was, is final.
+RETRY_WITHOUT_SKILL = {"missed","loose","grasp_miss","no_grasp"}
 
 
 def _read_lift_evidence(record):
@@ -413,12 +414,12 @@ class DiscoveryJobs:
             return vision_manipulation.run(task,skill=saved,progress=lambda p:set_progress(dict(p,**origin)),**scene)
 
         nominal = attempt(skill)
-        # A camera or perception stop is final, and so is an unsafe run. Only a failed grasp may be retried without the saved skill.
+        # A camera or perception stop is final, and so is an unsafe run or a lost carry. Only a failed grasp may be retried without the saved skill.
         unsafe = vision_manipulation.hazard(nominal["evidence"],nominal["commanded_control_steps"])
         if skill is not None and unsafe is None and nominal["failure_code"] in RETRY_WITHOUT_SKILL:
             result["reuse_skip_reason"] = nominal["failure_code"]
             skill,source,nominal = None,"vision_policy",attempt(None)
-        result.update({k:nominal[k] for k in ("frames","failure_code","mode","attempts","recoveries")},source=source,
+        result.update({k:nominal[k] for k in ("frames","failure_code","mode","attempts","recoveries")},carry=nominal.get("carry"),source=source,
                       policy_stop=nominal.get("policy_stop"),
                       evidence=semantic_lift.reported_evidence(nominal["evidence"]),recognition=nominal.get("recognition"))
         if "prop_revisions" in nominal:
