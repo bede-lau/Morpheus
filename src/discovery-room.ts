@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SparkRenderer, SplatEdit, SplatEditRgbaBlendMode, SplatEditSdf, SplatEditSdfType, SplatFileType, SplatMesh } from '@sparkjsdev/spark';
 import { createSplatCutaway } from './cutaway';
-import { drawnSize, objectNode, solidMesh } from './room-objects';
+import { drawnSize, objectNode, solidMesh, SOLID_ORDER } from './room-objects';
 import { scanUrl } from './rooms';
 import type { MeasuredObject, MeasuredProp, OwnRoomScene } from './discovery-player';
 
@@ -22,7 +22,7 @@ export function ownRoomLayer(scene: THREE.Scene, view: THREE.WebGLRenderer, data
     edit.updateMatrixWorld(true); room.edits = [...(room.edits ?? []), edit]; room.updateVersion();
   }
   const shapes = new THREE.Group(), glass = new THREE.MeshStandardMaterial({ color: '#d9822b', transparent: true, opacity: .32, depthWrite: false }), plain = new THREE.MeshStandardMaterial({ color: '#b9b3a6', roughness: .9 });
-  const walls = data.statics.map(([, position, quaternion, dimensions]) => { const mesh = solidMesh({ dimensions, shape: 'box', rgba: [] }, glass); place(mesh, position, quaternion); shapes.add(mesh); return mesh; });
+  const walls = data.statics.map(([, position, quaternion, dimensions]) => { const mesh = solidMesh({ dimensions, shape: 'box', rgba: [] }, glass); mesh.renderOrder = SOLID_ORDER; place(mesh, position, quaternion); shapes.add(mesh); return mesh; });
   scene.add(shapes);
   const nodes = new Map<string, ReturnType<typeof objectNode> & { shell: THREE.Mesh }>();
   const sizes: Record<string, number[]> = {};
@@ -32,7 +32,7 @@ export function ownRoomLayer(scene: THREE.Scene, view: THREE.WebGLRenderer, data
     let entry = nodes.get(id);
     if (!entry) {
       const node = objectNode({ assetId: item.asset, dimensions: item.dimensions, shape: item.shape, rgba: item.rgba }, () => { if (!disposed) { note(id); invalidate(); } }, () => { if (!disposed) fail('An object model could not load, so its plain shape is shown.'); });
-      const shell = solidMesh(item, glass); entry = Object.assign(node, { shell }); nodes.set(id, entry); scene.add(node.node, shell); note(id);
+      const shell = solidMesh(item, glass); shell.renderOrder = SOLID_ORDER; entry = Object.assign(node, { shell }); nodes.set(id, entry); scene.add(node.node, shell); note(id);
     }
     entry.node.visible = true; place(entry.node, position, quaternion); place(entry.shell, position, quaternion); entry.shell.scale.fromArray(item.dimensions).multiplyScalar(1.004); entry.shell.visible = solid;
   }

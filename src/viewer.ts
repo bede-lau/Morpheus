@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SOLID_ORDER } from './room-objects';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -48,7 +49,7 @@ export class RoomViewer {
     try { const [,loaded]=await Promise.all([room.initialized,meshUrl?new GLTFLoader().loadAsync(meshUrl):Promise.resolve(null)]);geometry=loaded?.scene||null; }catch(e){if(token===this.generation)this.clearSource();throw e}
     if(token!==this.generation){room.dispose();return null}
     this.mesh=geometry;
-    if(this.mesh){this.sourceRoot.add(this.mesh);this.mesh.traverse(o=>{if(o instanceof THREE.Mesh)o.material=new THREE.MeshStandardMaterial({color:0x648c80,transparent:true,opacity:.24,side:THREE.DoubleSide,wireframe:false,depthWrite:false})});this.mesh.visible=false;}
+    if(this.mesh){this.sourceRoot.add(this.mesh);this.mesh.traverse(o=>{if(o instanceof THREE.Mesh){o.renderOrder=SOLID_ORDER;o.material=new THREE.MeshStandardMaterial({color:0x648c80,transparent:true,opacity:.24,side:THREE.DoubleSide,wireframe:false,depthWrite:false})}});this.mesh.visible=false;}
     this.baseRotation.setFromAxisAngle(new THREE.Vector3(1,0,0),up==='y-down'?-Math.PI/2:up==='y-up'?Math.PI/2:0);
     this.sourceRoot.quaternion.copy(this.baseRotation);this.sourceRoot.updateMatrixWorld(true);
     this.hooks.onStatus('Sampling the room surfaces…');
@@ -113,7 +114,7 @@ export class RoomViewer {
   setBoxes(colliders:Collider[]){
     this.transform.detach();this.colliderRoot.clear();for(const mesh of this.boxes.values()){mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();for(const child of mesh.children){if(child instanceof THREE.LineSegments){child.geometry.dispose();(child.material as THREE.Material).dispose()}}}this.boxes.clear();
     for(const c of colliders){const color=c.role==='floor'?0x859f93:0x36a38a;const box=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color,transparent:true,opacity:c.role==='floor'?.09:.16,depthWrite:false}));box.position.fromArray(c.position);box.scale.fromArray(c.size);if(c.quaternion){const[w,x,y,z]=c.quaternion;box.quaternion.set(x,y,z,w).normalize()}box.userData.id=c.id;
-      const lines=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),new THREE.LineBasicMaterial({color,transparent:true,opacity:.65}));box.add(lines);this.colliderRoot.add(box);this.boxes.set(c.id,box)}this.select(this.selected);
+      const lines=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),new THREE.LineBasicMaterial({color,transparent:true,opacity:.65}));box.renderOrder=SOLID_ORDER;lines.renderOrder=SOLID_ORDER+1;box.add(lines);this.colliderRoot.add(box);this.boxes.set(c.id,box)}this.select(this.selected);
   }
   select(id:string|null){this.selected=id;this.transform.detach();for(const [key,box]of this.boxes){const mat=box.material as THREE.MeshBasicMaterial;mat.color.set(key===id?0xe6a443:key==='floor'?0x859f93:0x36a38a);mat.opacity=key===id?.4:.14;}const selected=id?this.boxes.get(id):undefined;if(selected&&this.showColliders)this.transform.attach(selected)}
   setTool(tool:'translate'|'scale'|'rotate'){this.transform.setMode(tool)}

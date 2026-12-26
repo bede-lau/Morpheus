@@ -5,10 +5,13 @@ Needs the page server, the training worker and the object service. Simulation on
 With --demo it also opens the rooms made by calibrated-room-demo.py and reads back the sizes that are really drawn.
 """
 import argparse
+import io
 import json
 from pathlib import Path
 
-from playwright.sync_api import expect, sync_playwright
+import numpy as np
+from PIL import Image
+from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 SCAN = ROOT / "tests/fixtures/rooms/reading-room.spz"
@@ -92,9 +95,47 @@ class Tour:
         page.wait_for_timeout(1500)
         self.shot(name)
         if solid:
+            before = self.pixels(canvas)
             self.button("Show what is solid").click()
             self.shot(name + "-solid")
+            self.report.setdefault("solid", {})[name] = self.all_tinted(ident, before, self.pixels(canvas))
         return json.loads(canvas.get_attribute("data-drawn-sizes"))
+
+    @staticmethod
+    def pixels(canvas):
+        return np.asarray(Image.open(io.BytesIO(canvas.screenshot())).convert("RGB")).astype(int)
+
+    def all_tinted(self, ident, before, after):
+        """Every fixed shape in the physics that is in view must change colour, over at least 90 % of what is seen of it."""
+        scene = self.api("/api/training/discovery/examples?room=" + ident)[1]["scene"]
+        tall, wide = before.shape[:2]
+        changed = np.abs(after - before).max(axis=2) > 5
+        west, south, east, north = scene["surface"]
+        target = np.array([(west + east) / 2, (south + north) / 2, scene["height"] + .08])
+        eye = np.array([target[0] + .75, target[1] - 1.15, scene["height"] + .95])       # the first view in discovery-scene.ts
+        ahead = (target - eye) / np.linalg.norm(target - eye)
+        right = np.cross(ahead, [0, 0, 1.])
+        right /= np.linalg.norm(right)
+        up, focal = np.cross(right, ahead), tall / 2 / (np.tan(np.pi / 8) / min(1, wide / tall))
+        grid, seen = np.linspace(-.45, .45, 9), {}
+        for name, position, (w, x, y, z), size, *_ in scene["statics"]:
+            turn = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                             [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+            points = []
+            for axis in range(3):
+                for side in (-.5, .5):
+                    a, b = np.meshgrid(grid, grid)
+                    face = np.insert(np.stack([a.ravel(), b.ravel()], 1), axis, side, axis=1)
+                    points.append(face)
+            offset = (np.concatenate(points) * size) @ turn.T + position - eye
+            depth = offset @ ahead
+            offset, depth = offset[depth > .05], depth[depth > .05]
+            u, v = wide / 2 + focal * (offset @ right) / depth, tall / 2 - focal * (offset @ up) / depth
+            clear = (u > 5) & (u < wide - 5) & (v > 110) & (v < tall - 110)                # keep away from the labels and buttons
+            if clear.sum() >= 8:
+                seen[name] = round(float(changed[v[clear].astype(int), u[clear].astype(int)].mean()), 3)
+        assert seen and min(seen.values()) >= .9, ("Shapes that are solid but not shown", seen)
+        return seen
 
     def swap(self, ident, at, size, category):
         """Replace one thing in the scan with a real model, then confirm its estimates."""

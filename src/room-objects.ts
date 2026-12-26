@@ -10,6 +10,8 @@ export function axisScale(dimensions: readonly number[], model: readonly number[
   if (dimensions.length !== 3 || model.length !== 3 || [...dimensions, ...model].some(v => !Number.isFinite(v) || v <= 0)) throw new Error('Invalid object size');
   return dimensions.map((v, i) => v / model[i]) as Vec3;
 }
+/** Draw order of the see-through solid shapes. The scan is one see-through object too, so sorting by distance would paint it over every shape that is farther away than its origin. */
+export const SOLID_ORDER = 5;
 /** The same shape and size the simulator uses, standing along Z. */
 export function solidMesh(item: Solid, material: THREE.Material) {
   const mesh = new THREE.Mesh(item.shape === 'cylinder' ? new THREE.CylinderGeometry(.5, .5, 1, 40).rotateX(Math.PI / 2)
