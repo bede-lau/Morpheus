@@ -211,6 +211,8 @@ Every frame of every committed rollout is tested to stay inside the room interio
 
 ## ▍Run it
 
+For the standalone [3D robot library](docs/ROBOT_LIBRARY.md), run `npm ci` and `npm run dev`, then open **Robot library**. Browse 94 models and variants, adjust joints, or play the recorded SO-101 arm motion. Stretch 3, Go2 and G1 have kitchen task profiles.
+
 Requirements: Node 24, Python 3.12, a WebGL2 browser (Chrome).
 
 ```sh

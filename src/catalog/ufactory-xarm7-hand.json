@@ -1,0 +1,203 @@
+{
+ "robot": "ufactory-xarm7-hand",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "hand.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.009000003254677362,
+ "bounds": {
+  "min": [
+   -0.0865,
+   -0.0375,
+   0.0
+  ],
+  "max": [
+   0.0865,
+   0.0375,
+   0.1711
+  ]
+ },
+ "faces": 49467,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "xarm_gripper_base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.009
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "left_driver_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.85
+    ]
+   },
+   "body": "left_outer_knuckle",
+   "position": [
+    -0.035,
+    0.0,
+    0.0681
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "left_finger_joint",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.85
+    ]
+   },
+   "body": "left_finger",
+   "position": [
+    -0.0705,
+    0.0,
+    0.1101
+   ]
+  },
+  "link_4": {
+   "parent": "link_1",
+   "joint": {
+    "name": "left_inner_knuckle_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.85
+    ]
+   },
+   "body": "left_inner_knuckle",
+   "position": [
+    -0.02,
+    0.0,
+    0.0831
+   ]
+  },
+  "link_5": {
+   "parent": "link_1",
+   "joint": {
+    "name": "right_driver_joint",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.85
+    ]
+   },
+   "body": "right_outer_knuckle",
+   "position": [
+    0.035,
+    -0.0,
+    0.0681
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "right_finger_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.85
+    ]
+   },
+   "body": "right_finger",
+   "position": [
+    0.0705,
+    -0.0,
+    0.1101
+   ]
+  },
+  "link_7": {
+   "parent": "link_1",
+   "joint": {
+    "name": "right_inner_knuckle_joint",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.85
+    ]
+   },
+   "body": "right_inner_knuckle",
+   "position": [
+    0.02,
+    -0.0,
+    0.0831
+   ]
+  }
+ },
+ "actuators": 1,
+ "joints": 6
+}

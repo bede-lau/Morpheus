@@ -1,0 +1,35 @@
+{
+ "robot": "stanford-tidybot-base",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "base.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.026599999367753795,
+ "bounds": {
+  "min": [
+   -0.2407,
+   -0.2407,
+   0.0
+  ],
+  "max": [
+   0.2407,
+   0.2407,
+   0.3084
+  ]
+ },
+ "faces": 4084,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    -0.0266
+   ]
+  }
+ },
+ "actuators": 3,
+ "joints": 3
+}

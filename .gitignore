@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .venv/
+.venv-catalog/
 **/.venv/
 __pycache__/
 *.pyc

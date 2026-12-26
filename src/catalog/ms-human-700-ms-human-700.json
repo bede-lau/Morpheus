@@ -1,0 +1,1012 @@
+{
+ "robot": "ms-human-700-ms-human-700",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "MS-Human-700.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.00913500000000024,
+ "bounds": {
+  "min": [
+   -0.2178,
+   -0.1773,
+   0.0
+  ],
+  "max": [
+   0.2178,
+   0.1408,
+   1.7328
+  ]
+ },
+ "faces": 128934,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "pelvis",
+   "position": [
+    0.0,
+    0.0,
+    0.9409
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "body": "femur_r",
+   "position": [
+    0.0773,
+    -0.0563,
+    0.8624
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "body": "tibia_r",
+   "position": [
+    0.076,
+    -0.0563,
+    0.4579
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "ankle_angle_r",
+    "type": "hinge",
+    "axis": [
+     -0.10501403567558429,
+     -0.17402205911913202,
+     0.9791263326308125
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.68,
+     0.52
+    ]
+   },
+   "body": "talus_r",
+   "position": [
+    0.076,
+    -0.0663,
+    0.0579
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "subtalar_angle_r",
+    "type": "hinge",
+    "axis": [
+     0.787180020856335,
+     0.6047470160227725,
+     -0.1209490032045439
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.34,
+     0.34
+    ]
+   },
+   "body": "calcn_r",
+   "position": [
+    0.0839,
+    -0.115,
+    0.016
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "mtp_angle_r",
+    "type": "hinge",
+    "axis": [
+     0.5809541852628335,
+     0.0,
+     -0.8139362595594309
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.5,
+     0.5
+    ]
+   },
+   "body": "toes_r",
+   "position": [
+    0.085,
+    0.0638,
+    0.014
+   ]
+  },
+  "link_7": {
+   "parent": "link_2",
+   "body": "patella_r",
+   "position": [
+    0.0773,
+    -0.0124,
+    0.4354
+   ]
+  },
+  "link_8": {
+   "parent": "link_1",
+   "body": "femur_l",
+   "position": [
+    -0.0773,
+    -0.0563,
+    0.8624
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "body": "tibia_l",
+   "position": [
+    -0.076,
+    -0.0563,
+    0.4579
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "ankle_angle_l",
+    "type": "hinge",
+    "axis": [
+     0.10501403567558429,
+     0.17402205911913202,
+     0.9791263326308125
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.68,
+     0.52
+    ]
+   },
+   "body": "talus_l",
+   "position": [
+    -0.076,
+    -0.0663,
+    0.0579
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "joint": {
+    "name": "subtalar_angle_l",
+    "type": "hinge",
+    "axis": [
+     -0.787180020856335,
+     -0.6047470160227725,
+     -0.1209490032045439
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.34,
+     0.34
+    ]
+   },
+   "body": "calcn_l",
+   "position": [
+    -0.0839,
+    -0.115,
+    0.016
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "mtp_angle_l",
+    "type": "hinge",
+    "axis": [
+     -0.5809541852628335,
+     0.0,
+     -0.8139362595594309
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.5,
+     0.5
+    ]
+   },
+   "body": "toes_l",
+   "position": [
+    -0.085,
+    0.0638,
+    0.014
+   ]
+  },
+  "link_13": {
+   "parent": "link_8",
+   "body": "patella_l",
+   "position": [
+    -0.0773,
+    -0.0124,
+    0.4354
+   ]
+  },
+  "link_14": {
+   "parent": "link_1",
+   "body": "sacrum",
+   "position": [
+    0.0,
+    0.015,
+    0.9209
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "body": "Abdomen",
+   "position": [
+    0.0,
+    0.027,
+    1.0819
+   ]
+  },
+  "link_16": {
+   "parent": "link_14",
+   "body": "lumbar5",
+   "position": [
+    -0.0,
+    -0.083,
+    0.9919
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "body": "lumbar4",
+   "position": [
+    -0.0,
+    -0.0688,
+    1.0288
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "body": "lumbar3",
+   "position": [
+    -0.0,
+    -0.0669,
+    1.0656
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "body": "lumbar2",
+   "position": [
+    -0.0,
+    -0.0726,
+    1.1019
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "body": "lumbar1",
+   "position": [
+    -0.0,
+    -0.082,
+    1.1346
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "body": "thoracic12",
+   "position": [
+    -0.0,
+    -0.0953,
+    1.1675
+   ]
+  },
+  "link_22": {
+   "parent": "link_21",
+   "body": "thoracic11",
+   "position": [
+    -0.0,
+    -0.1069,
+    1.1993
+   ]
+  },
+  "link_23": {
+   "parent": "link_22",
+   "body": "thoracic10",
+   "position": [
+    -0.0,
+    -0.115,
+    1.2277
+   ]
+  },
+  "link_24": {
+   "parent": "link_23",
+   "body": "thoracic9",
+   "position": [
+    -0.0,
+    -0.1206,
+    1.2562
+   ]
+  },
+  "link_25": {
+   "parent": "link_24",
+   "body": "thoracic8",
+   "position": [
+    -0.0,
+    -0.1236,
+    1.2811
+   ]
+  },
+  "link_26": {
+   "parent": "link_25",
+   "body": "thoracic7",
+   "position": [
+    -0.0,
+    -0.1245,
+    1.3057
+   ]
+  },
+  "link_27": {
+   "parent": "link_26",
+   "body": "thoracic6",
+   "position": [
+    -0.0,
+    -0.1227,
+    1.3316
+   ]
+  },
+  "link_28": {
+   "parent": "link_27",
+   "body": "thoracic5",
+   "position": [
+    -0.0,
+    -0.1182,
+    1.3569
+   ]
+  },
+  "link_29": {
+   "parent": "link_28",
+   "body": "thoracic4",
+   "position": [
+    -0.0,
+    -0.111,
+    1.3821
+   ]
+  },
+  "link_30": {
+   "parent": "link_29",
+   "body": "thoracic3",
+   "position": [
+    -0.0,
+    -0.1018,
+    1.4048
+   ]
+  },
+  "link_31": {
+   "parent": "link_30",
+   "body": "thoracic2",
+   "position": [
+    -0.0,
+    -0.0921,
+    1.4248
+   ]
+  },
+  "link_32": {
+   "parent": "link_31",
+   "body": "thoracic1",
+   "position": [
+    -0.0,
+    -0.0823,
+    1.4425
+   ]
+  },
+  "link_33": {
+   "parent": "link_32",
+   "body": "head_neck",
+   "position": [
+    -0.0,
+    -0.078,
+    1.4635
+   ]
+  },
+  "link_34": {
+   "parent": "link_32",
+   "body": "sternum",
+   "position": [
+    -0.0,
+    -0.0072,
+    1.4085
+   ]
+  },
+  "link_35": {
+   "parent": "link_34",
+   "body": "clavicle_r",
+   "position": [
+    0.0335,
+    -0.0072,
+    1.4085
+   ]
+  },
+  "link_36": {
+   "parent": "link_35",
+   "body": "clavphant_r",
+   "position": [
+    0.1607,
+    -0.0576,
+    1.4247
+   ]
+  },
+  "link_37": {
+   "parent": "link_36",
+   "body": "scapula_r",
+   "position": [
+    0.1607,
+    -0.0576,
+    1.4247
+   ]
+  },
+  "link_38": {
+   "parent": "link_37",
+   "body": "scapphant_r",
+   "position": [
+    0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_39": {
+   "parent": "link_38",
+   "joint": {
+    "name": "elv_angle_r",
+    "type": "hinge",
+    "axis": [
+     0.004800000888189846,
+     0.9990891848709804,
+     0.042400007845676976
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.6,
+     2.2
+    ]
+   },
+   "body": "humphant_r",
+   "position": [
+    0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_40": {
+   "parent": "link_39",
+   "body": "humphant1_r",
+   "position": [
+    0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_41": {
+   "parent": "link_40",
+   "joint": {
+    "name": "shoulder_rot_r",
+    "type": "hinge",
+    "axis": [
+     0.004800000888189846,
+     0.9990891848709804,
+     0.042400007845676976
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.8,
+     1.6
+    ]
+   },
+   "body": "humerus_r",
+   "position": [
+    0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_42": {
+   "parent": "link_41",
+   "joint": {
+    "name": "elbow_flexion_r",
+    "type": "hinge",
+    "axis": [
+     0.04940001235830384,
+     0.03660000915615224,
+     0.9981082496947759
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     2.2
+    ]
+   },
+   "body": "ulna_r",
+   "position": [
+    0.1577,
+    -0.0365,
+    1.101
+   ]
+  },
+  "link_43": {
+   "parent": "link_42",
+   "joint": {
+    "name": "pro_sup_r",
+    "type": "hinge",
+    "axis": [
+     -0.01716099384176988,
+     0.9926656437815011,
+     -0.11966795705710145
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.5,
+     1.5
+    ]
+   },
+   "body": "radius_r",
+   "position": [
+    0.1776,
+    -0.0335,
+    1.0897
+   ]
+  },
+  "link_44": {
+   "parent": "link_43",
+   "body": "proximal_row_r",
+   "position": [
+    0.2009,
+    0.005,
+    0.8499
+   ]
+  },
+  "link_45": {
+   "parent": "link_44",
+   "body": "hand_r",
+   "position": [
+    0.2029,
+    0.0103,
+    0.8352
+   ]
+  },
+  "link_46": {
+   "parent": "link_34",
+   "body": "clavicle_l",
+   "position": [
+    -0.0335,
+    -0.0072,
+    1.4085
+   ]
+  },
+  "link_47": {
+   "parent": "link_46",
+   "body": "clavphant_l",
+   "position": [
+    -0.1607,
+    -0.0576,
+    1.4247
+   ]
+  },
+  "link_48": {
+   "parent": "link_47",
+   "body": "scapula_l",
+   "position": [
+    -0.1607,
+    -0.0576,
+    1.4247
+   ]
+  },
+  "link_49": {
+   "parent": "link_48",
+   "body": "scapphant_l",
+   "position": [
+    -0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_50": {
+   "parent": "link_49",
+   "joint": {
+    "name": "elv_angle_l",
+    "type": "hinge",
+    "axis": [
+     -0.004800000888189846,
+     -0.9990891848709804,
+     0.042400007845676976
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.6,
+     2.2
+    ]
+   },
+   "body": "humphant_l",
+   "position": [
+    -0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_51": {
+   "parent": "link_50",
+   "body": "humphant1_l",
+   "position": [
+    -0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_52": {
+   "parent": "link_51",
+   "joint": {
+    "name": "shoulder_rot_l",
+    "type": "hinge",
+    "axis": [
+     -0.004800000888189846,
+     -0.9990891848709804,
+     0.042400007845676976
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.8,
+     1.6
+    ]
+   },
+   "body": "humerus_l",
+   "position": [
+    -0.1705,
+    -0.0637,
+    1.3902
+   ]
+  },
+  "link_53": {
+   "parent": "link_52",
+   "joint": {
+    "name": "elbow_flexion_l",
+    "type": "hinge",
+    "axis": [
+     -0.04940001235830384,
+     -0.03660000915615224,
+     0.9981082496947759
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     2.2
+    ]
+   },
+   "body": "ulna_l",
+   "position": [
+    -0.1577,
+    -0.0365,
+    1.101
+   ]
+  },
+  "link_54": {
+   "parent": "link_53",
+   "joint": {
+    "name": "pro_sup_l",
+    "type": "hinge",
+    "axis": [
+     0.01716099384176988,
+     -0.9926656437815011,
+     -0.11966795705710145
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.5,
+     1.5
+    ]
+   },
+   "body": "radius_l",
+   "position": [
+    -0.1776,
+    -0.0335,
+    1.0897
+   ]
+  },
+  "link_55": {
+   "parent": "link_54",
+   "body": "proximal_row_l",
+   "position": [
+    -0.2009,
+    0.005,
+    0.8499
+   ]
+  },
+  "link_56": {
+   "parent": "link_55",
+   "body": "hand_l",
+   "position": [
+    -0.2029,
+    0.0103,
+    0.8352
+   ]
+  },
+  "link_57": {
+   "parent": "link_32",
+   "body": "rib1_R",
+   "position": [
+    0.0188,
+    -0.0754,
+    1.4611
+   ]
+  },
+  "link_58": {
+   "parent": "link_32",
+   "body": "rib1_L",
+   "position": [
+    -0.0188,
+    -0.0754,
+    1.4611
+   ]
+  },
+  "link_59": {
+   "parent": "link_31",
+   "body": "rib2_R",
+   "position": [
+    0.012,
+    -0.0849,
+    1.444
+   ]
+  },
+  "link_60": {
+   "parent": "link_31",
+   "body": "rib2_L",
+   "position": [
+    -0.012,
+    -0.0849,
+    1.444
+   ]
+  },
+  "link_61": {
+   "parent": "link_30",
+   "body": "rib3_R",
+   "position": [
+    0.0133,
+    -0.0961,
+    1.4267
+   ]
+  },
+  "link_62": {
+   "parent": "link_30",
+   "body": "rib3_L",
+   "position": [
+    -0.0133,
+    -0.0961,
+    1.4267
+   ]
+  },
+  "link_63": {
+   "parent": "link_29",
+   "body": "rib4_R",
+   "position": [
+    0.0149,
+    -0.1075,
+    1.4071
+   ]
+  },
+  "link_64": {
+   "parent": "link_29",
+   "body": "rib4_L",
+   "position": [
+    -0.0149,
+    -0.1075,
+    1.4071
+   ]
+  },
+  "link_65": {
+   "parent": "link_28",
+   "body": "rib5_R",
+   "position": [
+    0.0162,
+    -0.1186,
+    1.3843
+   ]
+  },
+  "link_66": {
+   "parent": "link_28",
+   "body": "rib5_L",
+   "position": [
+    -0.0162,
+    -0.1186,
+    1.3843
+   ]
+  },
+  "link_67": {
+   "parent": "link_27",
+   "body": "rib6_R",
+   "position": [
+    0.0157,
+    -0.1269,
+    1.3584
+   ]
+  },
+  "link_68": {
+   "parent": "link_27",
+   "body": "rib6_L",
+   "position": [
+    -0.0157,
+    -0.1269,
+    1.3584
+   ]
+  },
+  "link_69": {
+   "parent": "link_26",
+   "body": "rib7_R",
+   "position": [
+    0.0157,
+    -0.1327,
+    1.3323
+   ]
+  },
+  "link_70": {
+   "parent": "link_26",
+   "body": "rib7_L",
+   "position": [
+    -0.0157,
+    -0.1327,
+    1.3323
+   ]
+  },
+  "link_71": {
+   "parent": "link_25",
+   "body": "rib8_R",
+   "position": [
+    0.0146,
+    -0.135,
+    1.3054
+   ]
+  },
+  "link_72": {
+   "parent": "link_25",
+   "body": "rib8_L",
+   "position": [
+    -0.0146,
+    -0.135,
+    1.3054
+   ]
+  },
+  "link_73": {
+   "parent": "link_24",
+   "body": "rib9_R",
+   "position": [
+    0.0147,
+    -0.1353,
+    1.2797
+   ]
+  },
+  "link_74": {
+   "parent": "link_24",
+   "body": "rib9_L",
+   "position": [
+    -0.0147,
+    -0.1353,
+    1.2797
+   ]
+  },
+  "link_75": {
+   "parent": "link_23",
+   "body": "rib10_R",
+   "position": [
+    0.017,
+    -0.1352,
+    1.2534
+   ]
+  },
+  "link_76": {
+   "parent": "link_23",
+   "body": "rib10_L",
+   "position": [
+    -0.017,
+    -0.1352,
+    1.2534
+   ]
+  },
+  "link_77": {
+   "parent": "link_22",
+   "body": "rib11_R",
+   "position": [
+    0.0168,
+    -0.1274,
+    1.213
+   ]
+  },
+  "link_78": {
+   "parent": "link_22",
+   "body": "rib11_L",
+   "position": [
+    -0.0168,
+    -0.1274,
+    1.213
+   ]
+  },
+  "link_79": {
+   "parent": "link_21",
+   "body": "rib12_R",
+   "position": [
+    0.0214,
+    -0.1236,
+    1.1807
+   ]
+  },
+  "link_80": {
+   "parent": "link_21",
+   "body": "rib12_L",
+   "position": [
+    -0.0214,
+    -0.1236,
+    1.1807
+   ]
+  }
+ },
+ "actuators": 700,
+ "joints": 85
+}

@@ -1,0 +1,519 @@
+{
+ "robot": "wonik-allegro-right-hand",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "right_hand.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.029500000946256297,
+ "bounds": {
+  "min": [
+   -0.0677,
+   -0.0981,
+   0.0
+  ],
+  "max": [
+   0.1797,
+   0.1482,
+   0.0415
+  ]
+ },
+ "faces": 27258,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "palm",
+   "position": [
+    0.0,
+    0.0,
+    0.0295
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "ffj0",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.47,
+     0.47
+    ]
+   },
+   "body": "ff_base",
+   "position": [
+    0.0435,
+    -0.0015,
+    0.0295
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "ffj1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.196,
+     1.61
+    ]
+   },
+   "body": "ff_proximal",
+   "position": [
+    0.0449,
+    0.0148,
+    0.0295
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "ffj2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.174,
+     1.709
+    ]
+   },
+   "body": "ff_medial",
+   "position": [
+    0.0496,
+    0.0686,
+    0.0295
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "ffj3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.227,
+     1.618
+    ]
+   },
+   "body": "ff_distal",
+   "position": [
+    0.053,
+    0.1068,
+    0.0295
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "body": "ff_tip",
+   "position": [
+    0.053,
+    0.1068,
+    0.0295
+   ]
+  },
+  "link_7": {
+   "parent": "link_1",
+   "joint": {
+    "name": "mfj0",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.47,
+     0.47
+    ]
+   },
+   "body": "mf_base",
+   "position": [
+    0.0,
+    0.0007,
+    0.0295
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "mfj1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.196,
+     1.61
+    ]
+   },
+   "body": "mf_proximal",
+   "position": [
+    0.0,
+    0.0171,
+    0.0295
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "mfj2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.174,
+     1.709
+    ]
+   },
+   "body": "mf_medial",
+   "position": [
+    0.0,
+    0.0711,
+    0.0295
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "mfj3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.227,
+     1.618
+    ]
+   },
+   "body": "mf_distal",
+   "position": [
+    0.0,
+    0.1095,
+    0.0295
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "body": "mf_tip",
+   "position": [
+    0.0,
+    0.1095,
+    0.0295
+   ]
+  },
+  "link_12": {
+   "parent": "link_1",
+   "joint": {
+    "name": "rfj0",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.47,
+     0.47
+    ]
+   },
+   "body": "rf_base",
+   "position": [
+    -0.0435,
+    -0.0015,
+    0.0295
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "rfj1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.196,
+     1.61
+    ]
+   },
+   "body": "rf_proximal",
+   "position": [
+    -0.0449,
+    0.0148,
+    0.0295
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "joint": {
+    "name": "rfj2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.174,
+     1.709
+    ]
+   },
+   "body": "rf_medial",
+   "position": [
+    -0.0496,
+    0.0686,
+    0.0295
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "joint": {
+    "name": "rfj3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.227,
+     1.618
+    ]
+   },
+   "body": "rf_distal",
+   "position": [
+    -0.053,
+    0.1068,
+    0.0295
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "body": "rf_tip",
+   "position": [
+    -0.053,
+    0.1068,
+    0.0295
+   ]
+  },
+  "link_17": {
+   "parent": "link_1",
+   "joint": {
+    "name": "thj0",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.263,
+     1.396
+    ]
+   },
+   "body": "th_base",
+   "position": [
+    0.0193,
+    -0.046,
+    0.0113
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "joint": {
+    "name": "thj1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.105,
+     1.163
+    ]
+   },
+   "body": "th_proximal",
+   "position": [
+    0.0567,
+    -0.0764,
+    0.0163
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "thj2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.189,
+     1.644
+    ]
+   },
+   "body": "th_medial",
+   "position": [
+    0.0744,
+    -0.0779,
+    0.0163
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "joint": {
+    "name": "thj3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.162,
+     1.719
+    ]
+   },
+   "body": "th_distal",
+   "position": [
+    0.1256,
+    -0.0824,
+    0.0163
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "body": "th_tip",
+   "position": [
+    0.1256,
+    -0.0824,
+    0.0163
+   ]
+  }
+ },
+ "actuators": 16,
+ "joints": 16
+}

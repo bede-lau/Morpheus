@@ -1,0 +1,91 @@
+{
+ "robot": "dynamixel-2r-dynamixel-2r",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "dynamixel_2r.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.11526530313706729,
+ "bounds": {
+  "min": [
+   -0.0335,
+   -0.07,
+   -0.0
+  ],
+  "max": [
+   0.0335,
+   0.0699,
+   0.4847
+  ]
+ },
+ "faces": 54948,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_2",
+   "position": [
+    0.0,
+    0.0,
+    -0.1153
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "R1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.9198621771937625,
+     1.9198621771937625
+    ]
+   },
+   "body": "first_segment",
+   "position": [
+    -0.026,
+    0.0,
+    0.4299
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "R2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.6179938779914944,
+     2.6179938779914944
+    ]
+   },
+   "body": "second_segment",
+   "position": [
+    -0.0235,
+    -0.0,
+    0.2499
+   ]
+  }
+ },
+ "actuators": 2,
+ "joints": 2
+}

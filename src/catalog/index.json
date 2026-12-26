@@ -1,0 +1,757 @@
+{
+  "revision": "526cc497b73413ecd990200b926be9357c6e6b26",
+  "models": [
+    {
+      "id": "franka-emika-panda-panda",
+      "name": "Franka Emika Panda",
+      "category": "ARM",
+      "xml": "franka_emika_panda/panda.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "franka-emika-panda-panda-nohand",
+      "name": "Franka Panda without hand",
+      "category": "ARM",
+      "xml": "franka_emika_panda/panda_nohand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "franka-emika-panda-hand",
+      "name": "Panda Gripper",
+      "category": "END_EFFECTOR",
+      "xml": "franka_emika_panda/hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "franka-fr3-fr3",
+      "name": "Franka Robotics FR3",
+      "category": "ARM",
+      "xml": "franka_fr3/fr3.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "ufactory-lite6-lite6",
+      "name": "Lite 6",
+      "category": "ARM",
+      "xml": "ufactory_lite6/lite6.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "ufactory-lite6-lite6-gripper-narrow",
+      "name": "Lite 6 narrow gripper",
+      "category": "ARM",
+      "xml": "ufactory_lite6/lite6_gripper_narrow.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "ufactory-lite6-lite6-gripper-wide",
+      "name": "Lite 6 wide gripper",
+      "category": "ARM",
+      "xml": "ufactory_lite6/lite6_gripper_wide.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "flybody-fruitfly",
+      "name": "Flybody",
+      "category": "BIOMECHANICAL",
+      "xml": "flybody/fruitfly.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "wonik-allegro-left-hand",
+      "name": "Allegro Hand V3 \u00b7 left",
+      "category": "END_EFFECTOR",
+      "xml": "wonik_allegro/left_hand.xml",
+      "license": "BSD-2-Clause",
+      "task": null
+    },
+    {
+      "id": "wonik-allegro-right-hand",
+      "name": "Allegro Hand V3 \u00b7 right",
+      "category": "END_EFFECTOR",
+      "xml": "wonik_allegro/right_hand.xml",
+      "license": "BSD-2-Clause",
+      "task": null
+    },
+    {
+      "id": "shadow-hand-left-hand",
+      "name": "Shadow Hand E3M5 \u00b7 left",
+      "category": "END_EFFECTOR",
+      "xml": "shadow_hand/left_hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "shadow-hand-right-hand",
+      "name": "Shadow Hand E3M5 \u00b7 right",
+      "category": "END_EFFECTOR",
+      "xml": "shadow_hand/right_hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "skydio-x2-x2",
+      "name": "Skydio X2",
+      "category": "DRONE",
+      "xml": "skydio_x2/x2.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "unitree-h1-h1",
+      "name": "Unitree H1",
+      "category": "HUMANOID",
+      "xml": "unitree_h1/h1.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "bitcraze-crazyflie-2-cf2",
+      "name": "Bitcraze Crazyflie 2",
+      "category": "DRONE",
+      "xml": "bitcraze_crazyflie_2/cf2.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "google-robot-robot",
+      "name": "Google Robot",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "google_robot/robot.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "unitree-a1-a1",
+      "name": "Unitree A1",
+      "category": "QUADRUPED",
+      "xml": "unitree_a1/a1.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "google-barkour-v0-barkour-v0",
+      "name": "Google Barkour v0",
+      "category": "QUADRUPED",
+      "xml": "google_barkour_v0/barkour_v0.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "anybotics-anymal-b-anymal-b",
+      "name": "ANYmal B",
+      "category": "QUADRUPED",
+      "xml": "anybotics_anymal_b/anymal_b.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "unitree-go1-go1",
+      "name": "Unitree Go1",
+      "category": "QUADRUPED",
+      "xml": "unitree_go1/go1.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "unitree-z1-z1",
+      "name": "Unitree Z1",
+      "category": "ARM",
+      "xml": "unitree_z1/z1.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "unitree-z1-z1-gripper",
+      "name": "Unitree Z1 with gripper",
+      "category": "ARM",
+      "xml": "unitree_z1/z1_gripper.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "anybotics-anymal-c-anymal-c",
+      "name": "ANYmal C",
+      "category": "QUADRUPED",
+      "xml": "anybotics_anymal_c/anymal_c.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "agility-cassie-cassie",
+      "name": "Agility Cassie",
+      "category": "BIPED",
+      "xml": "agility_cassie/cassie.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "realsense-d435i-d435i",
+      "name": "Realsense D435i",
+      "category": "MISC",
+      "xml": "realsense_d435i/d435i.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "universal-robots-ur5e-ur5e",
+      "name": "Universal Robots UR5e",
+      "category": "ARM",
+      "xml": "universal_robots_ur5e/ur5e.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "aloha-aloha",
+      "name": "ALOHA",
+      "category": "DUAL_ARM",
+      "xml": "aloha/aloha.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "rethink-robotics-sawyer-sawyer",
+      "name": "Rethink Robotics Sawyer",
+      "category": "ARM",
+      "xml": "rethink_robotics_sawyer/sawyer.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "robotis-op3-op3",
+      "name": "Robotis OP3",
+      "category": "HUMANOID",
+      "xml": "robotis_op3/op3.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "robotis-omy-3m-omy-3m",
+      "name": "ROBOTIS OMY-3M",
+      "category": "ARM",
+      "xml": "robotis_omy_3m/omy_3m.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "universal-robots-ur10e-ur10e",
+      "name": "Universal Robots UR10e",
+      "category": "ARM",
+      "xml": "universal_robots_ur10e/ur10e.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "kuka-iiwa-14-iiwa14",
+      "name": "KUKA LBR iiwa 14",
+      "category": "ARM",
+      "xml": "kuka_iiwa_14/iiwa14.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "trossen-vx300s-vx300s",
+      "name": "ViperX 300 6DOF",
+      "category": "ARM",
+      "xml": "trossen_vx300s/vx300s.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "unitree-g1-g1",
+      "name": "Unitree G1",
+      "category": "HUMANOID",
+      "xml": "unitree_g1/g1.xml",
+      "license": "BSD-3-Clause",
+      "task": "g1"
+    },
+    {
+      "id": "unitree-g1-g1-with-hands",
+      "name": "Unitree G1 with hands",
+      "category": "HUMANOID",
+      "xml": "unitree_g1/g1_with_hands.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "robotiq-2f85-2f85",
+      "name": "Robotiq 2F-85",
+      "category": "END_EFFECTOR",
+      "xml": "robotiq_2f85/2f85.xml",
+      "license": "BSD-2-Clause",
+      "task": null
+    },
+    {
+      "id": "ufactory-xarm7-hand",
+      "name": "xarm7 Gripper",
+      "category": "END_EFFECTOR",
+      "xml": "ufactory_xarm7/hand.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "ufactory-xarm7-xarm7",
+      "name": "xArm7",
+      "category": "ARM",
+      "xml": "ufactory_xarm7/xarm7.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "ufactory-xarm7-xarm7-nohand",
+      "name": "xArm7 without hand",
+      "category": "ARM",
+      "xml": "ufactory_xarm7/xarm7_nohand.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "hello-robot-stretch-stretch",
+      "name": "Hello Robot Stretch 2",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "hello_robot_stretch/stretch.xml",
+      "license": "BSD-3-Clause-Clear",
+      "task": null
+    },
+    {
+      "id": "google-barkour-vb-barkour-vb",
+      "name": "Google Barkour vB",
+      "category": "QUADRUPED",
+      "xml": "google_barkour_vb/barkour_vb.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "unitree-go2-go2",
+      "name": "Unitree Go2",
+      "category": "QUADRUPED",
+      "xml": "unitree_go2/go2.xml",
+      "license": "BSD-3-Clause",
+      "task": "go2"
+    },
+    {
+      "id": "boston-dynamics-spot-spot-arm",
+      "name": "Boston Dynamics Spot with arm",
+      "category": "QUADRUPED",
+      "xml": "boston_dynamics_spot/spot_arm.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "boston-dynamics-spot-spot",
+      "name": "Boston Dynamics Spot",
+      "category": "QUADRUPED",
+      "xml": "boston_dynamics_spot/spot.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "shadow-dexee-shadow-dexee",
+      "name": "Shadow DEX-EE Hand",
+      "category": "END_EFFECTOR",
+      "xml": "shadow_dexee/shadow_dexee.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "pal-talos-talos",
+      "name": "TALOS",
+      "category": "HUMANOID",
+      "xml": "pal_talos/talos_position.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "leap-hand-left-hand",
+      "name": "Leap Hand \u00b7 left",
+      "category": "END_EFFECTOR",
+      "xml": "leap_hand/left_hand.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "leap-hand-right-hand",
+      "name": "Leap Hand \u00b7 right",
+      "category": "END_EFFECTOR",
+      "xml": "leap_hand/right_hand.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "kinova-gen3-gen3",
+      "name": "Kinova Gen3",
+      "category": "ARM",
+      "xml": "kinova_gen3/gen3.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "booster-t1-t1",
+      "name": "Booster T1",
+      "category": "HUMANOID",
+      "xml": "booster_t1/t1.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "agilex-piper-piper",
+      "name": "AgileX PiPER",
+      "category": "ARM",
+      "xml": "agilex_piper/piper.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "toddlerbot-2xc-toddlerbot-2xc",
+      "name": "ToddlerBot 2XC",
+      "category": "HUMANOID",
+      "xml": "toddlerbot_2xc/toddlerbot_2xc.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "flexiv-rizon4-flexiv-rizon4",
+      "name": "Flexiv Robotics Rizon4",
+      "category": "ARM",
+      "xml": "flexiv_rizon4/flexiv_rizon4.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "arx-l5-arx-l5",
+      "name": "ARX L5",
+      "category": "ARM",
+      "xml": "arx_l5/arx_l5.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "flexiv-rizon4s-flexiv-rizon4s",
+      "name": "Flexiv Robotics Rizon4S",
+      "category": "ARM",
+      "xml": "flexiv_rizon4s/flexiv_rizon4s.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "trossen-wx250s-wx250s",
+      "name": "WidowX 250 6DOF",
+      "category": "ARM",
+      "xml": "trossen_wx250s/wx250s.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "trs-so-arm100-so-arm100",
+      "name": "SO-ARM100",
+      "category": "ARM",
+      "xml": "trs_so_arm100/so_arm100.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "low-cost-robot-arm-low-cost-robot-arm",
+      "name": "Low-Cost Robot Arm",
+      "category": "ARM",
+      "xml": "low_cost_robot_arm/low_cost_robot_arm.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "i2rt-yam-yam",
+      "name": "Yet Another Manipulator (YAM)",
+      "category": "ARM",
+      "xml": "i2rt_yam/yam.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "i2rt-yam-yam-linear-4310",
+      "name": "YAM Linear 4310",
+      "category": "ARM",
+      "xml": "i2rt_yam/yam_linear_4310.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "umi-gripper-umi-gripper",
+      "name": "UMI-Gripper",
+      "category": "END_EFFECTOR",
+      "xml": "umi_gripper/umi_gripper.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "sharpa-wave-left-hand",
+      "name": "Sharpa Wave \u00b7 left",
+      "category": "END_EFFECTOR",
+      "xml": "sharpa_wave/left_hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "sharpa-wave-right-hand",
+      "name": "Sharpa Wave \u00b7 right",
+      "category": "END_EFFECTOR",
+      "xml": "sharpa_wave/right_hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "stanford-tidybot-tidybot",
+      "name": "Stanford TidyBot",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "stanford_tidybot/tidybot.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "stanford-tidybot-base",
+      "name": "Stanford TidyBot base",
+      "category": "MOBILE_BASE",
+      "xml": "stanford_tidybot/base.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "hello-robot-stretch-3-stretch",
+      "name": "Hello Robot Stretch 3",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "hello_robot_stretch_3/stretch.xml",
+      "license": "Apache-2.0",
+      "task": "stretch"
+    },
+    {
+      "id": "pal-tiago-tiago",
+      "name": "TIAGo",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "pal_tiago/tiago_position.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "pal-tiago-dual-tiago-dual",
+      "name": "TIAGo++",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "pal_tiago_dual/tiago_dual_position.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "robot-soccer-kit-robot-soccer-kit",
+      "name": "Robot soccer kit omnidirectional",
+      "category": "MOBILE_BASE",
+      "xml": "robot_soccer_kit/robot_soccer_kit.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "pndbotics-adam-lite-adam-lite",
+      "name": "PNDbotics Adam_lite",
+      "category": "HUMANOID",
+      "xml": "pndbotics_adam_lite/adam_lite.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "apptronik-apollo-apptronik-apollo",
+      "name": "Apptronik Apollo",
+      "category": "HUMANOID",
+      "xml": "apptronik_apollo/apptronik_apollo.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "berkeley-humanoid-berkeley-humanoid",
+      "name": "Berkeley Humanoid",
+      "category": "HUMANOID",
+      "xml": "berkeley_humanoid/berkeley_humanoid.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "fourier-n1-n1",
+      "name": "Fourier N1",
+      "category": "HUMANOID",
+      "xml": "fourier_n1/n1.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "toddlerbot-2xm-toddlerbot-2xm",
+      "name": "ToddlerBot 2XM",
+      "category": "HUMANOID",
+      "xml": "toddlerbot_2xm/toddlerbot_2xm.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "iit-softfoot-softfoot",
+      "name": "IIT SoftFoot",
+      "category": "BIOMECHANICAL",
+      "xml": "iit_softfoot/softfoot.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "ms-human-700-ms-human-700",
+      "name": "MS-Human-700",
+      "category": "BIOMECHANICAL",
+      "xml": "ms_human_700/MS-Human-700.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "seeed-rebot-devarm-seeed-rebot-devarm",
+      "name": "Seeed Studio reBot DevArm",
+      "category": "ARM",
+      "xml": "seeed_rebot_devarm/seeed_rebot_devarm.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "dynamixel-2r-dynamixel-2r",
+      "name": "Dynamixel 2R",
+      "category": "ARM",
+      "xml": "dynamixel_2r/dynamixel_2r.xml",
+      "license": "MIT",
+      "task": null
+    },
+    {
+      "id": "franka-fr3-v2-fr3v2",
+      "name": "Franka Robotics FR3 v2",
+      "category": "ARM",
+      "xml": "franka_fr3_v2/fr3v2.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "rainbow-robotics-rby1-rby1a-1-2",
+      "name": "Rainbow RBY1A 1.2",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "rainbow_robotics_rby1/rby1a_1.2.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "rainbow-robotics-rby1-rby1m-1-2",
+      "name": "Rainbow RBY1M 1.2",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "rainbow_robotics_rby1/rby1m_1.2.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "rainbow-robotics-rby1-rby1m-1-3",
+      "name": "Rainbow RBY1M 1.3",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "rainbow_robotics_rby1/rby1m_1.3.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "rainbow-robotics-rby1-rby1a-1-2-no-gripper",
+      "name": "Rainbow RBY1A 1.2 without grippers",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "rainbow_robotics_rby1/rby1a_1.2_no_gripper.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "rainbow-robotics-rby1-rby1m-1-2-no-gripper",
+      "name": "Rainbow RBY1M 1.2 without grippers",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "rainbow_robotics_rby1/rby1m_1.2_no_gripper.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "robotiq-2f85-v4-2f85",
+      "name": "Robotiq 2F-85 v4",
+      "category": "END_EFFECTOR",
+      "xml": "robotiq_2f85_v4/2f85.xml",
+      "license": "BSD-2-Clause",
+      "task": null
+    },
+    {
+      "id": "so101",
+      "name": "SO-101",
+      "category": "ARM",
+      "xml": "robotstudio_so101/so101.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "tetheria-aero-hand-open-left-hand",
+      "name": "Tetheria Aero Hand Open \u00b7 left",
+      "category": "END_EFFECTOR",
+      "xml": "tetheria_aero_hand_open/left_hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "tetheria-aero-hand-open-right-hand",
+      "name": "Tetheria Aero Hand Open \u00b7 right",
+      "category": "END_EFFECTOR",
+      "xml": "tetheria_aero_hand_open/right_hand.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "trossen-wxai-wxai-follower",
+      "name": "Trossen WXAI",
+      "category": "ARM",
+      "xml": "trossen_wxai/wxai_follower.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "trossen-wxai-wxai-follower-biarm",
+      "name": "Trossen WXAI dual arm",
+      "category": "DUAL_ARM",
+      "xml": "trossen_wxai/wxai_follower_biarm.xml",
+      "license": "BSD-3-Clause",
+      "task": null
+    },
+    {
+      "id": "fanuc-crx5ia-crx5ia",
+      "name": "FANUC CRX-5iA",
+      "category": "ARM",
+      "xml": "fanuc_crx5ia/crx5ia.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "franka-fr3-duo-fr3-duo",
+      "name": "Franka Robotics FR3 Duo",
+      "category": "DUAL_ARM",
+      "xml": "franka_fr3_duo/fr3_duo.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "franka-fr3-duo-fr3-duo-with-spine",
+      "name": "Franka FR3 Duo with spine",
+      "category": "DUAL_ARM",
+      "xml": "franka_fr3_duo/fr3_duo_with_spine.xml",
+      "license": "Apache-2.0",
+      "task": null
+    },
+    {
+      "id": "dyna-taku-taku",
+      "name": "Dyna Taku",
+      "category": "MOBILE_MANIPULATOR",
+      "xml": "dyna_taku/taku.xml",
+      "license": "Apache-2.0",
+      "task": null
+    }
+  ]
+}

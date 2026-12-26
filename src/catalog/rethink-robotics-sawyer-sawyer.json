@@ -1,0 +1,240 @@
+{
+ "robot": "rethink-robotics-sawyer-sawyer",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "sawyer.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 1.75936606255922e-09,
+ "bounds": {
+  "min": [
+   -0.2457,
+   -0.1052,
+   -0.0
+  ],
+  "max": [
+   0.128,
+   0.4954,
+   0.743
+  ]
+ },
+ "faces": 56485,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "right_j0",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.0503,
+     3.0503
+    ]
+   },
+   "body": "right_l0",
+   "position": [
+    0.0,
+    0.0,
+    0.08
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "body": "head",
+   "position": [
+    0.0,
+    0.0,
+    0.3765
+   ]
+  },
+  "link_4": {
+   "parent": "link_2",
+   "joint": {
+    "name": "right_j1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.18,
+    "range": [
+     -3.8095,
+     2.2736
+    ]
+   },
+   "body": "right_l1",
+   "position": [
+    -0.05,
+    0.081,
+    0.317
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "right_j2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.0426,
+     3.0426
+    ]
+   },
+   "body": "right_l2",
+   "position": [
+    -0.1925,
+    0.1343,
+    0.4464
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "right_j3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 2.18,
+    "range": [
+     -3.0439,
+     3.0439
+    ]
+   },
+   "body": "right_l3",
+   "position": [
+    -0.1505,
+    0.2334,
+    0.6868
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "right_j4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.9761,
+     2.9761
+    ]
+   },
+   "body": "right_l4",
+   "position": [
+    -0.024,
+    0.3009,
+    0.5817
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "right_j5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.57,
+    "range": [
+     -2.9761,
+     2.9761
+    ]
+   },
+   "body": "right_l5",
+   "position": [
+    -0.055,
+    0.4495,
+    0.3503
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "right_j6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 3.3161,
+    "range": [
+     -4.7124,
+     4.7124
+    ]
+   },
+   "body": "right_l6",
+   "position": [
+    -0.1603,
+    0.4496,
+    0.2403
+   ]
+  }
+ },
+ "actuators": 7,
+ "joints": 7
+}
