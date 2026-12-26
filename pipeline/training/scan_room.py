@@ -374,7 +374,7 @@ def examples(room, limit=4):
     for o in room.objects:
         options = []
         for direction, step in DIRECTIONS.items():
-            for metres in (.20, .15, .12, .10):
+            for metres in (.10, .08):       # on development seeds the learner managed these and often missed longer pushes
                 target = pushed(room, o.name, metres, direction)
                 try:
                     compile_goals(room, [dict(kind="at", obj=o.name, xy=list(target), tol=.03)])

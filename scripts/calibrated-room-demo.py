@@ -63,6 +63,7 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--room", choices=EDITS, required=True)
     parser.add_argument("--out", type=Path, default=ROOT / "output/room-demo")
+    parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--tasks", type=int, default=2, help="how many of the suggested tasks to learn in each version")
     args = parser.parse_args()
     folder = args.out / args.room
@@ -78,7 +79,7 @@ async def main():
                   removals=before["removals"], tolerances=dict(dimensionM=rooms.DIMENSION_TOLERANCE_M))
     checks = store.check(before, before["digest"])
     result["before"] = dict(measure(store, before, ident), ready=checks["ready"], problems=checks["problems"])
-    result["before"]["runs"] = [await learn(jobs, before, task, SEED + i) for i, task in enumerate(checks["workArea"]["examples"][:args.tasks])]
+    result["before"]["runs"] = [await learn(jobs, before, task, args.seed + i) for i, task in enumerate(checks["workArea"]["examples"][:args.tasks])]
     store.change(before["id"], dict(baseDigest=before["digest"], objects=rooms.resize(before, ident, axis, metres)["objects"]))
     after = RoomStore(store.folder).load(before["id"])                          # reopened from disk
     old, new = (next(o for o in r["objects"] if o["id"] == ident) for r in (before, after))
@@ -92,7 +93,7 @@ async def main():
         result["staleJob"] = "started, which is wrong"
     except StaleRoom as exc:
         result["staleJob"] = f"refused: {exc}"
-    result["after"]["runs"] = [await learn(jobs, after, task, SEED + 100 + i) for i, task in enumerate(checks["workArea"]["examples"][:args.tasks])]
+    result["after"]["runs"] = [await learn(jobs, after, task, args.seed + 100 + i) for i, task in enumerate(checks["workArea"]["examples"][:args.tasks])]
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "result.json").write_text(json.dumps(result, indent=1))
     print(json.dumps(result, indent=1))

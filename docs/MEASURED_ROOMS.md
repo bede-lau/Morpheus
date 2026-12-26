@@ -8,7 +8,7 @@ Teach a robot in your own scan, at its real size. Simulation only: nothing here 
 2. **Swap in objects.** Replace things in the scan with real models. Check the weight, grip and shape of each. They are estimates until you type a value.
 3. **Discover skills.** Choose the room under "Your rooms". If it is not ready, the page lists what to fix and links to the place. "Show what is solid" draws the shapes the robot can touch.
 
-In your own room the robot can push things ("Push the tea box 10 cm to the left"). Lifting still works only in the demo kitchen.
+In your own room the robot can push things ("Push the tea box 10 cm to the left"). The page suggests 10 cm pushes. You can ask for up to 50 cm, but longer pushes fail more often. Lifting still works only in the demo kitchen.
 
 ## What is checked before training
 

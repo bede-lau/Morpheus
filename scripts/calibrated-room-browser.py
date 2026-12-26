@@ -159,7 +159,7 @@ def main():
     parser.add_argument("--url", default="http://127.0.0.1:5174")
     parser.add_argument("--out", type=Path, default=ROOT / "output/room-browser")
     parser.add_argument("--demo", type=Path)
-    parser.add_argument("--pick", type=float, nargs=2, default=(880, 508), help="Where the yellow candle is on the screen")
+    parser.add_argument("--pick", type=float, nargs=2, default=(888, 518), help="Where the yellow candle is on the screen")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
