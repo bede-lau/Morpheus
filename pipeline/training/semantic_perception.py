@@ -624,7 +624,12 @@ def choose(candidates, query, score, cache, *, confirm=None, embed=None, referen
                                              status="absent",**evidence)
                     logits,margins = local
                     if i!=best:
-                        if not np.all(margins<0.):
+                        # Apply the same two-view strength test to a rival as
+                        # to the winner. A marginal class lead cannot dismiss
+                        # a second detection supported by both local crops.
+                        near_tie = (np.all(logits>=minimum_logit)
+                                    and np.any(margins>-semantic_competition.agreement_gap()))
+                        if not np.all(margins<0.) or near_tie:
                             credible.append(i)
                     elif np.all(logits>=minimum_logit):
                         # A near-tie with a broader class is inconclusive. On a

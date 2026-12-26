@@ -237,3 +237,26 @@ def test_verified_reference_requires_current_unique_relief(monkeypatch, scenario
             return
     with pytest.raises(perception.SelectionError):
         select(90 if scenario in ("unverified", "insufficient_normals", "weak_rgb") else 91)
+
+
+@pytest.mark.parametrize("margins", [(-1e-7, -1e-7), (-1e-7, -3.), (-3., -1e-7)])
+def test_strong_rival_cannot_be_dismissed_by_a_fractional_class_lead(margins):
+    proposals = tuple(candidate(i) for i in (0, 1))
+    table = {"wide": (.197, .156), "tight": (.010, .100), "foreground": (.082, .181)}
+
+    def current(crops, query):
+        if _index(crops[0][0, 0, 0]) == 1:
+            return np.full(2, -6.90675), np.array(margins)
+        return rgb_evidence(crops, query)
+
+    def language(crops, query):
+        return [(.8, .001)[_index(c[0, 0, 0])] for c in crops]
+
+    with pytest.raises(perception.SelectionError) as rejected:
+        perception.choose(proposals, "target", language, {}, embed=embed,
+                          confirm=lambda crops, query: confirm(crops, query, table),
+                          reference=(1., 0., 0.), primary_evidence=current)
+    report = rejected.value.evidence
+    assert report["status"] == "ambiguous"
+    assert report["consensus"]["wide_conflict"] == "duplicate_targets"
+    assert report["consensus"]["credible"] == [0, 1]
