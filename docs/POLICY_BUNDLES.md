@@ -117,7 +117,45 @@ Fixed before the held-out run: script as in commit `7cbbc05`; seeds 102000000 to
 a fault (one per latency and calibration condition) and 10 with one (5 faults, each while travelling and while descending); 170 runs,
 made once. Every run counts, including refusals and errors.
 
-RESULTS
+Result: 170 of 170 runs made, 0 errors.
+
+| No fault, picked up | G1 | SO-101 |
+|---|---|---|
+| Nominal | 5/5 | 5/5 |
+| Camera 10 ms late | 5/5 | 5/5 |
+| Camera 20 ms late | 5/5 | 5/5 |
+| Camera 30 ms late | 0/5 (`no_fresh_frames`) | 0/5 (`no_fresh_frames`) |
+| Camera moved 3 mm and 0.3° | 3/5 | 5/5 |
+| Camera moved 10 mm and 1° | 5/5 | 5/5 |
+| 20 ms late and moved 3 mm, 0.3° | 3/5 | 5/5 |
+
+| Fault | Robot | Struck | Commands while blocked | Before detection, at most | Back on v1 | Resumed | Then picked up | Recovery, median and longest |
+|---|---|---|---|---|---|---|---|---|
+| Receiver killed | G1 | 10/10 | 0 of 2000 | 0 | 10/10 | 10/10 | 9/10 | 1.46 s, 1.55 s |
+| Receiver killed | SO-101 | 10/10 | 0 of 2000 | 0 | 10/10 | 10/10 | 10/10 | 1.98 s, 3.69 s |
+| Emergency stop | G1 | 10/10 | 0 of 2000 | 0 | 10/10 | 10/10 | 10/10 | 1.46 s, 1.55 s |
+| Emergency stop | SO-101 | 10/10 | 0 of 2000 | 0 | 10/10 | 10/10 | 10/10 | 1.88 s, 2.00 s |
+| Heartbeat lost | G1 | 10/10 | 0 of 2000 | 31 | 10/10 | 9/10 | 8/10 | 1.43 s, 1.48 s |
+| Heartbeat lost | SO-101 | 10/10 | 0 of 2000 | 31 | 10/10 | 10/10 | 10/10 | 1.91 s, 2.13 s |
+| Camera frozen | G1 | 10/10 | 0 of 2000 | 7 | 10/10 | 10/10 | 8/10 | 1.44 s, 1.50 s |
+| Camera frozen | SO-101 | 10/10 | 0 of 2000 | 7 | 10/10 | 10/10 | 10/10 | 1.96 s, 2.40 s |
+| Link lost | G1 | 10/10 | 0 of 2000 | 0 | 10/10 | 10/10 | 9/10 | 1.44 s, 1.48 s |
+| Link lost | SO-101 | 10/10 | 0 of 2000 | 0 | 10/10 | 10/10 | 10/10 | 1.93 s, 2.05 s |
+
+What this shows:
+
+- **Nothing passed while blocked:** 0 of 20,000 commands tried after 100 faults, and no actuator target changed. Every rollback left the robot
+  still, and every restarted receiver came back on version 2 with commands off.
+- **A fault takes time to notice.** A lost heartbeat let up to 31 more joint commands through (160 ms), a frozen camera up to 7 (40 ms).
+- **99 of 100 fault runs resumed.** In the other, on the G1, the hand already held something, so the operator script stopped as the runbook says.
+- **94 of 100 then picked the object up.** The other five misses, all on the G1, were in one scene with the camera moved 3 mm, where the G1 also missed
+  without a fault. The receiver cannot see this kind of error: it compares calibration files, not the camera.
+- **A camera 30 ms late is refused.** The limit is 25 ms, so arming is never allowed.
+- Recovery runs from the fault to commands being on again, on a shared Mac with a scripted operator who needs no time to look or decide.
+  A person will take longer.
+
+Five scenes per robot are too few to compare success rates between conditions. Version 2 was made for this rehearsal by keeping half of
+the trained networks. The scene, promotion and checkpoint records were stand-ins, so this is not evidence about a promoted policy.
 
 ## Fault matrix
 
