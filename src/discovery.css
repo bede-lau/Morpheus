@@ -24,6 +24,15 @@
 .starts i[data-pass]{border-color:var(--ok);background:var(--ok)}
 .starts span{margin-left:6px}
 .discover-failures,.discover-patterns{margin:0;padding-left:20px;font-size:14px}
+.discover-plan{display:grid;gap:10px}
+.discover-steps{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.discover-steps li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;align-items:start}
+.discover-steps strong{display:block;line-height:26px;font-weight:600;overflow-wrap:anywhere}
+.discover-steps small{display:block;font-size:13px;color:var(--sub)}
+.discover-step-mark{display:grid;place-items:center;width:26px;height:26px;border:1px solid var(--edge);border-radius:50%;font-size:13px;font-weight:600;background:#fff}
+.discover-steps [data-state=running] .discover-step-mark{border-color:var(--tape);background:var(--tape);color:#fff}
+.discover-steps [data-state=verified] .discover-step-mark{border-color:var(--ok);background:var(--ok);color:#fff}
+.discover-steps [data-state=failed] .discover-step-mark{border-color:var(--bad);background:var(--bad);color:#fff}
 .app .discover-controls h3{margin-bottom:4px}
 .app .discover-custom,.app .discover-controls fieldset{display:grid;gap:10px}
 .app .discover-controls legend{margin-bottom:8px}

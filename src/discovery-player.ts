@@ -1,4 +1,5 @@
 import { isRoomId } from './rooms';
+import type { Step, StepStop } from './discovery-steps';
 export const rooms=['kitchen','workshop','studio'] as const;
 export type OwnRoom=`room-${string}`;
 export type Room=typeof rooms[number]|OwnRoom;
@@ -39,8 +40,8 @@ export type Evidence={placed?:boolean;place_distance_m?:number;place_height_erro
   hinge?:{side?:string;damping?:number;friction?:number;handle_height?:number}|null};
 export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refine';frames:DiscoveryFrame[];
   room_revision?:{id:string;name:string;revision:number;digest:string};
-  paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift';evidence?:Evidence|null;
-  controller?:'search'|'vision';station?:string;reuse_skip_reason?:string;
+  paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift'|'steps';steps?:Step[];stop?:StepStop|null;evidence?:Evidence|null;
+  controller?:'search'|'vision'|'steps';station?:string;reuse_skip_reason?:string;
   attempts?:{outcome?:string}[];recoveries?:{kind:string}[];
   layout?:string;seed?:number;props?:string[];failure_code?:string|null;wrist_attempts?:{frames:DiscoveryFrame[]}[];
   /** Control steps the policy actually commanded. Absent in archives that never recorded it. */
@@ -179,7 +180,7 @@ export function replayFrames(run:Run|null,attempt:number){
 
 export function canReplay(run:Run|null,attempt:number){
   return !!run&&run.status!=='refine'&&replayFrames(run,attempt).length>1
-    &&(run.status==='passed'||run.kind==='semantic-lift'&&!!run.props?.length
+    &&(run.status==='passed'||run.kind==='steps'||run.kind==='semantic-lift'&&!!run.props?.length
       ||run.kind==='manipulation'&&run.failure_code==='blind'&&run.evidence?.partial===true);
 }
 
@@ -257,6 +258,19 @@ const directions='left|right|forward|back';
 /** Requests only the vision policy can run. */
 export function isPlacementTask(text:string){
   return new RegExp(`^\\s*(?:(?:move|put|shift|carry)\\s+.+|(?:pick up|lift)\\s+.+\\s+and\\s+(?:put|place|set|move)\\s+it)\\s+(?:.*\\s)?(?:${directions})(?:\\s+side)?\\.?\\s*$`,'i').test(text);
+}
+
+/** What a run of several steps is doing now, in a few words. */
+export function stepsSummary(run:Run){
+  if(run.kind!=='steps'||!run.steps)return null;
+  const done=run.steps.filter(s=>s.state==='verified').length,total=run.steps.length;
+  if(run.status==='refine'){
+    if(run.progress.stage==='revalidate')return `Repeating all ${total} steps from unseen starts`;
+    if(run.progress.stage==='look')return 'Looking for the objects. Nothing moves until every step has been checked';
+    const phase=run.progress.phase&&phases[run.progress.phase];
+    return `Step ${run.progress.trial} of ${total}${phase?` · ${phase.toLowerCase()}`:''}`;
+  }
+  return `${done} of ${total} steps done here`;
 }
 
 export function isManipulationTask(text:string){
