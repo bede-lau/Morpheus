@@ -22,8 +22,8 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(api + path, options).catch(() => { throw new RoomsOffline('The simulator isn’t running.'); });
   if (!response.ok) {
     const failure = await response.json().catch(() => null) as { error?: string } | null;
-    if (!failure) throw new RoomsOffline('The simulator isn’t running.');
-    throw new Error(failure.error ?? `The simulator returned ${response.status}.`);
+    if (!failure && response.status >= 500) throw new RoomsOffline('The simulator isn’t running.');
+    throw new Error(failure?.error ?? `The simulator returned ${response.status}.`);
   }
   return response.json();
 }

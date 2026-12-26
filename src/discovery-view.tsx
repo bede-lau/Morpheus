@@ -296,7 +296,7 @@ export default function Discovery(){
             {languageTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
             {!languageTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
-              :help?`Objects you can name: ${help.objects}.`:offline?'Start the simulator to see what the robot can do here.':'Loading the room…'}</p>}
+              :help?`Objects you can name: ${help.objects}.`:offline?'Start the simulator to see what the robot can do here.':own&&!own.check.ready?'Suggestions appear when the room is ready.':'Loading the room…'}</p>}
             {languageTask&&controllers.length>1&&<fieldset disabled={sceneControlsLocked}>
               <legend>How should it learn?</legend>
               <div className="seg">

@@ -186,7 +186,10 @@ class RoomStore:
         problems, area = list(report["problems"]), None
         if scan is None:
             problems.append(dict(code="stale_transform", message="The scan file of this room is missing.", fix="Open the scan in the Room builder and save it again."))
-        if record["calibration"]["status"] == "measured" and record["statics"] and record["objects"]:
+        if not record["objects"]:
+            problems.append(dict(code="no_workspace", message="There is nothing in this room for the robot to handle yet.",
+                                 fix="Swap in at least one object."))
+        elif record["calibration"]["status"] == "measured" and record["statics"]:
             try:
                 room = scan_room.work_cell(record, scan)
                 seen = scan_room.registration(room)

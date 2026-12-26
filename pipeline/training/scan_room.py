@@ -219,18 +219,21 @@ def _clearance(record, cell):
 def work_cell(record, scan=None):
     """The work area with the most reachable objects. Raises NoWorkArea with what to change."""
     best = None
-    blocked = False
+    blocked = crowded = False
     for cell in _cells(record):
         free = _clearance(record, cell)
         if free < 0:
             blocked = True
             continue
         room = _assemble(record, cell)
+        crowded |= room is None
         if room is not None:
             rank = len(room.objects), round(min(free, .5), 3), (room.surface[2] - room.surface[0]) * (room.surface[3] - room.surface[1]), -abs(cell["turn"])
             if best is None or rank > best[0]:
                 best = rank, room
     if best is None:
+        if crowded:
+            raise NoWorkArea("Every object stands too close to the edge, or something solid stands right against it.")
         if blocked:
             raise NoWorkArea("The robot has nowhere to stand next to the objects. It needs about 0.6 m of free floor beside the surface.")
         raise NoWorkArea(f"Put at least one movable object on a surface between {HEIGHTS[0]:.2f} and {HEIGHTS[1]:.2f} m high, within reach of its edge.")

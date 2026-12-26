@@ -280,3 +280,13 @@ def test_keeping_the_drawn_shapes_changes_nothing_the_robot_sees(galley):
         a, b = (camera.capture(data, step=step, phase="test") for camera in (kept, plain))
         assert (a.rgb == b.rgb).all(axis=-1).mean() > .995
         assert np.quantile(np.abs(a.depth - b.depth), .99) < .003
+
+
+def test_a_room_with_nothing_to_handle_is_not_ready(galley):
+    store, record = galley
+    empty = store.change(record["id"], dict(baseDigest=record["digest"], objects=[]))
+    report = store.check(empty)
+    assert not report["ready"] and [p["code"] for p in report["problems"]] == ["no_workspace"]
+    with pytest.raises(ValueError, match="nothing in this room"):
+        store.ready_cell(record["id"], empty["digest"])
+    assert public_room(record["id"], store)["scene"] is None

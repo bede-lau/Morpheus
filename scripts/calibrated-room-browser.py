@@ -110,7 +110,7 @@ class Tour:
             page.get_by_label(axis, exact=True).fill(str(value))
         self.shot("6-picked")
         self.button("Or choose from the library yourself").click()
-        page.get_by_label("Asset category").select_option(category, force=True)
+        page.locator("select[aria-label='Asset category']").select_option(category, force=True)
         page.locator(".object-asset").first.click()
         self.button("Replace selected splats").wait_for()
         self.shot("7-fit")
@@ -159,6 +159,7 @@ def main():
     parser.add_argument("--url", default="http://127.0.0.1:5174")
     parser.add_argument("--out", type=Path, default=ROOT / "output/room-browser")
     parser.add_argument("--demo", type=Path)
+    parser.add_argument("--room", help="Skip measuring and carry on with this saved room")
     parser.add_argument("--pick", type=float, nargs=2, default=(888, 518), help="Where the yellow candle is on the screen")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -174,7 +175,7 @@ def main():
                     status, body = tour.api("/api/training/discovery", dict(room=result["id"], task="Push the thing", room_digest=result["before"]["digest"]))
                     tour.report[result["room"]]["staleJob"] = [status, body]
                     assert status == 409 and body["code"] == "stale_revision"
-            ident = tour.build()
+            ident = args.room or tour.build()
             tour.discover(ident, "5-not-ready", solid=False)
             tour.swap(ident, args.pick, (.10, .10, .10), "mug")
             tour.report["own room"] = tour.compare(ident, tour.discover(ident, "10-ready"))

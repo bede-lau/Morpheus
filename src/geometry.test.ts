@@ -93,3 +93,13 @@ test('proposed boxes shrink to the scan, pieces of one table are level, and noth
   after.forEach((c, i) => c.size.forEach((v, k) => assert.ok(v <= before[i].size[k] + 1e-9)));
   assert.deepEqual(fitToScan(before, []), before);
 });
+
+test('a notebook on a table gets its own box and does not lift the table', () => {
+  const points: number[] = [], box = { id: 'table', name: 'table', type: 'box' as const, role: 'obstacle' as const, source: 'geometry-proposal' as const, enabled: true,
+    position: [.22, .22, .3] as [number, number, number], size: [.44, .44, .6] as [number, number, number], quaternion: [1, 0, 0, 0] as [number, number, number, number] };
+  for (let x = 0; x <= .4401; x += .015) for (let y = 0; y <= .4401; y += .015) points.push(x, y, x > .1 && x < .2 && y > .2 && y < .3 ? .495 : .46);
+  const [table, ...things] = fitToScan([box], points);
+  assert.ok(Math.abs(table.position[2] + table.size[2] / 2 - .46) < 1e-6);
+  assert.equal(things.length, 1);
+  assert.ok(Math.abs(things[0].position[0] - .15) < .01 && Math.abs(things[0].position[1] - .25) < .012 && things[0].size[0] <= .1 && Math.abs(things[0].size[2] - .035) < 1e-6);
+});
