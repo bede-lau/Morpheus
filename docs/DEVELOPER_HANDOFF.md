@@ -1,8 +1,10 @@
 # G1 camera skills · developer handoff
 
+**Start with [the dependency tree and acceptance criteria](GENERAL_PURPOSE_ROADMAP.md).** Mattlo0546 owns the 12 issues tracked in [#38](https://github.com/bede-lau/Morpheus/issues/38). Verify #27 and #28 on PR #26 first, then prove safe transport in #33. Calibrated room integration in #34 can proceed in parallel. Use the issues for live status. The instructions below cover the manipulation milestone.
+
 **Mattlo0546 owns general-purpose manipulation end to end in [issue #25](https://github.com/bede-lau/Morpheus/issues/25).** Drive design, implementation, training, Discover Skills integration, simulation, replay and review fixes through a merge-ready PR. The issue’s full acceptance checklist governs completion. Keep it open beyond the first milestone.
 
-The policy takes over when perception has selected a target. Learn how to approach, grasp, lift, hold and recover from slips using current RGB-D evidence. The perception team owns unfamiliar-object recognition, selection, visual memory and recognition across environments. Mattlo0546 coordinates the integrated demo and reports any upstream blockers with reproduction steps.
+The policy takes over when perception has selected a target. Learn how to approach, grasp, lift, hold and recover from slips using current RGB-D evidence. Mattlo0546 owns target selection and abstention for manipulation in #29 and coordinates the integrated demo. The perception team owns small-object detection, latency and cross-environment identity memory. Report upstream blockers with reproduction steps.
 
 Branch from `codex/g1-camera-skills-handoff` and target it with a draft PR. Post your proposed policy interface and held-out evaluation split in #25 before changing shared APIs. Keep the independent verifier unchanged.
 
