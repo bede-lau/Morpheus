@@ -124,6 +124,26 @@ class CameraRun:
         except InvalidObservation as exc:
             self._reject(str(exc),actual,commands,exc)
 
+    def _look_closer(self, data, actual, commands, step):
+        """A finer picture from the same place, for a request the first one did not settle. Returns a camera fault or None."""
+        sensor = self.recognition_sensor.closer()
+        # Every trial of a search starts from the identical scene, so its first closer picture is taken once.
+        frame = sensor.first_frame if step==0 and self.initial_recognition is not None else None
+        if frame is None:
+            frame = sensor.capture(data,step=step,phase=self.phase)
+            if step==0:
+                sensor.first_frame = frame
+        if self.require_registered_kitchen:
+            self._require_backdrop(frame.backdrop,actual,commands)
+        rgb,depth = self._guarded_pixels(frame,actual,commands)
+        if not np.any(depth):
+            return None         # the refusal from the first picture stands
+        camera = dict(sensor.calibration,work_volume=self.calibration["work_volume"],pixel_scale=sensor.pixel_scale)
+        reason = integrity_reason(rgb,depth,camera)
+        if reason is None:
+            self.tracker.look_closer(rgb,depth,camera)
+        return reason
+
     def capture(self, data, commands, step):
         actual = self.sensor.capture(data,step=step,phase=self.phase)
         if self.policy_audit is not None:
@@ -155,6 +175,8 @@ class CameraRun:
                 reason = integrity_reason(detail_rgb,detail_depth,camera)
                 if reason is None:
                     self.tracker.recognize(detail_rgb,detail_depth,actual.t,camera)
+                    if getattr(self.tracker,"looking_again",False):
+                        reason = self._look_closer(data,actual,commands,step)
             else:
                 rgb,depth = np.zeros_like(rgb),np.zeros_like(depth)
                 rgb.setflags(write=False)

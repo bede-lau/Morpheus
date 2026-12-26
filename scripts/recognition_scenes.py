@@ -19,6 +19,9 @@ WORK = ROOT/".morpheus/training/recognition"
 CATALOGUE = ("fish","apple","water bottle","avocado","lemon","cup","sponge")
 DEVELOPMENT = (*CATALOGUE,*recognition_props.DEVELOPMENT)
 FIRST_DEVELOPMENT_SEED = 60000000
+# Every kind of the two held-out sets that have been seen. Their scenes stay regression checks; new scenes are drawn here.
+WIDER = (*DEVELOPMENT,*recognition_props.HELD_OUT,*recognition_props.SIMREADY,*recognition_props.FRESH)
+FIRST_WIDER_SEED = 60001000
 
 
 def props(kinds):
@@ -36,18 +39,18 @@ def asset(kind):
                                                    **recognition_props.SIMREADY} else recognition_props.asset_id(kind)
 
 
-def development(count=480):
-    rng = np.random.default_rng(FIRST_DEVELOPMENT_SEED)
+def development(count=480, kinds=None, first=FIRST_DEVELOPMENT_SEED):
+    rng = np.random.default_rng(first)
     rows,bag = [],[]
     for i in range(count):
         size,group = (3,3,3,4,5,2)[i%6],[]
         while len(group)<size:
             if not bag:
-                bag = list(rng.permutation(DEVELOPMENT))
+                bag = list(rng.permutation(kinds or DEVELOPMENT))
             kind = str(bag.pop())
             if kind not in group:
                 group.append(kind)
-        rows.append(dict(seed=FIRST_DEVELOPMENT_SEED+i,layout=("tabletop","pantry")[i//2%2],wide=bool(i%2),
+        rows.append(dict(seed=first+i,layout=("tabletop","pantry")[i//2%2],wide=bool(i%2),
                          station="workshop" if i%8==7 else "kitchen",categories=[asset(k) for k in group],
                          duplicate=group[0] if (i%5==4 if i<240 else i%2) else None))
     return rows
@@ -70,7 +73,7 @@ def arrange(items, job):
     return items
 
 
-def capture(job):
+def capture(job, scale=4):
     """The first recognition frame, and which prop each pixel shows."""
     from pipeline.training import semantic_scene
     from pipeline.training.kitchen_manipulation_physics import STATIONS, ManipulationBench
@@ -80,7 +83,7 @@ def capture(job):
     station = STATIONS[job.get("station","kitchen")]
     bench = ManipulationBench([dict(type="lift",description="object",min_height=.08)],
                               dict(semantic_objects=items,object={},hinge={},station=station.name),wrist_yaw=True)
-    sensor = HeadCamera(bench.model,kitchen=station.kitchen,manipulating=True,visuals=bench.visuals,scale=4,
+    sensor = HeadCamera(bench.model,kitchen=station.kitchen,manipulating=True,visuals=bench.visuals,scale=scale,
                         pose=None if station.camera is None else mount(*station.camera))
     data,_ = bench.reset()
     frame = sensor.capture(data,step=0,phase="approach")
@@ -101,11 +104,14 @@ def capture(job):
     return frame.rgb,frame.depth,shown,camera,truth
 
 
-def frame(job):
+def frame(job, scale=4):
+    """``scale`` 4 is the first look (640x480), 8 a closer one (1280x960)."""
     fields = {k:job.get(k) for k in ("seed","layout","categories","wide","station","duplicate")}
+    if scale!=4:
+        fields["scale"] = scale
     path = WORK/"frames"/(hashlib.sha256(json.dumps(fields,sort_keys=True).encode()).hexdigest()[:16]+".npz")
     if not path.exists():
-        rgb,depth,shown,camera,truth = capture(job)
+        rgb,depth,shown,camera,truth = capture(job,scale)
         path.parent.mkdir(parents=True,exist_ok=True)
         part = path.with_suffix(".part.npz")
         np.savez_compressed(part,rgb=rgb,depth=depth,shown=shown,camera=json.dumps(camera),truth=json.dumps(truth))

@@ -1,4 +1,5 @@
 """Fixed head RGB-D sensor using a software z-buffer (no window or GL context)."""
+from copy import copy
 from dataclasses import dataclass
 from functools import lru_cache
 import math
@@ -185,14 +186,27 @@ class HeadCamera:
         self._scan_key = self._scan = None
         self._backdrop_info = None
         self.visuals = visuals
+        self._closer = None
+        self._optics(scale)
+
+    def _optics(self, scale):
         self.calibration = cal = calibration(scale,self.pose)
         self.pixel_scale = scale
         self.width,self.height = cal["width"],cal["height"]
         fx,fy,cx,cy = (cal[k] for k in ("fx","fy","cx","cy"))
         gx,gy = (_X,_Y) if scale==1 else (np.arange(self.width)[None,:],np.arange(self.height)[:,None])
         self.projection = fx,fy,cx,cy,gx,gy
-        self.rays = _BASE_RAYS if scale==1 and pose is None else np.stack(np.broadcast_arrays(
+        self.rays = _BASE_RAYS if scale==1 and self.pose is _MOUNT else np.stack(np.broadcast_arrays(
             (gx-cx)/fx,(gy-cy)/fy,np.ones((self.height,self.width))),axis=-1) @ self.pose[:3,:3].T
+
+    def closer(self):
+        """The same camera with twice the detail, for a second look. Made once, when first needed."""
+        if self._closer is None:
+            self._closer = twin = copy(self)
+            twin._scan_key = twin._scan = twin._backdrop_info = None
+            twin._optics(2*self.pixel_scale)
+            twin.first_frame = None
+        return self._closer
 
     def _background(self, helper, origin, axes, **asset):
         eye = np.round(origin,3)

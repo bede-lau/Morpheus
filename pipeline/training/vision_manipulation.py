@@ -149,8 +149,9 @@ def _failure(result, place):
 
 def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, prop_revision=None, skill=None,
         frame_hook=None, check=None, record=True, control_counter=None, disturb=None, station="kitchen",
-        tracker_factory=SemanticTracker, progress=None):
-    """One request, one episode. ``disturb`` and ``tracker_factory`` exist for evaluation."""
+        tracker_factory=SemanticTracker, progress=None, point=None, examples=None):
+    """One request, one episode. ``point`` is a person's answer to an ``unsure`` refusal, in pixels of its picture.
+    ``examples`` are pictures of the object that a person has shown (``recognition.example``). ``disturb`` and ``tracker_factory`` exist for evaluation."""
     parsed = parse(task)
     if parsed is None:
         raise UnsupportedRequest(UNSUPPORTED)
@@ -195,7 +196,8 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     supports = partial(semantic_lift._supports_description,model=model,confirmer=confirmer)
     tracker = partial(tracker_factory,query=query,score=model.score,cache={},confirm=confirmer.score,embed=model.embed,
                       primary_evidence=getattr(model,"evidence",None),reference=reference,
-                      verified_reference=verified_reference,supports_clause=supports)
+                      verified_reference=verified_reference,supports_clause=supports,
+                      **{k:v for k,v in (("point",point),("examples",examples)) if v is not None})
     camera = CameraRun(bench.model,(LABEL,),"reuse" if skill is not None else "policy",frame_hook,scene="manipulation",
                        publish=record,tracker=tracker,visuals=bench.visuals,recognition_sensor=sensor,
                        pose=pose,backdrop=place_info.kitchen)

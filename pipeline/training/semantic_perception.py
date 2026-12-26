@@ -1,4 +1,5 @@
 """Discover and track objects from calibrated depth and RGB crops."""
+from base64 import b64encode
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import re
@@ -1025,11 +1026,21 @@ def _refutes_skill(candidate, depth, camera, query, contradiction, model, confir
     return verdict("multiview_dominance")
 
 
+def _question(candidates, rgb, camera, closest):
+    """What to show a person who is asked to point at the object: the picture, every object in it, and the best guess."""
+    from .vision_verifier import _png
+    found = semantic_ranking.outlines(candidates,camera)
+    places = [c.estimate.pos_base for c in semantic_ranking._visible(candidates)]
+    guess = int(np.argmin([np.linalg.norm(np.subtract(place,closest)) for place in places]))
+    return dict(picture="data:image/png;base64,"+b64encode(_png(rgb)).decode("ascii"),width=camera["width"],
+                height=camera["height"],objects=found,guess=guess)
+
+
 class SemanticTracker:
     labels = (LABEL,)
 
     def __init__(self, camera, query, score, cache, confirm, embed, reference, supports_clause=None,
-                 primary_evidence=None, skill_references=None, verified_reference=False):
+                 primary_evidence=None, skill_references=None, verified_reference=False, examples=None, point=None):
         self.camera,self.query,self.score,self.cache = camera,query,score,cache
         self.confirm = confirm
         self.embed,self.reference = embed,reference
@@ -1039,6 +1050,8 @@ class SemanticTracker:
         self.competition = model if isinstance(model,semantic_competition.semantic_model.Siglip) else None
         self.skill_references = skill_references
         self.verified_reference = verified_reference
+        self.examples,self.point = examples,point      # pictures of the object a person has shown; where they point now
+        self.first_look = None
         self.selected_views = ()
         self.grasp_cloud = None
         self.projected_surface = None
@@ -1053,11 +1066,23 @@ class SemanticTracker:
     def recognize(self,rgb,depth,time,camera):
         if self.selection is not None or self.error is not None:
             return
-        candidates = discover_candidates(rgb,depth,camera)
+        self._choose(discover_candidates(rgb,depth,camera),rgb,depth,camera)
+
+    @property
+    def looking_again(self):
+        """True after a refusal that a closer picture could still change."""
+        return self.first_look is not None
+
+    def look_closer(self, rgb, depth, camera):
+        """Decide again, with a finer picture from the same place added to the first one."""
+        first,self.first_look,self.error = self.first_look,None,None
+        self._choose(*first,closer=(rgb,depth,camera))
+
+    def _choose(self, candidates, rgb, depth, camera, closer=None):
         try:
             calibrated = self.competition is not None and SELECTOR=="calibrated"
             if calibrated:
-                selected,selection = self._select_calibrated(candidates,rgb,depth,camera)
+                selected,selection = self._select_calibrated(candidates,rgb,depth,camera,closer)
                 estimate = selected.estimate
             else:
                 candidates = tuple(c for c in candidates if not c.large)
@@ -1137,10 +1162,16 @@ class SemanticTracker:
             self.estimates[LABEL] = estimate
         except SelectionError as exc:
             self.error = exc
+            if exc.evidence.pop("look_again",False):
+                self.first_look = candidates,rgb,depth,camera
 
-    def _select_calibrated(self, candidates, rgb, depth, camera):
-        selected,evidence = semantic_ranking.select(candidates,self.query,rgb,depth,camera,self.competition,
-                                                    reference=self.reference)
+    def _select_calibrated(self, candidates, rgb, depth, camera, closer=None):
+        if self.point is not None:
+            return self._select_pointed(candidates,rgb,depth,camera)
+        selected,evidence = semantic_ranking.select(candidates,self.query,rgb,depth,camera,self.competition,closer=closer,
+                                                    reference=self.reference,examples=self.examples)
+        if evidence["status"]=="unsure":
+            evidence["question"] = _question(candidates,rgb,camera,evidence["closest"])
         if selected is None:
             raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
         if selected.large:
@@ -1151,6 +1182,18 @@ class SemanticTracker:
             raise SelectionError("The saved skill's picture matches a different object in view.",
                                  **dict(evidence,status="ambiguous"))
         return selected,evidence
+
+    def _select_pointed(self, candidates, rgb, depth, camera):
+        """A person's answer to the question. It names the object, so the name is not judged again."""
+        evidence = dict(query=self.query,method="pointed",candidates=len(candidates),point=[float(v) for v in self.point])
+        selected = semantic_ranking.pointed(candidates,self.point,camera)
+        if selected is None:
+            raise SelectionError("There is no separate object at that point.",**dict(evidence,status="absent"))
+        if selected.large:
+            raise SelectionError("That object is too large or too near for the robot to pick up.",
+                                 **dict(evidence,status="too_large"))
+        example = semantic_ranking.example(selected,rgb,depth,camera,self.competition)
+        return selected,dict(evidence,status="selected",example=example)
 
     def update(self, rgb, depth, time):
         prior = self.estimates[LABEL]

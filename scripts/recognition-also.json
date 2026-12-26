@@ -1,0 +1,559 @@
+{
+"fish": [
+"barracouta",
+"clownfish",
+"coho salmon",
+"eel",
+"figurine",
+"fish food",
+"gar",
+"garfish",
+"goldfish",
+"salmon",
+"salmon food",
+"shark",
+"sturgeon",
+"tench"
+],
+"apple": [
+"granny smith"
+],
+"water bottle": [
+"beer bottle",
+"bottle",
+"canteen",
+"flask",
+"jar",
+"jug",
+"liquor",
+"pill bottle",
+"plastic bottle",
+"pop bottle",
+"red wine",
+"soda bottle",
+"spray bottle",
+"thermos bottle",
+"water jug",
+"wine",
+"wine bottle"
+],
+"avocado": [],
+"lemon": [
+"citrus",
+"lemonade",
+"lime",
+"mandarin orange",
+"orange"
+],
+"cup": [
+"beaker",
+"bowl",
+"bucket",
+"coffee",
+"coffee cup",
+"coffee mug",
+"drinking glass",
+"espresso",
+"glass",
+"measuring cup",
+"pail",
+"paper cup",
+"pot",
+"shot glass",
+"tea",
+"teacup"
+],
+"sponge": [
+"board eraser",
+"box",
+"brick",
+"cheese",
+"eraser",
+"soap"
+],
+"banana": [],
+"carrot": [],
+"pear": [
+"avocado",
+"common fig",
+"fig",
+"fig fruit"
+],
+"mushroom": [
+"agaric",
+"bolete",
+"earthstar",
+"edible mushroom",
+"stinkhorn",
+"toadstool",
+"truffle"
+],
+"hammer": [
+"mallet"
+],
+"screwdriver": [],
+"candle": [
+"can"
+],
+"jar": [
+"bottle",
+"can",
+"canister",
+"cup",
+"earthenware jar",
+"glass",
+"glass jar",
+"jam",
+"jam jar",
+"jug",
+"milk carton",
+"pill bottle",
+"pot",
+"salt shaker",
+"saltshaker",
+"tin can",
+"urn",
+"vase"
+],
+"teapot": [
+"coffeepot",
+"cream pitcher",
+"ewer",
+"jug",
+"pitcher",
+"pot",
+"tea pot",
+"teakettle",
+"water jug",
+"watering can"
+],
+"vase": [
+"bottle",
+"cup",
+"earthenware jar",
+"ewer",
+"flask",
+"flower pot",
+"flowerpot",
+"jar",
+"jug",
+"pitcher",
+"pot",
+"urn",
+"water jug"
+],
+"book": [
+"bible",
+"book jacket",
+"booklet",
+"comic book",
+"diary",
+"dictionary",
+"dust jacket",
+"hardback book",
+"journal",
+"magazine",
+"notebook",
+"notepad",
+"paperback book",
+"phonebook",
+"pocketbook"
+],
+"soda can": [
+"beer",
+"beer can",
+"can",
+"canister",
+"canned",
+"jar",
+"milk can",
+"oil can",
+"pop",
+"soda",
+"soft drink",
+"tin can"
+],
+"dice": [
+"box",
+"toy block"
+],
+"light bulb": [
+"lamp",
+"lightbulb"
+],
+"wine glass": [
+"alcohol",
+"alcoholic beverage",
+"chalice",
+"champagne flute",
+"cocktail",
+"cup",
+"drinking glass",
+"flute glass",
+"glass",
+"goblet",
+"liquor",
+"martini",
+"red wine",
+"wine",
+"wineglass"
+],
+"top hat": [
+"bowler hat",
+"cap",
+"cap headwear",
+"fedora",
+"hat",
+"sunhat"
+],
+"rubber duck": [
+"bird",
+"chicken",
+"drake",
+"duck",
+"duckling",
+"goose",
+"toy"
+],
+"toy train": [
+"bullet train",
+"electric locomotive",
+"locomotive",
+"railcar",
+"railroad car",
+"railroad train",
+"railway car",
+"steam locomotive",
+"train"
+],
+"donut": [
+"bagel",
+"baked goods",
+"cake",
+"cookie",
+"doughnut",
+"life buoy",
+"life ring"
+],
+"wrench": [],
+"frying pan": [
+"casserole",
+"cooking pan",
+"dish",
+"griddle",
+"ladle",
+"pan",
+"pot",
+"saucepan",
+"wok"
+],
+"alarm clock": [
+"analog clock",
+"clock",
+"stopwatch",
+"timekeeper",
+"timepiece",
+"timer",
+"wall clock",
+"watch"
+],
+"strawberry": [],
+"pineapple": [],
+"eggplant": [],
+"corn": [
+"corn cob",
+"ear",
+"edible corn",
+"maize",
+"sweet corn"
+],
+"cupcake": [
+"baked goods",
+"birthday cake",
+"cake",
+"chocolate cake",
+"ice cream",
+"icecream",
+"muffin"
+],
+"ice cream cone": [
+"cone",
+"cornet",
+"ice cream",
+"icecream"
+],
+"bowling pin": [],
+"dumbbell": [
+"barbell"
+],
+"trophy": [
+"chalice",
+"cup",
+"goblet",
+"medal",
+"trophy cup"
+],
+"flashlight": [
+"flash",
+"headlamp",
+"lamp",
+"spotlight"
+],
+"paintbrush": [
+"brush",
+"paint brush"
+],
+"snowman": [],
+"sailboat": [
+"boat",
+"canoe",
+"catamaran",
+"dinghy",
+"pirate ship",
+"river boat",
+"sail",
+"schooner",
+"ship",
+"ship boat",
+"toy boat",
+"trimaran",
+"yacht",
+"yawl"
+],
+"toy airplane": [
+"aeroplane",
+"aircraft",
+"airliner",
+"airplane",
+"attack aircraft",
+"fighter aircraft",
+"fighter jet",
+"jet plane",
+"military aircraft",
+"seaplane",
+"warplane",
+"wing"
+],
+"rocket": [
+"missile",
+"projectile",
+"space shuttle"
+],
+"cactus": [
+"flower pot",
+"flowerpot",
+"houseplant",
+"plant",
+"potted plant"
+],
+"traffic cone": [],
+"padlock": [
+"combination lock",
+"deadbolt",
+"lock",
+"locker",
+"storage locker"
+],
+"guitar": [
+"acoustic guitar",
+"banjo",
+"cello",
+"electric guitar",
+"fiddle",
+"ukulele",
+"violin"
+],
+"bell": [
+"chime",
+"cowbell",
+"gong"
+],
+"mug": [
+"beaker",
+"bucket",
+"coffee",
+"coffee cup",
+"coffee mug",
+"cup",
+"drinking glass",
+"espresso",
+"glass",
+"jug",
+"measuring cup",
+"pail",
+"paper cup",
+"pot",
+"tea",
+"teacup",
+"trophy cup"
+],
+"bowl": [
+"basin",
+"bucket",
+"cup",
+"dish",
+"fishbowl",
+"mixing bowl",
+"plate",
+"platter",
+"pot",
+"salad bowl",
+"saucer",
+"soup bowl",
+"tub",
+"washbasin",
+"washbowl"
+],
+"plate": [
+"bowl",
+"dish",
+"frisbee",
+"lid",
+"paper plate",
+"petri dish",
+"platter",
+"salad plate",
+"saucer",
+"serving tray",
+"tray"
+],
+"spoon": [
+"ladle",
+"soupspoon",
+"wooden spoon"
+],
+"pumpkin": [
+"acorn squash",
+"butternut squash",
+"cantaloup",
+"cantaloupe",
+"gourd",
+"melon",
+"spaghetti squash",
+"squash",
+"winter squash"
+],
+"crown": [
+"tiara"
+],
+"boot": [
+"arctic",
+"boots",
+"cowboy boot",
+"cowboy boots",
+"galosh",
+"high heels",
+"leather shoes",
+"other shoes",
+"shoe",
+"ski boot",
+"sneaker",
+"sneakers"
+],
+"turtle": [
+"box turtle",
+"leatherback turtle",
+"loggerhead",
+"mud turtle",
+"sea turtle",
+"terrapin",
+"tortoise"
+],
+"snail": [
+"chambered nautilus",
+"conch",
+"escargot",
+"seashell",
+"slug"
+],
+"teddy bear": [
+"bear",
+"brown bear",
+"cub",
+"cub animal",
+"doll",
+"grizzly",
+"grizzly bear",
+"stuffed toy",
+"teddy"
+],
+"robot": [
+"stuffed toy"
+],
+"toy house": [
+"birdhouse",
+"doghouse",
+"dollhouse",
+"house",
+"kennel",
+"mobile home"
+],
+"octopus": [
+"calamari",
+"calamary",
+"jellyfish",
+"marine invertebrates",
+"squid",
+"squid food"
+],
+"crab": [
+"crab animal",
+"dungeness crab",
+"fiddler crab",
+"hermit crab",
+"king crab",
+"rock crab",
+"shellfish"
+],
+"bone": [],
+"key": [],
+"scissors": [
+"cutting",
+"shears"
+],
+"axe": [
+"cleaver",
+"hatchet"
+],
+"saw": [
+"blade",
+"file tool",
+"handsaw"
+],
+"croissant": [
+"baked goods",
+"bread",
+"crescent roll"
+],
+"pretzel": [],
+"grapes": [
+"grape",
+"wine"
+],
+"anchor": [
+"hook"
+],
+"candy cane": [
+"candy",
+"cane",
+"crutch",
+"walking cane",
+"walking stick"
+],
+"windmill": [
+"pinwheel",
+"propeller",
+"wind vane"
+],
+"fire hydrant": [],
+"chess pawn": [
+"chess",
+"chess piece"
+],
+"lollipop": [
+"candy",
+"ice pop",
+"pop",
+"popsicle"
+]
+}
