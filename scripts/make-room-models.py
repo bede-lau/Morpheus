@@ -70,7 +70,7 @@ def write(ident, category, name, rows):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "model.glb").write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(text) + len(data)) + struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(data), b"BIN\0") + data)
     (folder / "metadata.json").write_text(json.dumps(dict(
-        id=ident, category=category, name=name, sourceUrl="scripts/make-room-models.py", license="CC0-1.0", attribution="Morpheus", revision="1", meshCount=1, triangles=count,
+        id=ident, category=category, name=name, sourceUrl="https://github.com/bede-lau/Morpheus/blob/main/scripts/make-room-models.py", license="CC0-1.0", attribution="Morpheus", revision="1", meshCount=1, triangles=count,
         units="m", upAxis="Z", sourceMetersPerUnit=1., sourceUpAxis="Z", sourceCenterMeters=[0., 0., 0.], dimensions=(high - low).round(6).tolist()), indent=2) + "\n")
     picture = Image.new("RGB", (384, 384), (245, 245, 245))
     draw = ImageDraw.Draw(picture)

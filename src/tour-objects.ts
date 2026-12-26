@@ -1,8 +1,10 @@
 import { getJson } from './backend';
+import type { Asset } from './object-scene';
 
-/** The object set that ships with the repository, so the tour runs without the object service. */
+/** The object set that ships with the repository, so the tour and the object page work without the object service. */
 const files = import.meta.glob('../output/simready/prepared/*/{model.glb,preview.jpg}', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
 const savedScene = import.meta.glob('../output/simready/scene.json', { import: 'default' });
+const shipped = import.meta.glob('../output/simready/prepared/*/metadata.json', { import: 'default' }) as Record<string, () => Promise<Asset>>;
 let live = false;
 
 /** Read the user's saved objects. If the service does not answer, use the shipped set and say so with `live: false`. */
@@ -16,6 +18,20 @@ export async function loadTourObjects(): Promise<{ scene: unknown; live: boolean
     if (!read) throw error;
     live = false;
     return { scene: await read(), live };
+  }
+}
+
+/** List the models to swap in, with the same fallback. Without the service nothing can be matched, saved or exported. */
+export async function loadCatalogue(): Promise<{ assets: Asset[]; count: number; keyReady: boolean; live: boolean }> {
+  try {
+    const [data, status] = await Promise.all([getJson('/api/objects/catalogue'), getJson('/api/objects/status')]) as
+      [{ assets: Asset[]; catalogueCount: number }, { decisionsConfigured: boolean }];
+    live = true;
+    return { assets: data.assets, count: data.catalogueCount, keyReady: status.decisionsConfigured, live };
+  } catch {
+    live = false;
+    const assets = await Promise.all(Object.keys(shipped).sort().map(key => shipped[key]()));
+    return { assets, count: assets.length, keyReady: false, live };
   }
 }
 

@@ -2,7 +2,7 @@
   "id": "morpheus_book",
   "category": "book",
   "name": "red book",
-  "sourceUrl": "scripts/make-room-models.py",
+  "sourceUrl": "https://github.com/bede-lau/Morpheus/blob/main/scripts/make-room-models.py",
   "license": "CC0-1.0",
   "attribution": "Morpheus",
   "revision": "1",
