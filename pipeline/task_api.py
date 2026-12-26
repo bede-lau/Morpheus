@@ -20,11 +20,13 @@ def _json(status, value):
 
 
 class TaskStore:
-    def __init__(self, rollouts=ROLLOUTS, replays=REPLAYS, environment=None, builtin_rollouts=None):
+    def __init__(self, rollouts=ROLLOUTS, replays=REPLAYS, environment=None, builtin_rollouts=None,
+                 prepare_plan=None):
         self.rollouts = rollouts
         self.replays = replays
         self.environment = environment or EnvironmentStore()
         self.builtin_rollouts = builtin_rollouts
+        self.prepare_plan = prepare_plan
 
     def rollout_file(self, slug, robot):
         if self.builtin_rollouts is not None:
@@ -63,12 +65,14 @@ class TaskStore:
         parts = path.split("/")
         if len(parts) != 5 or not SLUG.match(parts[3]) or parts[4] not in ROBOT_IDS:
             return _json(404, {"error": "Unknown task route"})
-        file = self.rollout_file(parts[3], parts[4])
+        return self._read_rollout(self.rollout_file(parts[3], parts[4]), parts[4])
+
+    def _read_rollout(self, file, robot):
         if not file.is_file():
             return _json(404, {"error": "No rollout for this task and robot"})
         try:
             revision = self.environment.snapshot()["revision"]
-            return _json(200, validate_replay(json.loads(file.read_bytes()), parts[4], revision))
+            return _json(200, validate_replay(json.loads(file.read_bytes()), robot, revision))
         except FileNotFoundError as exc:
             return _json(404, {"error": str(exc)})
         except (ValueError, TypeError) as exc:
@@ -82,18 +86,22 @@ class TaskStore:
             return _json(400, {"error": "task must be 1-200 characters"})
         if robot is not None and robot not in ROBOT_IDS:
             return _json(400, {"error": "Unknown robot"})
+        robots = (robot,) if robot else ROBOT_IDS
+        slug = slugify(task)
+        recorded = {}
+        # Only immutable shipped recordings may be read outside the write lock.
+        if self.builtin_rollouts is not None:
+            for robot_id in robots:
+                shipped = self.builtin_rollouts / slug / f"{robot_id}.json"
+                status, content, _ = self._read_rollout(shipped, robot_id)
+                if status == 200:
+                    envelope = json.loads(content)
+                    if envelope["replay"].get("physics"):
+                        recorded[robot_id] = envelope
+        pending = tuple(robot_id for robot_id in robots if robot_id not in recorded)
+        if pending and self.prepare_plan and not self.prepare_plan():
+            return _json(503, {"error": "Kitchen collider unavailable. Retry custom planning shortly."})
         with PLAN_LOCK:
-            robots = (robot,) if robot else ROBOT_IDS
-            slug = slugify(task)
-            recorded = {}
-            if self.builtin_rollouts is not None and (self.builtin_rollouts / slug).is_dir():
-                for robot_id in robots:
-                    status, content, _ = self.read(f"/api/tasks/{slug}/{robot_id}")
-                    if status == 200:
-                        envelope = json.loads(content)
-                        if envelope["replay"].get("physics"):
-                            recorded[robot_id] = envelope
-            pending = tuple(robot_id for robot_id in robots if robot_id not in recorded)
             results = {}
             if pending:
                 slug, results = plan_and_write(task, pending, rollouts=self.rollouts, replays=self.replays)
