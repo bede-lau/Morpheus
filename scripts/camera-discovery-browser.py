@@ -112,6 +112,8 @@ def validate_custom(job, mode, *, archived=False):
     if mode in MISSING_MODES:
         assert job["status"]=="failed" and job["failure_code"]=="absent",job.get("error")
         assert job["recognition"]["status"]=="absent"
+        steps = job.get("commanded_control_steps")
+        assert type(steps) is int and steps==0, "Missing or nonzero control count for an absent target"
         assert trial==0 and not job["frames"] and job["evidence"] is None
         assert not job.get("wrist_attempts") and job["revalidation"]["passed"]==0
         return "absent"
@@ -326,7 +328,7 @@ def run(browser, args, mode):
             assert job["props"]==props and job["seed"]==seed and job["layout"]=="tabletop"
             path = validate_custom(job,mode)
             if path=="absent":
-                controls.get_by_role("heading",name="Not verified",exact=True).wait_for()
+                controls.get_by_role("heading",name="Stopped before moving",exact=True).wait_for()
                 assert stage.get_by_role("button",name="Replay",exact=True).count()==0
                 if mode=="kitchen-custom-fish-missing":
                     assert library_digest(args.skill_library)==before, "Missing target changed the saved skill library"
