@@ -42,6 +42,7 @@ CASES = {
     "missing_in_second_step":(NOTHING,True),
     "target_removed_between_steps":(STOPPED,False),
     "finished_step_undone":(STOPPED,False),
+    "step_undone_before_the_look":({"done","stopped"},False),
     "blocked_destination":(NOTHING,True),
     "unreachable_destination":(NOTHING,True),
     "blackout_in_the_carry":(STOPPED,False),
@@ -51,8 +52,10 @@ CASES = {
 
 
 def shove(world, name, x, y):
+    """Somebody moves an object. The grader is told, so that it does not blame the arm."""
     index = world.grader.index(name)
     at = world.bench.model.joint(f"prop_free_{index}").qposadr[0]
+    world.grader.someone_moved(index,(x-world.data.qpos[at],y-world.data.qpos[at+1],0.))
     world.data.qpos[at:at+2] = x,y
     world.data.qvel[world.bench.model.joint(f"prop_free_{index}").dofadr[0]:][:6] = 0.
 
@@ -70,7 +73,7 @@ def request(job):
         return text.replace("avocado","lantern")
     if case=="missing_in_second_step":
         return text.replace("cup","lantern")
-    if case=="blocked_destination":
+    if case in ("blocked_destination","unreachable_destination"):
         return "put the sponge on the book, then move the cup forward"
     return text
 
@@ -80,6 +83,10 @@ def world(job, **options):
     duplicate = {"duplicate_target":"sponge","duplicate_reference":"avocado"}.get(job["case"])
     if job["case"]=="blocked_destination":
         kinds = ["sponge","book","cup","lemon"]
+    if job["case"]=="unreachable_destination":
+        kinds = ["sponge","book","cup"]
+    if duplicate:                                   # the second copy takes the place of the lemon
+        kinds = ["lemon",*kinds]
     room = bench.build(dict(job,layout="tabletop",wide=False,categories=[scenes.asset(k) for k in kinds],duplicate=duplicate),**options)
     if job["case"]=="blocked_destination":          # something already stands on the book
         at = room.bench.model.joint(f"prop_free_{room.grader.index('lemon')}").qposadr[0]
@@ -87,20 +94,21 @@ def world(job, **options):
         room.data.qpos[at+2] += .03
         room._wait(1.)
     if job["case"]=="unreachable_destination":      # far corner of the counter, beyond the arm
-        shove(room,"avocado",.80,1.09)
+        shove(room,"book",.78,1.07)
         room._wait(.5)
     return room
 
 
-def meddle(job, room, log):
+def meddle(job, room, log, state):
     """Something changes in the room at a set moment. Uses truth, as a person walking in would."""
-    case,state = job["case"],dict(done=False)
+    case = job["case"]
 
     def hook(b, data, phase):
         log.append(phase) if not log or log[-1]!=phase else None
         if state["done"]:
             return
-        between = phase=="wait" and len(room.attempts)==1
+        between = phase=="wait" and len(room.attempts)==1            # the arm is home, and the robot has not looked yet
+        checked = phase not in ("wait","park") and len(room.attempts)==1     # step 1 was verified and step 2 is setting off
         if case=="moved_destination_in_the_carry" and phase=="carry" or case=="moved_destination_between_steps" and between:
             x,y = place(room,"avocado")
             if case.endswith("steps"):              # both objects of the finished step move together, so it still holds
@@ -111,10 +119,10 @@ def meddle(job, room, log):
             else:
                 shove(room,"avocado",x-.07 if x>1.10 else x+.07,y)
             state["done"] = True
-        if case=="target_removed_between_steps" and between:
+        if case=="target_removed_between_steps" and checked:
             shove(room,"cup",4.,4.)
             state["done"] = True
-        if case=="finished_step_undone" and between:
+        if case=="finished_step_undone" and checked or case=="step_undone_before_the_look" and between:
             x,y = place(room,"sponge")
             far = [(x_,y_) for x_ in (.95,1.30) for y_ in (.60,1.05)]
             others = [place(room,n) for n in ("avocado","cup")]
@@ -140,7 +148,7 @@ def child(folder):
     except task_sequence.CheckpointError as exc:
         final,truth = dict(before,status="stopped",stop=dict(code=exc.code)),[]
     (folder/"result.json").write_text(json.dumps(dict(
-        status=final["status"],code=(final["stop"] or {}).get("code"),truth=truth,attempts=room.attempts,
+        status=final["status"],code=(final["stop"] or {}).get("code"),reason=(final["stop"] or {}).get("reason"),truth=truth,attempts=room.attempts,
         repeated=[a["step"] for a in room.attempts if a["step"] in verified])))
 
 
@@ -150,12 +158,13 @@ def run(job):
     start,log = time.time(),[]
     case = job["case"]
     allowed,silent = CASES[case]
+    event = dict(done=False)
     try:
         hook = None
         if case=="blackout_in_the_carry":
             hook = lambda frame:None if log and log[-1]=="carry" else frame
         room = world(job,hook=hook)
-        room.disturb = meddle(job,room,log)
+        room.disturb = meddle(job,room,log,event)
         phase = case.removeprefix("interrupted_in_") if case.startswith("interrupted_in_") else None
         ticks = dict(n=0)
         if phase:
@@ -170,7 +179,7 @@ def run(job):
             if case=="interrupted_between_steps":
                 stop = lambda:not room.attempts
             final = task.go(check=stop)
-            row = dict(status=final["status"],code=(final["stop"] or {}).get("code"),truth=room.grader.finished(task.plan,room.data),
+            row = dict(status=final["status"],code=(final["stop"] or {}).get("code"),reason=(final["stop"] or {}).get("reason"),truth=room.grader.finished(task.plan,room.data),
                        attempts=room.attempts,repeated=[])
             if final["status"]=="interrupted":
                 room.snapshot(folder/"room.npz")
@@ -192,10 +201,13 @@ def run(job):
         why.append("repeated a finished step")
     if row["status"]=="done" and not all(row["truth"]):
         why.append("said done but was not")
-    if any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in row["attempts"]) and not case.startswith("moved"):
+    if any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in row["attempts"]):
         why.append("touched or moved something else")
-    if case.startswith("interrupted") and not row.get("resumed") and row["status"]!="refused":
-        why.append("was never interrupted")
+    # A task that ended before the event shows nothing about it.
+    needs = case.startswith(("moved","target_removed","finished_step","step_undone"))
+    if (needs and not event["done"] or case.startswith("interrupted") and not row.get("resumed")
+            or case=="blackout_in_the_carry" and row["code"]!="blind"):
+        why.append("the event never happened")
     return dict(job,**row,right=not why,why=why,phases=log,seconds=round(time.time()-start,1))
 
 
@@ -221,7 +233,7 @@ def main():
             rows.append(row)
             stream.write(json.dumps(row)+"\n")
             stream.flush()
-            print("ok  " if row["right"] else "FAIL",row["case"],row["station"],row["seed"],row["status"],row["code"],row["why"],row["seconds"],"s",flush=True)
+            print("ok  " if row["right"] else "FAIL",row["case"],row["station"],row["seed"],row["status"],row["code"],row.get("reason"),row["why"],row["seconds"],"s",flush=True)
     print(sum(r["right"] for r in rows),"of",len(rows),"ended as they should")
 
 

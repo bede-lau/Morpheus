@@ -30,6 +30,8 @@ from .vision_verifier import CameraRun
 
 TASK_POLICY = 1
 STAYED = (.60,.15)          # share of a remembered surface still there, and share the camera now sees past
+UNDER = (.20,.05)           # the same, for a surface that something stands on: less shows, so what shows must fit better
+SAME_SURFACE = .85         # overlap both ways before a fresh surface replaces a watched one. A stack is seen as one surface
 SAME_VIEW = .90             # likeness to the remembered picture that a restart asks for on top of that
 KEEP_POINTS = 400
 PARK_HEIGHT = .30
@@ -213,7 +215,7 @@ class SimulatedWorld:
             points,support = np.asarray(cloud[0]),float(cloud[1])
             self.mine[name] = points,support
             objects[name] = dict(status="seen",position=[float(v) for v in np.median(points,axis=0)],support=support,
-                                 points=np.round(points[::max(1,len(points)//KEEP_POINTS)],4).tolist(),
+                                 size=len(points),points=np.round(points[::max(1,len(points)//KEEP_POINTS)],4).tolist(),
                                  view=self._view(points,frame.rgb))
         self.expected.clear()
         return Seen(float(frame.t),objects,(frame,found))
@@ -226,13 +228,18 @@ class SimulatedWorld:
         if not watched and not (known and known["points"]):
             return None
         points,support = self.mine[name] if watched else (np.array(known["points"],dtype=float),float(known["support"]))
-        present,gone,_ = visibility(points,frame.depth,self.camera)
-        if present<STAYED[0] or gone>STAYED[1]:
+        present,gone,cover = visibility(points,frame.depth,self.camera)
+        # Something put on top hides a surface without moving it. Something passing in front does not stand on it.
+        under = len(cover)>0 and np.mean(places._within(cover[::max(1,len(cover)//200),:2],points,-.01))>.5
+        if not under and present<STAYED[0] or gone>STAYED[1]:
             return None
-        cloud = points,support
+        if under and present<STAYED[0]:
+            return None if present<UNDER[0] or gone>UNDER[1] else (points,support)
+        cloud,size = (points,support),len(points) if watched else known["size"]     # a checkpoint keeps a thinned surface
         for c in found:             # refresh it, unless the camera now sees it joined to something else
             own = np.asarray(c.grasp_cloud[0])
-            if np.mean(_close_to(points,own,.012))>=.6 and np.mean(_close_to(own,points,.012))>=.6:
+            if (len(own)<=1.25*size
+                    and min(np.mean(_close_to(points,own,.012)),np.mean(_close_to(own,points,.012)))>=SAME_SURFACE):
                 cloud = own,float(c.grasp_cloud[1])
         if not watched:             # nobody watched during a restart, so it must also look the same
             if float(np.dot(self._view(cloud[0],frame.rgb),known["view"]))<SAME_VIEW:
@@ -288,11 +295,11 @@ class SimulatedWorld:
             policy = self._policy(step,surfaces)
             policy.reset(target,G1)
             stop = policy._replan()
-            if stop is not None:
+            if stop is not None and stop.code!="no_space":
                 return "no_grasp",f'"{step.target}": {stop.reason}'
             if step.to is None:
                 continue
-            spot = policy._spot(target.surface)
+            spot = None if stop is not None else policy._spot(target.surface)
             if spot is None:
                 where = step.to.reference
                 if where and np.any(np.median(surfaces[where][0],axis=0)[:2]>high[:2]):
@@ -419,7 +426,7 @@ class SimulatedWorld:
             return Outcome(False,"blind",str(exc),self.commands-before)
         except Cancelled:
             return Outcome(False,"cancelled","Stopped by you.",self.commands-before)
-        around = self.grader.disturbed()
+        around = self.grader.disturbed(park=True)
         used = self.commands-before
         if around["touched"] or around["motion"]>=.015:
             code = "distractor_contact" if around["touched"] else "distractor_motion"

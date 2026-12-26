@@ -20,6 +20,8 @@ class TaskGrader:
         self.bench,self.items = bench,items
         self.counter = bench.model.geom("manip_counter").id
         self.record = None
+        self.meddled = []           # (sample, prop, shift) of everything a test moved during this motion
+        self.released = None        # the prop that was let go last. It may still be rolling when the arm goes home
         self.firsts = {}            # true position of each step's target before its first try
 
     def index(self, name):
@@ -30,18 +32,28 @@ class TaskGrader:
         return found[0] if len(found)==1 else None
 
     def begin(self, data):
-        self.record,self.at = LiftTelemetry(self.bench,data),0
+        self.record,self.at,self.meddled = LiftTelemetry(self.bench,data),0,[]
 
     def tick(self, data):
         self.record.sample(data,self.at)
         self.at += 1
 
-    def disturbed(self, allowed=None):
-        """What the arm touched or moved, apart from the one object it was asked to move."""
+    def someone_moved(self, i, shift):
+        """A test moved prop ``i`` by hand. That is not the arm's doing, so it does not count against the arm."""
+        if self.record is not None:
+            self.meddled.append((len(self.record.samples),i,np.asarray(shift,dtype=float)))
+
+    def disturbed(self, allowed=None, park=False):
+        """What the arm touched or moved, apart from the one object it was asked to move.
+
+        On the way home nothing may be touched. An object that rolls on by itself after its release was not moved by the arm.
+        """
         poses = np.array([s[1] for s in self.record.samples]) if self.record.samples else self.record.starts[None]
+        for n,i,shift in self.meddled:
+            poses[n:,i] -= shift
         motion = np.linalg.norm(poses-self.record.starts,axis=2).max(axis=0)
         touched = {i for s in self.record.samples for i,row in s[3].items() if row[3]}
-        others = [i for i in range(len(self.items)) if i!=allowed]
+        others = [i for i in range(len(self.items)) if i!=allowed and not (park and i==self.released)]
         return dict(touched=sorted(touched-{allowed}),motion=float(max(motion[others],default=0.)))
 
     def _contacts(self, data, a, b):
@@ -81,7 +93,7 @@ class TaskGrader:
 
     def grade(self, step, data):
         """(ok, code, evidence) for the motion since ``begin``."""
-        i = self.index(step.target)
+        i = self.released = self.index(step.target)
         around = self.disturbed(i)
         moved = np.linalg.norm(data.xpos[list(self.bench.props)]-self.record.starts,axis=1)
         evidence = dict(target=i,touched=around["touched"],other_motion_m=around["motion"],moved_m=moved.round(4).tolist())

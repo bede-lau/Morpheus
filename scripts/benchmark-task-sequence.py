@@ -53,7 +53,8 @@ def build(job, **options):
         def _name(self, name, frame, found):
             index = self.grader.index(name)
             if index is None:
-                return None,"absent","Not in the scene."
+                many = sum(name in i["category"] or scenes.asset(name)==i["category"] for i in self.items)>1
+                return None,"ambiguous" if many else "absent","Not one object in the scene has this name."
             at = self.data.xpos[self.bench.props[index]]
             gaps = [math.hypot(BASE[0]-c.estimate.pos_base[0]-at[0],BASE[1]-c.estimate.pos_base[1]-at[1]) for c in found]
             if not gaps or min(gaps)>.05:
@@ -106,6 +107,22 @@ def summarize(rows):
     return out
 
 
+def score_requests():
+    """How the parser reads every listed request, development and unseen. Nothing moves."""
+    from pipeline.training import task_plan
+    for part in ("development","unseen"):
+        rows,right = json.loads(Path(__file__).with_name("task-requests.json").read_text())[part],0
+        for text,expected in rows:
+            try:
+                got = task_plan.compact(task_plan.parse(text))
+            except task_plan.Unresolved as exc:
+                got = exc.code
+            right += got==expected
+            if got!=expected:
+                print("MISS",text,"| expected",expected,"| got",got)
+        print(part,right,"of",len(rows))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--set",choices=("pairs","places"),default="pairs")
@@ -113,8 +130,13 @@ def main():
     parser.add_argument("--first",type=int,default=66000000)
     parser.add_argument("--count",type=int,default=24)
     parser.add_argument("--workers",type=int,default=1)
-    parser.add_argument("--out",type=Path,required=True,help="JSON lines file; finished cases are kept on restart")
+    parser.add_argument("--requests",action="store_true",help="only score how the listed requests are read")
+    parser.add_argument("--out",type=Path,help="JSON lines file; finished cases are kept on restart")
     args = parser.parse_args()
+    if args.requests:
+        return score_requests()
+    if args.out is None:
+        parser.error("--out is needed")
     kinds = (*KINDS,"book")
     scenes.props(kinds)
     rows = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []

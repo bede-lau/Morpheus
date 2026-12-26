@@ -30,7 +30,7 @@ class World(SimulatedWorld):
 
 
 def world(station="kitchen", spots=None, cls=World, **options):
-    items = semantic_scene.scene(82000000,categories=("cup","sponge","avocado"))
+    items = semantic_scene.scene(82000000,categories=("cup","sponge","water bottle"))
     for item,spot in zip(items,spots or ((1.15,.62),(1.15,.86),(1.15,1.05))):
         item["xy"] = spot
     with mock.patch.object(grasp_model,"load",Centered):
@@ -40,7 +40,7 @@ def world(station="kitchen", spots=None, cls=World, **options):
 @pytest.mark.parametrize("station",["kitchen","workshop"])
 def test_two_steps_run_without_a_reset_between_them(tmp_path, station):
     room = world(station)
-    task = S.start("put the cup beside the sponge, then move the avocado forward",room,tmp_path/"c.json")
+    task = S.start("put the cup beside the sponge, then move the water bottle forward",room,tmp_path/"c.json")
     assert task.status=="ready" and room.commands==0, task.record["stop"]
     final = task.go()
     assert final["status"]=="done",(final["stop"],room.attempts)
@@ -50,7 +50,7 @@ def test_two_steps_run_without_a_reset_between_them(tmp_path, station):
 @pytest.mark.parametrize("text,code",[
     ("put the cup beside the lamp","absent"),
     ("put the lamp beside the cup, then move the cup to the left","absent"),
-    ("put the cup beside the sponge, then put the avocado on the vase","absent")])
+    ("put the cup beside the sponge, then put the water bottle on the vase","absent")])
 def test_a_missing_object_in_any_step_means_no_motion(tmp_path, text, code):
     room = world()
     task = S.start(text,room,tmp_path/"c.json")
@@ -76,7 +76,7 @@ def test_killed_in_the_carry_and_picked_up_by_another_world(tmp_path):
     room.disturb = lambda bench,data,phase:phases.append(phase)
     room.stop_check = lambda:not ("retreat" in phases)
     path = tmp_path/"c.json"
-    final = S.start("put the cup beside the sponge, then move the avocado forward",room,path).go()
+    final = S.start("put the cup beside the sponge, then move the water bottle forward",room,path).go()
     assert final["status"]=="interrupted" and final["steps"][0]["state"]=="running"
     room.snapshot(tmp_path/"room.npz")
     again = world()
@@ -85,6 +85,21 @@ def test_killed_in_the_carry_and_picked_up_by_another_world(tmp_path):
     assert final["status"]=="done",(final["stop"],again.attempts)
     assert [a["step"] for a in again.attempts]==[2], "the cup was already there and must not be moved again"
     assert final["steps"][0]["tries"]==1
+
+
+def test_killed_before_touching_anything_carries_on(tmp_path):
+    room,phases = world(),[]
+    room.disturb = lambda bench,data,phase:phases.append(phase)
+    room.stop_check = lambda:"travel" not in phases
+    path = tmp_path/"c.json"
+    assert S.start("put the sponge beside the cup",room,path).go()["status"]=="interrupted"
+    room.snapshot(tmp_path/"room.npz")
+    again = world()
+    again.restore(tmp_path/"room.npz")
+    kept = S.load(path)["objects"]["sponge"]
+    assert kept["size"]>1.6*len(kept["points"]), "the checkpoint keeps a thinned surface, and it must not look like a smaller object"
+    final = S.resume(path,again).go()
+    assert final["status"]=="done" and final["steps"][0]["tries"]==2,(final["stop"],again.attempts)
 
 
 def test_killed_while_holding_does_not_open_the_hand(tmp_path):
@@ -104,12 +119,16 @@ def test_a_finished_step_that_someone_undid_is_not_redone(tmp_path):
     room = world()
     state = dict(done=False)
     def someone(bench, data, phase):
-        if phase=="wait" and len(room.attempts)==1 and not state["done"]:
+        if phase not in ("wait","park") and len(room.attempts)==1 and not state["done"]:    # step 2 is setting off
             state["done"] = True
-            data.qpos[bench.model.joint("prop_free_0").qposadr[0]+1] += .30 if data.qpos[bench.model.joint("prop_free_0").qposadr[0]+1]<.8 else -.30
+            at = bench.model.joint("prop_free_0").qposadr[0]+1
+            shift = .25 if data.qpos[at]<.8 else -.25
+            data.qpos[at] += shift
+            room.grader.someone_moved(0,(0.,shift,0.))
     room.disturb = someone
-    final = S.start("put the cup beside the sponge, then move the avocado forward",room,tmp_path/"c.json").go()
-    assert state["done"] and final["stop"]["code"] in ("completed_step_undone",*S.NEVER_RESUMED) and len(room.attempts)==1
+    final = S.start("put the cup beside the sponge, then move the water bottle forward",room,tmp_path/"c.json").go()
+    assert state["done"] and final["status"]=="stopped", (final["stop"],room.attempts)
+    assert all(a["step"]!=1 for a in room.attempts[1:]), "step 1 must not be done again"
 
 
 def test_checkpoint_holds_no_simulator_names(tmp_path):
@@ -119,6 +138,39 @@ def test_checkpoint_holds_no_simulator_names(tmp_path):
     assert "prop_" not in text and set(record["objects"])=={"cup","sponge"}
 
 
+def test_a_stack_does_not_take_the_place_of_what_stands_on_it():
+    """The camera sees two stacked objects as one surface. The watched one keeps its own points."""
+    block = TestRelations().block
+    sponge,book = block(.6,0,-.12,.035),block(.6,0,-.15,.05,.02)
+    room = SimulatedWorld.__new__(SimulatedWorld)
+    room.expected,room.camera,room.mine = {},{},{"sponge":(sponge,-.13),"book":(book,-.15)}
+    joined = mock.Mock(grasp_cloud=(np.concatenate((sponge,book[::2])),-.15))
+    alone = mock.Mock(grasp_cloud=(sponge+.001,-.13))
+    frame = mock.Mock(depth=None)
+    with mock.patch("pipeline.training.task_world.visibility",return_value=(1.,0.,np.empty((0,3)))):
+        assert room._again("sponge",None,frame,[joined],None)[0] is sponge
+        assert room._again("sponge",None,frame,[alone],None)[0] is not sponge
+    cover = sponge[::3]
+    with mock.patch("pipeline.training.task_world.visibility",return_value=(.3,.0,cover)):
+        assert room._again("book",None,frame,[joined],None)[0] is book, "hidden by what stands on it, but still there"
+    with mock.patch("pipeline.training.task_world.visibility",return_value=(.3,.0,cover+(.0,.09,0))):
+        assert room._again("book",None,frame,[],None) is None, "hidden by something that does not stand on it"
+    with mock.patch("pipeline.training.task_world.visibility",return_value=(.3,.3,cover)):
+        assert room._again("book",None,frame,[joined],None) is None, "the camera sees past where it was"
+
+
+def test_a_grasp_that_cannot_reach_the_destination_gives_way_to_one_that_can(tmp_path):
+    room = world()
+    fits = places.PlacePolicy._spot
+    first = []
+    def spot(policy, surface):          # nothing fits at the angle of the first choice
+        first.append(float(policy.plan[3])) if not first else None
+        return None if abs(policy.plan[3]-first[0])<.2 else fits(policy,surface)
+    with mock.patch.object(places.PlacePolicy,"_spot",spot):
+        final = S.start("put the cup beside the sponge",room,tmp_path/"c.json").go()
+    assert final["status"]=="done",(final["stop"],room.attempts)
+
+
 class TestRelations:
     def block(self, x, y, z, size=.04, height=.03):
         g = np.stack(np.meshgrid(np.arange(-size,size+1e-9,.004),np.arange(-size,size+1e-9,.004)),axis=-1).reshape(-1,2)
@@ -126,8 +178,8 @@ class TestRelations:
 
     def test_on(self):
         book = self.block(.6,0,-.15,.05,.02)
-        assert places.holds("on",None,self.block(.6,.01,-.12,.02),book)
-        assert not places.holds("on",None,self.block(.6,.07,-.12,.02),book)      # its middle is past the edge
+        assert places.holds("on",None,self.block(.6,.01,-.13,.02,.02),book)
+        assert not places.holds("on",None,self.block(.6,.07,-.13,.02,.02),book)      # its middle is past the edge
         assert not places.holds("on",None,self.block(.6,.0,-.02,.02),book)       # held above it
         assert not places.holds("on",None,self.block(.6,.12,-.15,.02),book)
 
@@ -140,6 +192,7 @@ class TestRelations:
                 assert places.holds("beside",other,there,cup)==(other==side)
         assert not places.holds("beside",None,self.block(.6,.25,-.15),cup)
         assert not places.holds("beside",None,self.block(.6,.13,-.15),cup,support=-.10,reference_support=-.15)
+        assert places.holds("beside",None,self.block(.6,.13,-.15),cup,support=-.15,reference_support=-.12), "the cup stands on a tray"
 
     def test_direction(self):
         assert places.holds("direction","left",self.block(.6,.1,0),start=(.6,0,0))

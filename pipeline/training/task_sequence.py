@@ -24,7 +24,7 @@ RETRY = {"slipped","missed","loose","slip","lift_short","grasp_miss","destinatio
 # Nothing the robot saw can be trusted, or it touched what it should not have.
 NEVER_RESUMED = {"blind","stale_observation","invalid_observation","distractor_contact","distractor_motion","unverified_target",
                  "neighbour_moved","unstable","wrong_identity","grader_disagrees",
-                 "carry_lost","carry_slipping","identity_conflict"}
+                 "carry_lost","carry_unseen","carry_slipping","identity_conflict"}
 REASONS = {
     "absent":"I cannot find it in view.",
     "ambiguous":"More than one object in view could be it.",
@@ -186,7 +186,7 @@ class Run:
         kept = dict(self.record["objects"])
         for name,item in self.seen.objects.items():
             if item["status"]=="seen":
-                kept[name] = {k:item[k] for k in ("position","support","points","view")}
+                kept[name] = {k:item[k] for k in ("position","support","size","points","view")}
         self.record = dict(self.record,objects=kept)
         return self.seen
 

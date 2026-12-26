@@ -46,7 +46,7 @@ class Room:
             status = self.unready.get(name) or ("seen" if name in self.at else "absent")
             out[name] = dict(status=status)
             if status=="seen":
-                out[name].update(position=[self.x(name),self.y(name),0.],support=0.,points=[],view=[])
+                out[name].update(position=[self.x(name),self.y(name),0.],support=0.,size=0,points=[],view=[])
         return S.Seen(float(self.looks),out)
 
     def x(self, name):

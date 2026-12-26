@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from . import grasp_model
-from .grasp_policy import BACK, DIRECTIONS, GONE, GraspPolicy
+from .grasp_policy import BACK, DIRECTIONS, GONE, MIN_SCORE, GraspPolicy
 from .policy_interface import Done, Stop
 from .policy_perception import visibility
 from .semantic_perception import point_image
@@ -19,6 +19,7 @@ LAYER = .008            # m around a height that count as that level
 RISEN = .005            # m above a top that belong to what stands on it
 SIDES = {"left":(0.,1.),"right":(0.,-1.),"front":(-1.,0.),"behind":(1.,0.)}
 CELL = .010
+OTHER_GRASPS = 8        # further grasps to try when the best one does not fit the destination
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,8 @@ def holds(relation, side, target, reference=None, *, start=None, support=None, r
         top = top_of(reference)
         return bool(np.quantile(target[:,2],.05)>top-LAYER and np.quantile(target[:,2],.05)<top+.035
                     and _within(middle,reference)[0])
-    level = support is None or reference_support is None or abs(support-reference_support)<.012
+    # The reference may itself stand on something, such as a cup on a tray. The target may not stand higher than it does.
+    level = support is None or reference_support is None or support<reference_support+.012
     return bool(level and gap(target,reference)<=BESIDE and not _within(middle,reference)[0]
                 and _on_side(target,reference,side))
 
@@ -81,6 +83,26 @@ class PlacePolicy(GraspPolicy):
         super().__init__(model,place="left" if destination.relation!="direction" else destination.side,**options)
         self.destination = destination
         self.code = None
+
+    def _replan(self):
+        """The best grasp that also fits where the object is going. Without one, stop before touching anything."""
+        stop = super()._replan()
+        if stop is not None or self.place is None or self.destination.relation=="hold":
+            return stop
+        failed,floor = self.failed,max(MIN_SCORE,.6*self.score)
+        self.failed = list(failed)
+        try:
+            for _ in range(OTHER_GRASPS):
+                if self._spot(self.target.surface) is not None:
+                    return None
+                centroid = np.median(self.target.points[:,:2],axis=0)
+                tried = tuple(self.plan)
+                self.failed.append((*(self.plan[:2]-centroid),self.plan[2]-self.target.support,self.plan[3]))
+                if super()._replan() is not None or self.score<floor or tuple(self.plan)==tried:
+                    break
+        finally:
+            self.failed = failed
+        return Stop("There is no clear space to put it down.","no_space")
 
     # Where to put it --------------------------------------------------------------------------------------------------
     def _spot(self, surface):
