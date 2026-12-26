@@ -32,7 +32,7 @@ OWL_DISAGREEMENT_RATIO = 2.
 MEMORY_SIMILARITY = .80
 MEMORY_MARGIN = .025
 MEMORY_LANGUAGE_RATIO = np.exp(5.)
-SURE = .85              # calibrated confidence that also lets a thin or shallow surface be tracked
+SURE = .99               # calibrated confidence that also lets a thin or shallow surface be tracked
 SELECTOR = "calibrated"     # "cascade" is the earlier two-model selector, kept for paired comparisons
 
 
@@ -51,6 +51,17 @@ class Candidate:
     grasp_cloud: tuple | None = None
     shallow: bool = False
     thin_surface: bool = False
+    large: bool = False         # a place to put something, or a second copy, but not something to lift
+
+
+# Pixels, width and height of one object in the 160x120 frame. Beyond the first, a thing may be found but not lifted.
+SEEN_AT_MOST = (450,50,55)
+LARGE_AT_MOST = (900,75,75)
+RESTS = .045                # metres above the counter that the lowest part of a large thing may start; the hand is higher
+
+
+def _within(ys, xs, scale, limit):
+    return len(ys)<=limit[0]*scale**2 and np.ptp(xs)<=limit[1]*scale and np.ptp(ys)<=limit[2]*scale
 
 
 def point_image(depth, camera):
@@ -182,8 +193,10 @@ def depth_estimate(xyz, support, eye):
 def _depth_proposals(valid, points, support, above, scale, eye, plane):
     regular = np.zeros_like(valid)
     for ys,xs in proposal_components(components(above,points),points,scale,eye):
-        if len(ys)>450*scale**2 or np.ptp(xs)>50*scale or np.ptp(ys)>55*scale:
-            continue
+        if not _within(ys,xs,scale,SEEN_AT_MOST):
+            if (scale==1 or not _within(ys,xs,scale,LARGE_AT_MOST)
+                    or np.quantile(points[ys,xs,2],.04)-support>RESTS):
+                continue
         regular[ys,xs] = True
         yield ys,xs,support,False
     if scale!=1:
@@ -272,7 +285,8 @@ def discover_candidates(rgb, depth, camera):
             cx = round(camera["cx"]+camera["fx"]*px/pz)
             cy = round(camera["cy"]+camera["fy"]*py/pz)
             context = (crop(cx,cy,2*round(.70*side)),crop(cx,cy,2*round(.90*side)))
-        candidates.append(Candidate(estimate,square,context,foreground,(xyz,proposal_support),shallow))
+        candidates.append(Candidate(estimate,square,context,foreground,(xyz,proposal_support),shallow,
+                                    large=not _within(ys,xs,scale,SEEN_AT_MOST)))
     if claimed is not None:
         for ys,xs in _thin_surface_components(valid,points,support,plane,claimed):
             xyz = points[ys,xs]
@@ -1046,6 +1060,7 @@ class SemanticTracker:
                 selected,selection = self._select_calibrated(candidates,rgb,depth,camera)
                 estimate = selected.estimate
             else:
+                candidates = tuple(c for c in candidates if not c.large)
                 estimate,selection = select_visible(candidates,self.query,self.score,self.cache,
                                                            confirm=self.confirm,embed=self.embed,reference=self.reference,
                                                            supports_clause=self.supports_clause,
@@ -1128,6 +1143,9 @@ class SemanticTracker:
                                                     reference=self.reference)
         if selected is None:
             raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
+        if selected.large:
+            raise SelectionError(f'The "{self.query}" is too large or too near for the robot to pick up.',
+                                 **dict(evidence,status="too_large"))
         memory = evidence.get("memory")
         if memory and memory["similarity"]-memory["margin"]>=MEMORY_SIMILARITY and memory["margin"]<=-MEMORY_MARGIN:
             raise SelectionError("The saved skill's picture matches a different object in view.",

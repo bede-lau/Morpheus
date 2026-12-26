@@ -1,4 +1,5 @@
 """The calibrated selector: which proposal it picks, when it refuses, and what it tells the person."""
+from types import SimpleNamespace
 import numpy as np
 import pytest
 
@@ -38,11 +39,12 @@ class Model(semantic_model.Siglip):
         self.request = request/np.linalg.norm(request)
         names = ranking.rivals()
         basis = np.vstack((self.request,fitted["rivals"]))
+        undo = [np.linalg.inv(np.eye(768)-fitted[k].T@fitted[k]) for k in ("damping","damping_alone")]
         self.vectors = []
         for match in matches:
             wanted = np.array([match.get(n,0.) for n in ("request",*names)])/100.
             offset = np.linalg.lstsq(basis,wanted,rcond=None)[0]
-            self.vectors += [fitted["centre"]+offset,fitted["centre_alone"]+offset]
+            self.vectors += [fitted["centre"]+offset@undo[0],fitted["centre_alone"]+offset@undo[1]]
 
     def describe(self, label, templates):
         return self.request if label==self.names[0] else np.zeros_like(self.request)
@@ -50,6 +52,13 @@ class Model(semantic_model.Siglip):
     def embed(self, crops):
         assert len(crops)<=len(self.vectors)
         return np.array(self.vectors[:len(crops)])
+
+
+    def looks(self):
+        """The damped vectors ``decide`` reads: in context, and alone."""
+        fitted,vectors = ranking.calibration(),np.array(self.vectors)
+        return (ranking.damp(vectors[::2],fitted["centre"],fitted["damping"]),
+                ranking.damp(vectors[1::2],fitted["centre_alone"],fitted["damping_alone"]))
 
 
 def choose(query, matches):
@@ -77,11 +86,12 @@ def test_two_objects_that_both_match_are_not_guessed_between(second):
 
 
 def test_a_copy_that_looks_the_same_counts_even_with_a_low_score_but_a_speck_does_not():
-    pixels,sure = np.array([400,300,300]),np.ones(3)
-    scores = np.array([8.,1.,1.])
-    assert ranking.copies(0,scores,np.array([1.,.9,.1]),pixels,sure).tolist()==[1]
-    assert ranking.copies(0,scores,np.array([1.,.4,.1]),pixels,sure).tolist()==[]
-    assert ranking.copies(0,np.array([8.,9.,1.]),np.array([1.,.9,.1]),np.array([400,20,300]),sure).tolist()==[]
+    pixels = np.array([400,300,300])
+    margins = np.array([2.,-9.,-9.])
+    assert ranking.copies(0,margins,np.array([1.,.4,.1]),pixels).tolist()==[1]
+    assert ranking.copies(0,margins,np.array([1.,.2,.1]),pixels).tolist()==[]
+    assert ranking.copies(0,np.array([2.,-1.,-9.]),np.array([1.,0.,0.]),pixels).tolist()==[1]
+    assert ranking.copies(0,np.array([2.,1.,-9.]),np.array([1.,.9,.1]),np.array([400,20,300])).tolist()==[]
 
 
 def test_a_neighbour_that_another_name_explains_better_is_not_a_second_copy():
@@ -151,8 +161,8 @@ def test_a_description_the_views_do_not_support_still_refuses(monkeypatch):
 
 def test_a_shallow_surface_needs_a_sure_selection():
     base = dict(status="selected",method="calibrated",runner_up=0.)
-    assert perception._supports_shallow_lock(dict(base,confidence=.95))
-    assert not perception._supports_shallow_lock(dict(base,confidence=.7))
+    assert perception._supports_shallow_lock(dict(base,confidence=.995))
+    assert not perception._supports_shallow_lock(dict(base,confidence=.96))
     assert not perception._supports_shallow_lock(dict(base,confidence=float("nan")))
 
 
@@ -170,13 +180,13 @@ def test_the_describing_word_competes_with_the_whole_phrase():
     """A fish must not pass for a fish-shaped spoon, though the phrase fits it better than any other name."""
     fitted = ranking.calibration()
     model = Model("fish-shaped spoon",[{"request":7.,"fish":9.},{"request":0.,"book":8.}])
-    context,alone = np.array(model.vectors[::2]),np.array(model.vectors[1::2])
+    context,alone = model.looks()
     fish = fitted["rivals"][ranking.rivals().index("fish")]
     ask = lambda **options:ranking.decide("fish-shaped spoon",model.request,context,alone,np.array([400,400]),fitted,**options)
     assert ask()[1]=="selected"
     assert ask(modifier=fish)[1]=="absent"
     model = Model("avocado sticker",[{"request":10.,"avocado":10.5}])
-    assert ranking.decide("avocado sticker",model.request,np.array(model.vectors[:1]),np.array(model.vectors[1:]),
+    assert ranking.decide("avocado sticker",model.request,*model.looks(),
                           np.array([400]),fitted,modifier=fitted["rivals"][ranking.rivals().index("avocado")])[1]=="absent"
 
 
@@ -184,12 +194,106 @@ def test_a_saved_picture_helps_a_weak_name_match_but_not_a_missing_one():
     fitted = ranking.calibration()
     def ask(match, memory):
         model = Model("jar",[match,{"book":8.}])
-        return ranking.decide("jar",model.request,np.array(model.vectors[::2]),np.array(model.vectors[1::2]),
+        return ranking.decide("jar",model.request,*model.looks(),
                               np.array([400,400]),fitted,memory=memory)
-    weak = {"request":5.,"soda can":5.4}
+    weak = {"request":5.,"soda can":4.5}
     assert ask(weak,None)[1]=="absent" and ask(weak,1)[1]=="absent"
     index,_,evidence = ask(weak,0)
     assert index==0 and evidence["branch"]=="saved-picture"
     assert ask({"request":0.,"soda can":8.},0)[1]=="absent"
     assert ranking.remembered(np.array([.95,.85]))==0
     assert ranking.remembered(np.array([.95,.94])) is None and ranking.remembered(np.array([.88,.5])) is None
+
+
+def settled(margins):
+    """``settle`` with a stand-in for ``decide``: each name's margin above the bar for each object."""
+    def ask(name, slack):
+        best = int(np.argmax(margins[name]))
+        return (best,"selected",{}) if margins[name][best]>=-slack else (None,"absent",{})
+    return {name:found[0] for name,found in ranking.settle(ask,list(margins)).items()}
+
+
+def test_the_last_of_several_names_may_match_a_little_less_clearly():
+    weak = -ranking.JOINT/2
+    assert settled({"cup":[3.,-9.,-9.],"book":[-9.,2.,-9.],"fish":[-9.,-9.,weak]})=={"cup":0,"book":1,"fish":2}
+    assert settled({"cup":[3.,-9.],"fish":[-9.,-2*ranking.JOINT]})=={"cup":0,"fish":None}
+    assert settled({"fish":[-9.,weak]})=={"fish":None}                              # nothing else is settled
+    assert settled({"cup":[weak,-9.,-9.],"book":[-9.,2.,-9.],"fish":[-9.,-9.,weak]})=={"cup":None,"book":1,"fish":None}
+
+
+def test_two_names_never_share_an_object():
+    assert settled({"cup":[3.,-9.],"bucket":[2.,-9.]})=={"cup":None,"bucket":None}
+    assert settled({"cup":[3.,-9.],"bucket":[-ranking.JOINT/2,-9.]})=={"cup":None,"bucket":None}
+
+
+def test_several_named_objects_are_found_in_one_view():
+    rgb,depth,found = scene(2)
+    class Two(Model):
+        def describe(self, label, templates):
+            fitted = ranking.calibration()
+            return fitted["rivals"][ranking.rivals().index(label)]
+    model = Two("teapot",[{"candle":9.},{"hammer":9.}])
+    seen = ranking.locate(found,["hammer","candle"],rgb,depth,CAMERA,model)
+    assert seen["hammer"][0] is found[1] and seen["candle"][0] is found[0]
+    seen = ranking.locate(found,["hammer","umbrella"],rgb,depth,CAMERA,model)
+    assert seen["umbrella"][0] is None and seen["umbrella"][1]["status"]=="absent"
+    assert {n:e["status"] for n,(_,e) in ranking.locate([],["cup"],rgb,depth,CAMERA,model).items()}=={"cup":"absent"}
+
+
+def test_an_object_shown_by_a_person_is_found_by_its_looks_and_only_that_one():
+    rgb,depth,found = scene(2)
+    box,other = {"book":8.,"eraser":7.},{"apple":9.}
+    model = Model("sponge",[box,other])
+    assert ranking.select(found,"sponge",rgb,depth,CAMERA,model)[0] is None
+    shown = [ranking.example(found[0],rgb,depth,CAMERA,model)]
+    picked,evidence = ranking.select(found,"sponge",rgb,depth,CAMERA,model,examples=shown)
+    assert picked is found[0] and evidence["branch"]=="shown"
+    elsewhere = Model("sponge",[{"hammer":8.},other])
+    assert ranking.select(found,"sponge",rgb,depth,CAMERA,elsewhere,examples=shown)[0] is None
+    with pytest.raises(ValueError,match="shown object"):
+        ranking.select(found,"sponge",rgb,depth,CAMERA,model,examples=[[float("nan")]*768])
+
+
+def test_the_damping_only_shrinks():
+    fitted = ranking.calibration()
+    for name in ("damping","damping_alone"):
+        size = np.linalg.eigvalsh(fitted[name]@fitted[name].T)
+        assert size.min()>=-1e-6 and size.max()<1.
+
+
+def overhead(*boxes):
+    """A frame from straight above a counter: (rows, columns, height above the counter) in the detailed picture."""
+    camera = dict(width=640,height=480,fx=800.,fy=800.,cx=319.5,cy=239.5,pixel_scale=4.,work_volume=((-1.,-1.,-.01),(1.,1.,.6)),
+                  T_mount_camera=[1.,0.,0.,0., 0.,-1.,0.,0., 0.,0.,-1.,1., 0.,0.,0.,1.])
+    depth = np.full((480,640),1.)
+    for rows,columns,height in boxes:
+        depth[rows,columns] = 1.-height
+    return np.full((480,640,3),120,np.uint8),depth,camera
+
+
+BOOK,HAND = np.s_[100:200],np.s_[200:290]
+
+
+def test_a_large_thing_resting_on_the_counter_is_seen_but_a_hand_in_the_air_is_not():
+    found = perception.discover_candidates(*overhead((BOOK,HAND,.03)))
+    assert [c.large for c in found]==[True] and found[0].estimate.visible_px>7200
+    assert perception.discover_candidates(*overhead((BOOK,HAND,.31)))==()
+    assert perception.discover_candidates(*overhead((np.s_[50:400],np.s_[50:500],.03)))==()     # a shelf, not an object
+    assert [c.large for c in perception.discover_candidates(*overhead((np.s_[100:140],np.s_[200:240],.03)))]==[False]
+
+
+def test_a_large_thing_can_be_found_but_is_never_lifted(monkeypatch):
+    rgb,depth,camera = overhead((BOOK,HAND,.03))
+    model = Model("book",[{"request":8.}])
+    found = perception.discover_candidates(rgb,depth,camera)
+    assert ranking.locate(found,["book"],rgb,depth,camera,model)["book"][0] is found[0]
+    tracker = SimpleNamespace(query="book",competition=Model("book",[{"request":8.}]),reference=None)
+    with pytest.raises(perception.SelectionError,match="too large") as refused:
+        perception.SemanticTracker._select_calibrated(tracker,found,rgb,depth,camera)
+    assert refused.value.evidence["status"]=="too_large"
+
+
+def test_a_refusal_says_where_the_closest_match_is_so_a_person_can_be_asked():
+    rgb,depth,found = scene(2)
+    chosen,evidence = ranking.select(found,"teapot",rgb,depth,CAMERA,Model("teapot",[{"apple":7.},{"request":.5}]))
+    assert chosen is None and evidence["closest"] in [list(c.estimate.pos_base) for c in found]
