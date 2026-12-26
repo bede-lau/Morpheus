@@ -7,6 +7,7 @@ import catalog from './catalog/index.json';
 import trace from './catalog/arm-motion.json';
 import notices from './catalog/licenses.txt?url';
 import './robot-library.css';
+import { HOSTED } from './hosted';
 
 const labels: Record<string,string> = {
   ARM:'Arms', DUAL_ARM:'Dual arms', HUMANOID:'Humanoids', QUADRUPED:'Quadrupeds',
@@ -115,7 +116,7 @@ export default function RobotLibrary(){
         {model.id==='so101'?<><button className="lib-action" disabled={!meta} onClick={()=>play(!playing)}>
           {playing?<Pause size={16}/>:<Play size={16}/>}{playing?'Pause motion':frame.current?'Resume motion':'Play arm motion'}</button>
           <p>6 s · Recorded in MuJoCo. Watch the arm reach, close its gripper and return home.</p>
-          <a className="lib-action" href="/?view=train&robot=so101">Train pick and place <ArrowUpRight size={16}/></a></>:
+          <a className="lib-action" href="/?view=train&robot=so101">{HOSTED?'Train pick and place · local':'Train pick and place'} <ArrowUpRight size={16}/></a></>:
           model.task?<a className="lib-action" href={'/?view=workspace&robot='+model.task}>Open kitchen tasks <ArrowUpRight size={16}/></a>:
           <p>3D inspection only. No kitchen trials recorded for this model.</p>}
         {!!joints.length&&<section className="lib-joints"><div className="lib-heading"><h3>Pose joints</h3><button onClick={home}>Reset</button></div>
