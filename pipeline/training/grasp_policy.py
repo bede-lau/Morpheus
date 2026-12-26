@@ -30,6 +30,8 @@ LANDS = .02             # share of the visible target under a finger that counts
 TEST_RISE = .015        # height of the test lift: an object that falls from here stays where it is
 CLIMB = .015            # an object squeezed this far up the fingers is not held firmly
 STAYED = .008           # an object that follows the test lift by this much less was left behind or is slipping
+CREEP = .009            # an object that sank this far in the fingers by the end of the hold may still slip out
+PASSES = .02            # room beside a neighbour that such an object keeps on its way
 HELD_PIXELS = 24        # fewer pixels than this in the full-resolution picture show nothing
 NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now sees past
 REST = 8                # frames for a released object to settle before the hand leaves
@@ -77,6 +79,7 @@ class GraspPolicy:
         self.goal_spot = None
         self.aside = False
         self.rested = 0
+        self.creeping = False
         self.pending = None
         self.verdict = None
         self.skin = None
@@ -443,6 +446,11 @@ class GraspPolicy:
         # Lifting the object uncovers the surface it was hiding.
         image = point_image(seen.detail.depth,seen.detail.calibration)[seen.detail.depth>0]
         fresh = image[np.abs(image[:,2]-self.target.support)<.008][::7]
+        held = self._between(seen)
+        sank = 0. if held is None else self.held[1]-held[1]
+        self.creeping = sank>=CREEP
+        if self.creeping:
+            self.episode.recoveries.append(dict(kind="creeping",shift=float(sank),t=seen.t))
         self.goal_spot = self._spot(np.concatenate((self.target.surface,fresh)))
         self.returning = self.goal_spot is None
         if self.returning:      # straight down again, the way it came up
@@ -511,10 +519,20 @@ class GraspPolicy:
                     continue
                 if not grasp_model.clear(tool[None],self.target,self.rig,margin=BACK)[0]:
                     continue
+                if self.creeping and self._passes_over(centroid,move,radius):
+                    continue
                 cost = step+.6*abs(side)+4*max(0.,PLACE_GOOD-step)     # a little further is safer than just enough
                 if best is None or cost<best[0]:
                     best = cost,tool
         return None if best is None else best[1]
+
+    def _passes_over(self, start, way, radius):
+        """Whether an object that slipped out on the way could land on a neighbour."""
+        d = self.clutter[:,:2]-start
+        length = np.linalg.norm(way)
+        along = d@way/length
+        aside = np.linalg.norm(d-np.clip(along,0.,length)[:,None]*way/length,axis=1)
+        return bool(np.any((along>.01)&(aside<radius+PASSES)))
 
     def _highest_on_the_way(self):
         """Top of the surroundings that the carried object or the hand passes over."""
@@ -586,6 +604,9 @@ class GraspPolicy:
         moved = self.goal_spot[:2]-self.plan[:2]
         expected = np.median(self.target.points[:,:2],axis=0)+moved
         self.origin = expected
+        if self.returning and self.creeping:
+            return Stop("The object was slipping in the fingers and the way to that side passes over something else, so it was put back. "
+                        "Clear the way or choose another side, then ask again.","no_space")
         if self.returning:
             return Stop("No clear space was visible on that side, so the object was lowered instead of moved.","no_space")
         if any(np.linalg.norm(np.median(points[:,:2],axis=0)-expected)<.045 for _,_,points in self._find(seen.detail,now)):

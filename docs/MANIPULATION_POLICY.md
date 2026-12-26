@@ -90,13 +90,16 @@ the second station. Its defaults behave as before.
    past the surface means the target moved, so the arm waits, looks again and picks a new grasp. A target covered by
    something other than the hand makes the arm wait, then stop after three seconds.
 4. **Test the grip, then lift.** The hand comes down slowly beside the object. If it knocked the object away from the planned
-   place, it goes back up without closing and plans again. Otherwise the closed hand first rises 15 mm and looks. If the object stayed behind or climbed the
-   fingers, the hand goes back down, opens, avoids that grasp and tries again, up to four attempts. The object has not left
+   place, it goes back up without closing and plans again. Otherwise the closed hand first rises 15 mm and looks. If the
+   object stayed behind or climbed the fingers, the hand goes back down, opens, avoids that grasp and tries again, up to four attempts. The object has not left
    its place yet, so this cannot drop it on a neighbour. If a neighbour has moved, the run stops with `neighbour_moved`.
-5. **Hold or place.** After opening, the hand lets the object settle and rises slowly, so a round one is not set rolling. A placement goes to the nearest clear patch that was visible, 10 to 34 cm away. The hand and the
+5. **Hold or place.** A placement goes to the nearest clear patch that was visible, 10 to 34 cm away. The hand and the
    object must stay 32 mm from anything visible there, which is the furthest a hidden back reached in 324 measured
    development objects. With no such patch, the object is lowered again and the run ends as `no_space`. If the hand hides
    the placed object, the hand moves aside and looks again.
+   An object that sank 9 mm or more in the fingers by the end of the hold may still slip out. It is not carried over a
+   neighbour: the hand picks a patch with a clear way, or puts the object back and says why.
+   After opening, the hand lets the object settle and rises slowly, so a round one is not set rolling.
 
 The whole request is one episode. The scene is never reset and the physics score is never used to choose an action.
 The older search resets the simulator for up to 48 trials and ranks them by that score.

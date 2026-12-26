@@ -608,6 +608,28 @@ class PlacementRoomTests(unittest.TestCase):
             now = limit(G1,now,step,.05)
         self.assertGreater(now.tool[2]-.08,-.02+.02)
 
+    def test_an_object_that_creeps_is_not_carried_over_a_neighbour(self):
+        across,clear = (np.arange(.3,.9,.01),np.arange(.03,.04,.005),(-.15,-.14)),(np.arange(.58,.62,.01),np.arange(.30,.34,.01),(-.15,-.14))
+        for wall,allowed in ((across,False),(clear,True)):
+            policy,surface = self.ready(wall)
+            usual = policy._spot(surface)
+            self.assertIsNotNone(usual)
+            policy.creeping = True
+            spot = policy._spot(surface)
+            self.assertEqual(spot is not None,allowed)
+            if allowed:                     # with a clear way nothing changes
+                np.testing.assert_allclose(spot,usual)
+
+    def test_a_creeping_object_with_no_clear_way_is_put_back_and_the_reason_says_so(self):
+        with mock.patch("pipeline.training.grasp_policy.CREEP",-1.),mock.patch.object(GraspPolicy,"_passes_over",lambda *_:True):
+            policy = GraspPolicy(Centered(),place="right")
+            result,_ = episode(policy=policy)
+        self.assertEqual(result["stop"].code,"no_space")
+        self.assertIn("slipping",result["stop"].reason)
+        last,first = result["telemetry"].samples[-1][1][0],result["telemetry"].starts[0]
+        self.assertLess(math.dist(last[:2],first[:2]),.03)
+        self.assertFalse(result["evidence"]["distractor_contact"])
+
     def test_without_room_the_object_goes_straight_back_down(self):
         class Full(GraspPolicy):
             _spot = lambda self,surface: None
