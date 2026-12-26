@@ -95,3 +95,51 @@ def test_the_built_in_kitchen_is_unchanged():
     variation = dict(semantic_objects=[], object={}, hinge={}, station="kitchen")
     b = ManipulationBench(semantic_lift.goals("thing"), variation, wrist_yaw=True)
     assert b.supports == {b.model.geom("manip_counter").id} and not b.fixtures
+
+
+def test_actions_say_what_is_possible_and_why_the_rest_is_not():
+    for name in ("galley", "reading-room"):
+        record = rooms.normalise(json.loads((FIXTURES / f"{name}.json").read_text()))
+        rows = room_manipulation.workplace(dict(record, digest="d", revision=1, id="room-x")).actions()
+        assert {r["action"] for r in rows} >= {"lift", "move", "on", "beside"}
+        assert all(r["ready"] == (r["reason"] is None) == (r["code"] is None) for r in rows)
+        assert len({r["text"] for r in rows}) == len(rows)
+        assert not any(r["ready"] for r in rows if r["code"] == "no_picture")
+
+
+def door_room(**change):
+    """The galley with a wall cupboard: a solid box with a hinged front."""
+    record = json.loads((FIXTURES / "galley.json").read_text())
+    floor = next(c for c in record["environment"]["colliders"] if c.get("role") == "floor")
+    top = floor["position"][2] + floor["size"][2] / 2
+    x, y = floor["position"][:2]
+    record = dict(record, objects=[])
+    record["environment"] = dict(record["environment"], colliders=[floor, dict(id="unit", name="unit", type="box", position=[x, y, top + .7], quaternion=[1, 0, 0, 0], size=[.4, .5, 1.4])])
+    door = dict(id="door", label="unit door", collider="unit", hinge="left", panel=dict(position=[x + .19, y, top + 1.1], size=[.02, .44, .5]),
+                handle=[x + .25, y + .17, top + 1.1], reviewed=True)
+    return dict(record, doors=[dict(door, **change)])
+
+
+def test_a_door_is_checked_and_old_records_keep_their_digest():
+    old = json.loads((FIXTURES / "galley.json").read_text())
+    assert "doors" not in rooms.normalise(old) and "doors" not in rooms.normalise(dict(old, doors=[]))
+    kept = rooms.normalise(door_room())["doors"][0]
+    assert kept["maxAngleDeg"] == 110 and "massKg" in kept["estimates"]
+    for bad in (dict(hinge="top"), dict(collider="nothing"), dict(handle=[9, 9, 9]), dict(hinge="right"), dict(label="Unit!")):
+        with pytest.raises(ValueError):
+            rooms.normalise(door_room(**bad))
+
+
+def test_the_robot_stands_in_front_of_a_door_and_it_turns_outwards():
+    record = rooms.normalise(door_room())
+    record = dict(record, statics=rooms.resolve_statics(record["environment"]["colliders"], []))
+    place = room_manipulation.door_place(record, record["doors"][0])
+    bench = ManipulationBench([dict(type="open")], place.variation())
+    data, _ = bench.reset()
+    joint, handle = bench.model.joint("cupboard_hinge"), bench.model.geom("cupboard_handle").id
+    before = data.geom_xpos[handle].copy()
+    data.qpos[joint.qposadr[0]] = 1.
+    mj.mj_forward(bench.model, data)
+    assert before[2] == pytest.approx(record["doors"][0]["handle"][2] + place.low, abs=1e-6)
+    assert data.geom_xpos[handle][0] > before[0] + .1          # towards the robot
+    assert room_manipulation.door_actions(record)[0]["ready"]

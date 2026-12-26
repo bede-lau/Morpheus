@@ -148,6 +148,10 @@ class Place:
                 geom["rgba"] = "0 0 0 0"        # the camera draws its model instead
             ET.SubElement(body, "geom", geom)
 
+    def actions(self):
+        """What can be asked here, and why the rest cannot. Doors are included: the robot walks up to each one."""
+        return [*_actions(self), *door_actions(self.record)]
+
     @property
     def geoms(self):
         return self.area.geoms
@@ -155,6 +159,98 @@ class Place:
     def sensor(self, bench, *, scale=4):
         from .vision_camera import HeadCamera
         return HeadCamera(bench.model, manipulating=True, visuals=bench.visuals, scale=scale, scan=self.scan, work_volume=self.work_volume)
+
+
+GRIP = .088                     # widest side that fits in the open hand (0.104 m) with room to miss a little
+HEAVIEST = .35                  # kg: heavier than anything the hand was developed with
+REACH = ((.86, .40), (1.40, 1.25))      # of the hand over the surface, bench x and y
+TALLEST = .26                   # m above the surface that a held object may need while it is carried over another
+ASIDE_BY = .12                  # what “move to the left” aims at
+
+
+def _radius(o):
+    x, y = o["dimensions"][:2]
+    return x / 2 if o["shape"] != "box" else math.hypot(x, y) / 2
+
+
+def _hold_problem(place, o):
+    """Why the hand cannot pick this up, or None."""
+    name, (x, y, z) = o["category"], o["dimensions"]
+    if min(x, y) > GRIP:
+        return "too_wide", f"The {name} is wider than the robot's hand."
+    if o["mass"] > HEAVIEST:
+        return "too_heavy", f"The {name} is too heavy for the hand."
+    if not all(low <= v <= high for v, low, high in zip(o["xy"], *REACH)):
+        return "out_of_reach", f"The {name} is out of reach of the robot's hand."
+    if not o["pictured"]:
+        return "no_picture", f"The {name} is a plain shape, so the camera cannot tell what it is. Give it a model in the Room builder."
+    return None
+
+
+def _free(place, spot, radius, skip=()):
+    """Can something this wide stand here, on the surface and clear of everything else?"""
+    x0, y0, x1, y1 = np.array(place.area.surface) + np.tile(place.shift[:2], 2)
+    if not (x0 + radius <= spot[0] <= x1 - radius and y0 + radius <= spot[1] <= y1 - radius):
+        return False
+    if not all(low <= v <= high for v, low, high in zip(spot, *REACH)):
+        return False
+    if any(math.dist(o["xy"], spot) < _radius(o) + radius + .03 for o in place.items if o["ident"] not in skip):
+        return False
+    for rect, _ in place.area.obstacles:
+        rect = np.array(rect) + np.tile(place.shift[:2], 2)
+        if math.hypot(*(max(rect[k] - spot[k], spot[k] - rect[k + 2], 0) for k in range(2))) < radius + .03:
+            return False
+    return True
+
+
+def _actions(place):
+    rows = []
+
+    def add(action, target, text, problem, **more):
+        code, reason = problem or (None, None)
+        rows.append(dict(action=action, target=target, text=text, ready=problem is None, code=code, reason=reason, **more))
+
+    for o in place.items:
+        name, held, radius = o["category"], _hold_problem(place, o), _radius(o)
+        add("lift", name, f"Pick up the {name}", held)
+        for side, way in (("left", (0, -1)), ("right", (0, 1)), ("forward", (-1, 0)), ("back", (1, 0))):
+            spot = np.add(o["xy"], np.multiply(way, ASIDE_BY))
+            words = {"left": "to the left", "right": "to the right"}.get(side, side)
+            blocked = None if _free(place, spot, radius, (o["ident"],)) else ("no_space", f"There is no free space for the {name} on that side.")
+            add("move", name, f"Move the {name} {words}", held or blocked, side=side)
+        for r in place.items:
+            if r is o:
+                continue
+            other = r["category"]
+            unseen = None if r["pictured"] else ("no_picture", f"The {other} is a plain shape, so the camera cannot tell what it is. Give it a model in the Room builder.")
+            top = None
+            if r["shape"] == "ellipsoid":
+                top = "no_space", f"The top of the {other} is not flat."
+            elif min(r["dimensions"][:2]) < max(o["dimensions"][:2]) + .01:
+                top = "no_space", f"The {other} is too small to hold the {name}."
+            elif r["dimensions"][2] + o["dimensions"][2] > TALLEST:
+                top = "out_of_reach", f"The {other} is too high to put the {name} on."
+            add("on", name, f"Put the {name} on the {other}", held or unseen or top, reference=other)
+            spots = [np.add(r["xy"], np.multiply((math.cos(a), math.sin(a)), _radius(r) + radius + .045)) for a in np.arange(0, 2 * math.pi, math.pi / 12)]
+            room = None if any(_free(place, spot, radius, (o["ident"],)) for spot in spots) else ("no_space", f"There is no free space beside the {other}.")
+            add("beside", name, f"Put the {name} beside the {other}", held or unseen or room, reference=other)
+    for o in place.area.fixed:
+        add("lift", o.name, f"Pick up the {o.name}", ("out_of_reach", f"The {o.name} is out of reach of the robot."))
+    return rows
+
+
+def door_actions(record):
+    """The doors of a room, with why one cannot be opened."""
+    rows = []
+    for door in record.get("doors", ()):
+        problem = None
+        try:
+            door_place(record, door)
+        except NoDoor as exc:
+            problem = exc.code, str(exc)
+        code, reason = problem or (None, None)
+        rows.append(dict(action="open", target=door["label"], text=f"Open the {door['label']}", ready=problem is None, code=code, reason=reason))
+    return rows
 
 
 def _item(o):
