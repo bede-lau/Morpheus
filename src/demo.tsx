@@ -333,7 +333,7 @@ export default function Demo(){
         <div className="tour-robots" role="group" aria-label="Robot">{ROBOTS.map(r=><button key={r.id} aria-pressed={ui.pick.robot===r.id} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,robot:r.id}}))}><img src={ROBOT_IMAGE[r.id]} alt="" width="52" height="52"/><b>{r.name}</b><small>{r.id==='go2'&&['wipe-the-table-and-clean-the-sink','wipe-the-table','fill-a-glass-of-water','wipe-the-table-and-move-the-bowl-to-the-sink','move-the-bowl-to-the-sink','clean-the-sink','counter-reach','drawer-opening'].includes(ui.pick.slug)?'Simulated arm':r.type}</small></button>)}</div>
         <div className="tour-tasks" role="group" aria-label="Chore">{d.tasks.map(t=><button key={t.slug} aria-pressed={ui.pick.slug===t.slug} disabled={ui.running} onClick={()=>setUi(u=>({...u,pick:{...u.pick,slug:t.slug}}))}>{t.task}</button>)}</div>
       </div>}
-      {touring&&<Fold title="Build log" value={stamp(now)}><div className="tour-log" tabIndex={0} aria-label="Build log">{ui.logs.map(l=><div key={l.id} className={l.tone}><time>{l.at}</time><span>{l.text}</span></div>)}<div ref={logEnd}/></div></Fold>}
+      {touring&&<Fold title="Build log" open value={stamp(now)}><div className="tour-log" tabIndex={0} aria-label="Build log">{ui.logs.map(l=><div key={l.id} className={l.tone}><time>{l.at}</time><span>{l.text}</span></div>)}<div ref={logEnd}/></div></Fold>}
      </div>
      <div className="panel-foot">
       {!touring?<button className="primary big" disabled={busy||ui.stage==='ready'} onClick={()=>start(KITCHEN)}>{busy?<LoaderCircle className="spin" size={17}/>:<Play size={17}/>}{busy?'Loading the kitchen…':ui.stage==='ready'?'Starting…':'Start the tour'}</button>
