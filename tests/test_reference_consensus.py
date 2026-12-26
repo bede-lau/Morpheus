@@ -260,3 +260,29 @@ def test_strong_rival_cannot_be_dismissed_by_a_fractional_class_lead(margins):
     assert report["status"] == "ambiguous"
     assert report["consensus"]["wide_conflict"] == "duplicate_targets"
     assert report["consensus"]["credible"] == [0, 1]
+
+
+@pytest.mark.parametrize("case", ["weak", "tight_veto", "masked_veto", "masked_duplicate"])
+def test_strong_reference_with_weak_wide_detection_keeps_local_vetoes(case):
+    candidates = tuple(candidate(i) for i in range(3))
+    table = {
+        "wide": (.0031, .0061, .0002),
+        "tight": (.015, .0002, .0001),
+        "foreground": (.008, .0003, .0001),
+    }
+    if case == "tight_veto":
+        table["tight"] = (.002, .10, .0001)
+    if case == "masked_veto":
+        table["foreground"] = (.002, .10, .0001)
+    if case == "masked_duplicate":
+        table["foreground"] = (.20, .16, .0001)
+
+    if case == "weak":
+        estimate, report = choose(candidates, table=table, evidence=rgb_evidence)
+        assert estimate is candidates[0].estimate
+        assert report["branch"] == "memory-no-strong-owl-disagreement"
+        return
+
+    with pytest.raises(perception.SelectionError) as rejected:
+        choose(candidates, table=table, evidence=rgb_evidence)
+    assert rejected.value.evidence["status"] == "ambiguous"
