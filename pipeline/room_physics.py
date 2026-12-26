@@ -35,8 +35,32 @@ def object_geom(assets, name, item):
         shape = dict(type="cylinder", size=_text((x, z)))
     else:
         shape = dict(type=item["shape"], size=_text((x, y, z)))
-    # MuJoCo takes the higher friction of two shapes, so a table's default would override the grip saved for the object. Priority makes that one count.
-    return dict(shape, name=name, friction=_text(item["friction"]), rgba=_text(item["rgba"]), condim="4", priority="1")
+    return dict(shape, name=name, friction=_text(item["friction"]), rgba=_text(item["rgba"]), condim="4")
+
+
+def share_grip(root):
+    """Let both materials count wherever a measured object touches something: the grip of a contact is the geometric mean of the two.
+
+    MuJoCo alone takes the higher one, so a table's default would hide the grip saved for the object. The rule is the same for the table, the push tool,
+    the fingers and other objects. Everything else about a contact stays as MuJoCo would mix it."""
+    model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    names = [model.geom(g).name for g in range(model.ngeom)]
+    objects = [g for g, name in enumerate(names) if name.startswith(("object_", "prop_", "env_object_"))]
+    contact = root.find("contact")
+    if contact is None:
+        contact = ET.SubElement(root, "contact")
+    for n, a in enumerate(objects):
+        for b in range(model.ngeom):
+            touching = model.geom_contype[a] & model.geom_conaffinity[b] or model.geom_contype[b] & model.geom_conaffinity[a]
+            still = not model.body_weldid[model.geom_bodyid[a]] and not model.body_weldid[model.geom_bodyid[b]]
+            if b in objects[:n + 1] or not touching or still or model.geom_bodyid[a] == model.geom_bodyid[b]:
+                continue
+            if not names[b]:
+                raise ValueError("A shape that objects can touch has no name.")
+            slide, spin, roll = np.sqrt(model.geom_friction[a] * model.geom_friction[b])
+            ET.SubElement(contact, "pair", geom1=names[a], geom2=names[b], friction=_text((slide, slide, spin, roll, roll)),
+                          condim=str(max(model.geom_condim[a], model.geom_condim[b])),
+                          solref=_text((model.geom_solref[a] + model.geom_solref[b]) / 2), solimp=_text((model.geom_solimp[a] + model.geom_solimp[b]) / 2))
 
 
 def add_static(world, collider):
@@ -62,6 +86,7 @@ def scene_xml(record, extra=None):
         ET.SubElement(body, "geom", object_geom(assets, name, item))
     if extra:
         extra(world, actuators)
+    share_grip(root)
     return ET.tostring(root, encoding="unicode")
 
 

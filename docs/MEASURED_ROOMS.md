@@ -5,7 +5,7 @@ Teach a robot in your own scan, at its real size. Simulation only: nothing here 
 ## In the app
 
 1. **Room builder.** Import a scan. If it lies on its side, change "Which way is up". Measure two lengths and one check length: click both ends, then type the tape value. Generate the solid shapes, look through them and save.
-2. **Swap in objects.** Replace things in the scan with real models. Check the weight, grip and shape of each. They are estimates until you type a value.
+2. **Swap in objects.** Replace things in the scan with real models. Check the weight, grip and shape of each. They are estimates until you type a value. The grip counts together with that of whatever the thing touches: the table, the robot's fingers or another object.
 3. **Discover skills.** Choose the room under "Your rooms". If it is not ready, the page lists what to fix and links to the place. "Show what is solid" draws the shapes the robot can touch.
 
 ## What the robot can do there

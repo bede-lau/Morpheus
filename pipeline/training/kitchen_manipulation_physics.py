@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
+from .. import room_physics
 from .discovery_physics import DT, _LEG_NAMES, _STANCE, _box, _drive, _mount_g1, _vec, mj, poll
 from .semantic_evaluator import LiftTelemetry
 
@@ -164,8 +165,9 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
         finger = ET.SubElement(hand,"body",name=f"{side}_finger",pos=_vec((0,sign*.062,0)))
         _drive(finger,actuators,f"jaw_{side}",(0.,GRIP),900,10,24,axis=_vec((0,-sign,0)))
         _geom(finger,f"{side}_pad","box",(-.011,0,0),(.043,.010,.014),
-              mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA),
-              **(dict(priority="2") if measured else {}))     # the pads grip a measured object as they grip any other
+              mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA))
+    if measured:
+        room_physics.share_grip(root)
     model = mj.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
     if model.neq or model.nmocap or not measured and model.nmesh != sum(
             "local_mesh" in prop for prop in variation.get("semantic_objects",())):

@@ -342,3 +342,15 @@ def test_a_swapped_object_is_set_down_on_the_surface_the_scan_shows():
     seated = rooms.seat(item, np.r_[table, thing])
     assert abs(seated["replaces"]["surfaceZ"] - .46) < .001 and abs(seated["position"][2] - .0625 - .46) < .001
     assert rooms.seat(item, thing) == item, "without a surface around it the object stays where the person put it"
+
+
+def test_both_materials_count_in_every_contact_of_a_measured_object(room):
+    model = room_physics.compile_scene(room)
+    data = mj.MjData(model)
+    for _ in range(100):
+        mj.mj_step(model, data)
+    grip = {"object_" + o["id"]: o["friction"][0] for o in room["objects"]} | {"env_" + s["id"]: s.get("friction", [.8])[0] for s in room["statics"]}
+    assert data.ncon
+    for contact in data.contact:
+        a, b = (model.geom(int(g)).name for g in contact.geom)
+        assert contact.friction[0] == pytest.approx(math.sqrt(grip[a] * grip[b]))
