@@ -73,6 +73,16 @@ correct selection and 4 to 16 points in verified lifts. Median recognition time 
 | Arm moved wrongly, all requests | 7/384 | 2/384 | 0.18 |
 | Saved, absent target | 0/192 | 0/192 | |
 
+## Checked in the app
+
+Discover Skills, kitchen, mixed props lemon, cup and avocado, tabletop, seed 12, trial search:
+
+- "Pick up the cup" was selected, lifted and verified, and passed 3 of 3 new starts. The old selector refused it.
+- "Pick up the hammer", which is not there, stopped before moving with "The camera could not find 'hammer'. Try its
+  everyday name, or move it into clear view."
+
+The handoff's grayscale check (dolphin and shark, neither there) sent no motion commands.
+
 ## What got worse
 
 | Kind (requests) | Old correct | New correct |
@@ -87,6 +97,8 @@ correct selection and 4 to 16 points in verified lifts. Median recognition time 
 
 - Bottles lost 9 verified lifts on the old set. Lantern gained 9 (0 to 9), which hides this in the total.
 - The tape roll in the default pantry scene is now refused, because it looks more like a wheel to the model.
+- The plain apple file in `tests/test_local_props.py` is now refused, because it looks more like a tomato. That test is
+  about replay, so it now uses the earlier selector.
 - A saved skill for a weakly recognised object can be refused at a new start. One development cup passed 1 of 3.
 
 ## Not solved
