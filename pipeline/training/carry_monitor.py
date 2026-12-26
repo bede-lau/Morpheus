@@ -31,6 +31,7 @@ ALIKE = .20             # overlap of two color palettes that can still be the sa
 TALLER = .005           # meters by which the height of the same object differs between two looks from the same camera
 TALLER_THERE = .010     # and between the open fingers, where a nudge can tip it a little
 ELSEWHERE = .35         # share of a surface that the other picture sees past when they do not show the same thing
+NEAR = .10              # height of the tool above the surface at which its fingers can touch the object
 FITS = .60              # share of the outline that still fits after the best turn and shift
 PATCH = .02
 PATCH_GONE = .75
@@ -236,6 +237,7 @@ class CarryMonitor:
         self.target = target
         self.support = target.support
         self.identity = palette(colors_of(target.points,detail.rgb,detail.depth,detail.calibration))
+        self.handled = False        # the hand has reached or gripped the object since it was chosen
         self.outline = target.points-(0.,0.,target.support)     # as it was chosen, however often it is found again
         self.chosen = detail        # the hand can hide part of the object here, so the next look completes the outline
         self._patches(target.clutter)
@@ -243,8 +245,12 @@ class CarryMonitor:
     def follow(self, target, detail, commands=None, action=None):
         """Called after every full picture. An object that the policy found again, and the one between the open fingers
         just before they close, must still have the color and the shape of what perception selected."""
-        if self.ended is not None or target is self.target and not self._closing(commands,action):
+        if self.ended is not None:
             return self.ended
+        if target is self.target and not self._closing(commands,action):
+            # The open hand is down at the object and draws back again: a finger may have tipped or turned it.
+            self.handled |= commands is not None and self.state=="free" and commands[-1].tool[2]<self.support+NEAR
+            return None
         limit = TALLER
         if target is self.target:
             points,colors = in_hand(detail.rgb,detail.depth,detail.calibration,commands,self.support,self.rig,self.skin,target.clutter)
@@ -259,11 +265,12 @@ class CarryMonitor:
             points = target.points-(0.,0.,target.support)
             share = alike(self.identity,palette(colors_of(target.points,detail.rgb,detail.depth,detail.calibration)))
             taller = abs(float(np.quantile(points[:,2],.97)-np.quantile(self.outline[:,2],.97)))
-            fit = outline_fit(self.outline,points)
-            if self.chosen is not None:
-                if self._same_place(target,detail):
-                    taller,fit,self.outline = 0.,1.,points
-                self.chosen = None
+            if self.handled or self.chosen is not None and self._same_place(target,detail):
+                # Its shape can have changed by the hand's own doing. Color and the neighbours' places still count.
+                taller,fit,self.outline = 0.,1.,points
+            else:
+                fit = outline_fit(self.outline,points)
+            self.chosen = None
         if share<ALIKE or taller>limit or fit<FITS:
             return self._stop("identity_conflict","The object at the target's place does not look like the one that was chosen. "
                               "It may have tipped over or been exchanged. Check what is there, then ask again.",self.t,alike=share,taller_m=taller,fit=fit)
@@ -327,7 +334,7 @@ class CarryMonitor:
                 if self.settled is None:
                     self._neighbour_gone(seen)
                 return None
-            self.state,self.base,self.squeeze = "gripped",now.tool[2],now.jaw
+            self.state,self.base,self.squeeze,self.handled = "gripped",now.tool[2],now.jaw,True
         self.squeeze = max(self.squeeze,now.jaw)
         rise = now.tool[2]-self.base
         if now.jaw<self.squeeze-.004:       # the fingers open: set down, or never lifted

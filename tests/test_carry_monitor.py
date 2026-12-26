@@ -213,6 +213,20 @@ class MonitorTests(unittest.TestCase):
             stop = bench.monitor.follow(target,Detail(*draw((.3,-.2,.1),0.,others=[(at,half,RED)]),CAMERA))
             self.assertEqual(stop and stop.code,code,half)
 
+    def test_an_object_that_the_hand_tipped_over_is_still_the_chosen_one(self):
+        """Its shape may change once a finger was beside it, its color may not."""
+        half = (.070,.012,.025)
+        at = (.6,.03,SUPPORT+half[2])
+        grid = np.stack(np.meshgrid(*[np.linspace(a-b,a+b,31) for a,b in zip(at,half)]),axis=-1).reshape(-1,3)
+        for touched,color,code in ((False,RED,"identity_conflict"),(True,RED,None),(True,GREEN,"identity_conflict")):
+            bench = Bench()
+            detail = Detail(*draw((.3,-.2,.1),0.,others=[(at,half,color)]),CAMERA)
+            if touched:         # down at the object, then the policy draws back instead of closing
+                low = Setpoint(tuple(Bench.start),0.,0.,"descend")
+                self.assertIsNone(bench.monitor.follow(bench.monitor.target,detail,(low,low),replace(low,tool=(.6,0.,.1))))
+            stop = bench.monitor.follow(replace(bench.monitor.target,points=grid[np.isclose(grid[:,2],at[2]+half[2])]),detail)
+            self.assertEqual(stop and stop.code,code,(touched,color))
+
     def test_the_fingers_do_not_close_on_another_object(self):
         """Exchanged after the last look with the hand away: color or height gives it away between the open fingers."""
         for half,color,code in ((Bench.block,RED,None),(Bench.block,GREEN,"identity_conflict"),((.025,.022,.040),RED,"identity_conflict")):
