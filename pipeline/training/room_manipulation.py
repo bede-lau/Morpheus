@@ -19,11 +19,13 @@ import numpy as np
 from .. import calibrated_room as rooms, room_physics
 from . import scan_room
 from .kitchen_manipulation_physics import BASE, COUNTER
+from .vision_camera import calibration
 
 EDGE = 1.42                     # where the work surface ends in the bench, in front of the robot
 CROUCH = .24                    # the most that the hip goes down
 LEG = .30                       # thigh and shank, for drawing the bent legs
 TURN = .20                      # how far a new start may turn an object, radians
+FINEST = .006                   # m: longer triangles of a model are cut, so that a printed picture still shows
 MODELS = Path(__file__).resolve().parents[2] / "output/simready/prepared"
 
 
@@ -38,7 +40,7 @@ def model(ident):
     path = _models() / ident / "model.glb"
     if not path.is_file() or path.stat().st_size > 32 * 2 ** 20:
         return None
-    triangles, colours = _read_mesh(*_chunks(path.read_bytes()), max_vertices=200_000, max_triangles=120_000, max_texture_side=8192)
+    triangles, colours = _read_mesh(*_chunks(path.read_bytes()), max_vertices=200_000, max_triangles=120_000, max_texture_side=8192, finest=FINEST)
     # The reader turns Y-up files upright. Prepared models already stand along Z, as the browser draws them, so turn them back.
     triangles = np.stack([triangles[..., 0], triangles[..., 2], -triangles[..., 1]], axis=-1)
     low, high = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
@@ -172,9 +174,53 @@ TALLEST = .26                   # m above the surface that a held object may nee
 ASIDE_BY = .12                  # what “move to the left” aims at
 
 
+SEEN_AT_MOST = (450, 50, 55)    # pixels, width and height: anything larger is not taken for one object (`semantic_perception._depth_proposals`)
+HAND = .085                     # m from the middle of the hand to the outside of an open finger
+
+
 def _radius(o):
     x, y = o["dimensions"][:2]
     return x / 2 if o["shape"] != "box" else math.hypot(x, y) / 2
+
+
+def _outline_area(points):
+    """Area of the convex outline of a few points."""
+    points = sorted(map(tuple, points))
+    turn = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    ring = []
+    for row in (points, points[::-1]):
+        side = []
+        for p in row:
+            while len(side) > 1 and turn(side[-2], side[-1], p) <= 0:
+                side.pop()
+            side.append(p)
+        ring += side[:-1]
+    x, y = np.array(ring).T
+    return float(abs(x @ np.roll(y, -1) - y @ np.roll(x, -1)) / 2)
+
+
+def _looks_too_big(place, o):
+    """Would the camera see it so large that it does not take it for one object? Its outline, before the hand moves."""
+    camera = calibration()
+    eye = np.array(camera["T_mount_camera"]).reshape(4, 4)
+    c, s = math.cos(o["yaw"]), math.sin(o["yaw"])
+    corners = np.array([(a, b, h) for a in (-.5, .5) for b in (-.5, .5) for h in (0, 1)]) * o["dimensions"]
+    corners[:, :2] = corners[:, :2] @ np.array(((c, s), (-s, c))) + o["xy"]
+    seen = np.stack([BASE[0] - corners[:, 0], BASE[1] - corners[:, 1], corners[:, 2] + place.counter - .848], axis=1)
+    x, y, z = ((seen - eye[:3, 3]) @ eye[:3, :3]).T
+    points = np.stack([camera["fx"] * x / z, camera["fy"] * y / z], axis=1)
+    size = np.ptp(points, axis=0)
+    return _outline_area(points) > SEEN_AT_MOST[0] or size[0] > SEEN_AT_MOST[1] or size[1] > SEEN_AT_MOST[2]
+
+
+def _unseen(place, o):
+    """Why the camera cannot find this by its name, or None."""
+    name = o["category"]
+    if not o["pictured"]:
+        return "no_picture", f"The {name} is a plain shape, so the camera cannot tell what it is. Give it a model in the Room builder."
+    if _looks_too_big(place, o):
+        return "too_big", f"The {name} is too big or too near for the robot's camera to pick it out."
+    return None
 
 
 def _hold_problem(place, o):
@@ -186,9 +232,7 @@ def _hold_problem(place, o):
         return "too_heavy", f"The {name} is too heavy for the hand."
     if not all(low <= v <= high for v, low, high in zip(o["xy"], *REACH)):
         return "out_of_reach", f"The {name} is out of reach of the robot's hand."
-    if not o["pictured"]:
-        return "no_picture", f"The {name} is a plain shape, so the camera cannot tell what it is. Give it a model in the Room builder."
-    return None
+    return _unseen(place, o)
 
 
 def _free(place, spot, radius, skip=()):
@@ -202,7 +246,7 @@ def _free(place, spot, radius, skip=()):
         return False
     for rect, _ in place.area.obstacles:
         rect = np.array(rect) + np.tile(place.shift[:2], 2)
-        if math.hypot(*(max(rect[k] - spot[k], spot[k] - rect[k + 2], 0) for k in range(2))) < radius + .03:
+        if math.hypot(*(max(rect[k] - spot[k], spot[k] - rect[k + 2], 0) for k in range(2))) < max(radius + .03, HAND):
             return False
     return True
 
@@ -226,7 +270,7 @@ def _actions(place):
             if r is o:
                 continue
             other = r["category"]
-            unseen = None if r["pictured"] else ("no_picture", f"The {other} is a plain shape, so the camera cannot tell what it is. Give it a model in the Room builder.")
+            unseen = _unseen(place, r)
             top = None
             if r["shape"] == "ellipsoid":
                 top = "no_space", f"The top of the {other} is not flat."

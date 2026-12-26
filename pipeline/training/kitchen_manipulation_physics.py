@@ -286,7 +286,7 @@ class ManipulationBench:
                 objects.append(item)
             primary = objects[self.props.index(self.selected)] if self.selected is not None else objects[0]
         else:
-            shape = self.variation["object"]["shape"]
+            shape = self.variation["object"].get("shape")       # in front of a measured door there is nothing to lift
             objects = [dict(geom(self.obj,shape),name="unfamiliar",shape=shape,
                             size=self.variation["object"]["size"])] if self.obj is not None else []
             primary = objects[0] if objects else geom(self.handle,"sphere")

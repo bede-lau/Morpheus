@@ -245,3 +245,30 @@ def test_the_camera_sees_the_room_in_front_of_a_door():
     HeadCamera(b.model, visuals=drawn)
     centre = (drawn[0][1].min((0, 1)) + drawn[0][1].max((0, 1))) / 2
     assert np.allclose(centre, b.model.geom("env_object_mug").pos, atol=1e-6)
+
+
+def test_a_printed_picture_survives_long_triangles():
+    from pipeline.training.local_props import _split
+    triangles, uv = np.array([[(0, 0, 0), (.1, 0, 0), (0, .1, 0)]], float), np.array([[(0, 0), (1, 0), (0, 1)]], float)
+    cut, at = _split(triangles, uv, .02)
+    area = lambda t: np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 2
+    assert area(cut) == pytest.approx(.005) and np.linalg.norm(cut - np.roll(cut, -1, 1), axis=2).max() <= .02
+    assert np.allclose(cut[..., :2] * 10, at)            # the picture stays where it was
+
+
+def test_a_thing_that_fills_the_view_is_refused_with_the_reason():
+    record = furnished()
+    where = room_manipulation.workplace(record)
+    assert not room_manipulation._looks_too_big(where, next(o for o in where.items if o["category"] == "book"))
+    large = next(o for o in where.items if o["category"] == "book") | dict(dimensions=(.16, .22, .0324))
+    assert room_manipulation._looks_too_big(where, large)
+
+
+def test_a_door_run_can_be_recorded():
+    record = furnished()
+    door, task = room_manipulation.named_door(record, "open the fridge door")
+    place = room_manipulation.door_place(record, door)
+    b = ManipulationBench(kitchen_manipulation.parse_task(task)[0], place.variation())
+    data = b.reset()[0]
+    frame = room_manipulation.replay([b.frame(data, 0, 1, "control", 0.)], place, room_manipulation.workplace(record).area)[0]
+    assert frame["objects"] == [] and frame["door"]

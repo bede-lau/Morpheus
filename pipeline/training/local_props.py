@@ -29,6 +29,7 @@ MAX_QA_BYTES = 8*1024**2
 MAX_TEXTURE_SIDE = 1024
 MAX_TEXTURES = 8
 MAX_NODES = 128
+MAX_SPLIT = 60_000
 DENSITY = 450
 _ID = re.compile(r"local-[a-z]+(?:-[a-z]+)*")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -188,7 +189,27 @@ def _chunks(data, *, max_json=512*1024):
     return doc,memoryview(data)[end+8:end+8+byte_length]
 
 
-def _read_mesh(doc,payload, *, max_vertices=MAX_VERTICES, max_triangles=MAX_TRIANGLES,
+def _split(triangles, uv, finest):
+    """Halve long triangles, so that one colour each still shows the printed picture."""
+    done = []
+    while len(triangles):
+        edges = np.linalg.norm(triangles-np.roll(triangles,-1,axis=1),axis=2)
+        long = edges.max(axis=1)>finest
+        done.append((triangles[~long],uv[~long]))
+        if not long.any() or sum(len(t) for t,_ in done)+2*long.sum()>MAX_SPLIT:
+            done.append((triangles[long],uv[long]))
+            break
+        halves = []
+        rows,first = np.arange(long.sum()),edges[long].argmax(axis=1)
+        for values in (triangles[long],uv[long]):
+            a,b,c = (values[rows,(first+k)%3] for k in range(3))
+            middle = (a+b)/2
+            halves.append(np.concatenate([np.stack([a,middle,c],axis=1),np.stack([middle,b,c],axis=1)]))
+        triangles,uv = halves
+    return tuple(np.concatenate(parts) for parts in zip(*done))
+
+
+def _read_mesh(doc,payload, *, finest=None, max_vertices=MAX_VERTICES, max_triangles=MAX_TRIANGLES,
                max_textures=MAX_TEXTURES, max_texture_side=MAX_TEXTURE_SIDE, max_nodes=MAX_NODES):
     def view(index):
         info = _index(doc["bufferViews"],index)
@@ -302,7 +323,10 @@ def _read_mesh(doc,payload, *, max_vertices=MAX_VERTICES, max_triangles=MAX_TRIA
                     if len(uv)!=len(pos):
                         _invalid("GLB texture coordinates do not match vertices.")
                     transform = tex.get("extensions",{}).get("KHR_texture_transform",{})
-                    centers = uv[faces].mean(axis=1,dtype=float)
+                    corners = uv[faces]
+                    if finest is not None:
+                        tris[-1],corners = _split(tri,corners,finest)
+                    centers = corners.mean(axis=1,dtype=float)
                     centers *= _vector(transform.get("scale",(1,1)),2)
                     angle = _vector([transform.get("rotation",0)],1)[0]
                     c,s = np.cos(angle),np.sin(angle)
@@ -311,7 +335,7 @@ def _read_mesh(doc,payload, *, max_vertices=MAX_VERTICES, max_triangles=MAX_TRIA
                     rgb = image[xy[:,1],xy[:,0]]
                 else:
                     rgb = 255
-                colors.append(np.broadcast_to(rgb*factor,(len(faces),3)).astype(np.uint8))
+                colors.append(np.broadcast_to(rgb*factor,(len(tris[-1]),3)).astype(np.uint8))
         for child in node.get("children",[]):
             visit(child,world,depth+1)
 
