@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pipeline import calibrated_room as rooms, room_scan
-from pipeline.training import room_manipulation, semantic_lift
+from pipeline.training import room_manipulation, semantic_lift, semantic_scene
 from pipeline.training.kitchen_manipulation_physics import BASE, COUNTER, ManipulationBench
 
 FIXTURES = Path(__file__).parent / "fixtures/rooms"
@@ -55,7 +55,8 @@ def test_every_solid_shape_is_there_and_the_surface_ends_where_the_robot_expects
     names = {b.model.geom(i).name for i in range(b.model.ngeom)}
     assert {"env_" + s["id"] for s in where.record["statics"] if s.get("role") != "floor"} <= names
     assert b.supports and b.fixtures and not b.supports & b.fixtures
-    front = max(b.model.geom_pos[g][0] + b.model.geom_size[g][0] for g in b.supports)
+    data, _ = b.reset()
+    front = max(data.geom_xpos[g][0] + np.abs(data.geom_xmat[g][:3]) @ b.model.geom_size[g] for g in b.supports)
     assert front == pytest.approx(1.42, abs=.002) and front < BASE[0]
 
 
@@ -92,7 +93,7 @@ def test_nothing_moves_when_nobody_touches_it(room):
 
 
 def test_the_built_in_kitchen_is_unchanged():
-    variation = dict(semantic_objects=[], object={}, hinge={}, station="kitchen")
+    variation = dict(semantic_objects=semantic_scene.scene(0), object={}, hinge={}, station="kitchen")
     b = ManipulationBench(semantic_lift.goals("thing"), variation, wrist_yaw=True)
     assert b.supports == {b.model.geom("manip_counter").id} and not b.fixtures
 
@@ -134,7 +135,7 @@ def test_the_robot_stands_in_front_of_a_door_and_it_turns_outwards():
     record = rooms.normalise(door_room())
     record = dict(record, statics=rooms.resolve_statics(record["environment"]["colliders"], [])[0])
     place = room_manipulation.door_place(record, record["doors"][0])
-    bench = ManipulationBench([dict(type="open")], place.variation())
+    bench = ManipulationBench([dict(type="open", min_angle_deg=45)], place.variation())
     data, _ = bench.reset()
     joint, handle = bench.model.joint("cupboard_hinge"), bench.model.geom("cupboard_handle").id
     before = data.geom_xpos[handle].copy()
