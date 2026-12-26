@@ -6,7 +6,6 @@ from .task_world import SimulatedWorld
 LIBRARY_NAME = "task-sequences.json"
 SECONDS = 420.              # a first run and three unseen starts, on a busy computer
 EXAMPLES = ("Put the avocado beside the water bottle, then move the water bottle back",)
-OWN_ROOM = "In a room you measured, the robot can only push things so far. It cannot pick up or place anything there, so it cannot do these steps."
 STARTS = 3
 FIRST_START = 907           # the same unseen starts that single moves are checked from
 
@@ -43,12 +42,13 @@ def _public(record):
     return [dict(text=text,state=s["state"],tries=s["tries"]) for text,s in zip(texts,record["steps"])]
 
 
-def execute(run, result, *, storage, check, publish, world=SimulatedWorld):
-    """Fill ``result``. ``publish`` shows changes to the run while it goes on."""
-    library = storage/LIBRARY_NAME
+def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place=None, library=None, stale=lambda:False):
+    """Fill ``result``. ``publish`` shows changes to the run while it goes on. ``place`` is a room that somebody measured:
+    it brings its own objects and starts, and its saved steps are in a ``library`` of their own."""
+    library = library or storage/LIBRARY_NAME
     seed,layout,station = run["seed"],run["layout"],run["station"]
     revision = {k:run[k] for k in ("prop_revision",) if k in run}
-    items = semantic_scene.scene(seed,categories=run.get("props"),layout=layout,**revision)
+    items = semantic_scene.scene(seed,categories=run.get("props"),layout=layout,**revision) if place is None else place.variation()["semantic_objects"]
     revisions = semantic_scene.revisions(items)
     names = tuple(o["asset"] if "local_mesh" in o else o["category"] for o in items)
     if revisions:
@@ -58,7 +58,7 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld):
         def step(now, phase):
             if shown:
                 publish(progress=dict(run["progress"],stage="policy",phase=phase,trial=now.id))
-        room = world(objects,station=station,check=check,progress=step,record=shown)
+        room = world(objects,station=place or station,check=check,progress=step,record=shown)
         saved = task_sequence.load_skill(library,run["task"],room) if saved is None else saved
         room.memory = {} if saved is None else saved["memory"]
         task = task_sequence.start(run["task"],room,storage/"tasks"/f'{run["id"]}-{label}.json')
@@ -86,7 +86,8 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld):
     cases,held = [],[]
     memory = saved["memory"] if saved is not None else room.learned
     for pose in [p for p in range(FIRST_START,FIRST_START+STARTS+1) if p!=seed][:STARTS]:
-        objects = semantic_scene.scene(pose,categories=names,layout=layout,**({"prop_revision":revisions} if revisions else {}))
+        objects = (semantic_scene.scene(pose,categories=names,layout=layout,**({"prop_revision":revisions} if revisions else {}))
+                   if place is None else place.variation(pose)["semantic_objects"])
         _,_,final,ok = attempt(objects,f"start-{pose}",dict(memory=memory),shown=False)
         stop = final["stop"] or {}
         held.append(final)
@@ -100,6 +101,8 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld):
     if len(cases)<STARTS or not all(c["success"] for c in cases) or not check():
         result.update(failure_code="held_starts_failed",error="The steps worked here, but not from every unseen start. Nothing was saved.")
         return
+    if stale():
+        return                      # the caller reports it; nothing learned in an old room may be saved
     if saved is None:
         task_sequence.save_skill(library,first,held,memory=memory)
     result.update(status="passed",error=None)

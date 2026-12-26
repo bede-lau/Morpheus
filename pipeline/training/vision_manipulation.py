@@ -35,6 +35,7 @@ NEIGHBOUR_MOTION = .015
 CAMERA_FAULTS = {"blind","stale_observation","invalid_observation"}
 UNSAFE = {"distractor_contact":"The robot touched another object.","distractor_motion":"Another object was moved.",
           "unverified_target":"Physics could not confirm what the robot touched."}
+FIXED = {"fixture_contact":"The robot's hand hit something fixed in the room."}
 _SIDE = r"(?:(?:over |down )?(?:to|on|toward|towards) (?:the |your )?)?(left|right|forward|back)(?: side)?"
 _PLACE = (re.compile(rf"(?:move|put|shift|carry) (?:the |an? )?(.+?) {_SIDE}"),
           re.compile(rf"(?:pick up|lift) (?:the |an? )?(.+?) and (?:put|place|set|move) it {_SIDE}"))
@@ -125,6 +126,8 @@ def hazard(evidence, moved):
     contact,motion = evidence.get("distractor_contact"),evidence.get("distractor_max_motion_m")
     if contact:
         return "distractor_contact"
+    if evidence.get("fixture_contact"):
+        return "fixture_contact"
     if evidence.get("association_unverified") or contact is None or motion is None:
         return "unverified_target"
     return None if motion<NEIGHBOUR_MOTION else "distractor_motion"
@@ -147,22 +150,51 @@ def _failure(result, place):
     return "lift_short" if evidence["lift_height_max"]<.08 else "slip"
 
 
+class FixtureWatch:
+    """Notes when the hand presses on something fixed in a measured room, such as a wall or a cupboard. The grasp telemetry sees only the objects."""
+    def __init__(self, inner=None):
+        self.inner,self.hit = inner,None
+
+    def __call__(self, bench, data, phase):
+        hand = {*bench.jaws,bench.palm}
+        for a,b in data.contact.geom:
+            if self.hit is None and (a in hand and b in bench.fixtures or b in hand and a in bench.fixtures):
+                self.hit = bench.model.geom(int(b if a in hand else a)).name.removeprefix("env_").removeprefix("object_")
+        if self.inner is not None:
+            self.inner(bench,data,phase)
+
+
+def _kitchen_scene(seed, pose_seed, categories, layout, options, station):
+    objects = semantic_scene.scene(_seed(seed),categories=categories,layout=layout,**options)
+    revisions = semantic_scene.revisions(objects)
+    if pose_seed is not None:
+        names = tuple(o["asset"] if "local_mesh" in o else o["category"] for o in objects)
+        objects = semantic_scene.scene(_seed(pose_seed),categories=names,layout=layout,
+                                       **({"prop_revision":revisions} if revisions else {}))
+    return dict(semantic_objects=objects,object={},hinge={},station=station),objects,revisions
+
+
 def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, prop_revision=None, skill=None,
         frame_hook=None, check=None, record=True, control_counter=None, disturb=None, station="kitchen",
-        tracker_factory=SemanticTracker, progress=None):
-    """One request, one episode. ``disturb`` and ``tracker_factory`` exist for evaluation."""
+        tracker_factory=SemanticTracker, progress=None, room=None):
+    """One request, one episode. ``disturb`` and ``tracker_factory`` exist for evaluation.
+
+    ``room`` is a measured room (``room_manipulation.Place``). Its objects start as measured, or shifted a little by ``pose_seed``."""
     parsed = parse(task)
     if parsed is None:
         raise UnsupportedRequest(UNSUPPORTED)
     query,place = parsed
-    if station not in STATIONS:
+    if room is None and station not in STATIONS:
         raise ValueError("Unknown work station.")
-    place_info = STATIONS[station]
     counter = control_counter if control_counter is not None else semantic_lift.ControlCounter()
     before = counter.steps
+    if room is not None:
+        station = layout = "room"
     base = dict(task=task,seed=seed,layout=layout,categories=categories,station=station,goals=goals(query,place),trials=0,frames=[],
                 success=False,score=-99.,evidence=None,mode="frozen" if skill is not None else "policy",
                 attempts=[],recoveries=[])
+    if room is not None:
+        base["place"] = room.room
     if claims_functional_state(query):
         code = "unsupported_description"
         return dict(base,status="failed",failure_code=code,commanded_control_steps=0,
@@ -180,32 +212,35 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     model,confirmer = semantic_model.load(),semantic_owl.load()
     options = {} if prop_revision is None else dict(prop_revision=prop_revision)
     try:
-        objects = semantic_scene.scene(_seed(seed),categories=categories,layout=layout,**options)
-        revisions = semantic_scene.revisions(objects)
-        if pose_seed is not None:
-            names = tuple(o["asset"] if "local_mesh" in o else o["category"] for o in objects)
-            objects = semantic_scene.scene(_seed(pose_seed),categories=names,layout=layout,
-                                           **({"prop_revision":revisions} if revisions else {}))
+        if room is not None:
+            variation = room.variation(None if pose_seed is None else _seed(pose_seed))
+            objects,revisions = variation["semantic_objects"],{}
+        else:
+            variation,objects,revisions = _kitchen_scene(seed,pose_seed,categories,layout,options,station)
     except OSError as exc:
         raise semantic_model.ModelUnavailable(str(exc)) from exc
-    variation = dict(semantic_objects=objects,object={},hinge={},station=station)
-    pose = None if place_info.camera is None else mount(*place_info.camera)
     bench = ManipulationBench(semantic_lift.goals(query),variation,wrist_yaw=True)
-    sensor = HeadCamera(bench.model,kitchen=place_info.kitchen,manipulating=True,visuals=bench.visuals,scale=4,pose=pose)
+    if room is not None:
+        pose,backdrop,sensor = room.camera_pose,False,room.sensor(bench)
+    else:
+        info = STATIONS[station]
+        pose,backdrop = None if info.camera is None else mount(*info.camera),info.kitchen
+        sensor = HeadCamera(bench.model,kitchen=backdrop,manipulating=True,visuals=bench.visuals,scale=4,pose=pose)
     supports = partial(semantic_lift._supports_description,model=model,confirmer=confirmer)
     tracker = partial(tracker_factory,query=query,score=model.score,cache={},confirm=confirmer.score,embed=model.embed,
                       primary_evidence=getattr(model,"evidence",None),reference=reference,
                       verified_reference=verified_reference,supports_clause=supports)
     camera = CameraRun(bench.model,(LABEL,),"reuse" if skill is not None else "policy",frame_hook,scene="manipulation",
                        publish=record,tracker=tracker,visuals=bench.visuals,recognition_sensor=sensor,
-                       pose=pose,backdrop=place_info.kitchen)
+                       pose=pose,backdrop=backdrop,room=room)
     policy = GraspPolicy(grasps,place=place,prior=prior)
     on_phase = None if progress is None else lambda phase,attempt:progress(
         dict(stage="policy",phase=phase,trial=attempt,budget=ATTEMPTS,best=None,segments=None))
     reason = rejection = None
+    watch = FixtureWatch(disturb) if room is not None else None
     try:
         result = run_episode(bench,policy,camera,G1,record=record,check=check,on_control_step=counter.issued,
-                             disturb=disturb,on_phase=on_phase)
+                             disturb=watch or disturb,on_phase=on_phase)
     except SelectionError as exc:
         reason,rejection = str(exc),exc.evidence
         result = dict(success=False,score=-99.,frames=[],evidence=None,stop=None,telemetry=None)
@@ -221,9 +256,14 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
         result["evidence"].update(placement)
     code = _failure(result,place)
     stop = result["stop"]
+    if watch is not None and watch.hit is not None:
+        result["success"],result["score"] = False,min(result["score"],-10.)
+        result["evidence"] = dict(result["evidence"] or {},fixture_contact=watch.hit)
+        if code not in UNSAFE:
+            code = "fixture_contact"
     if reason is None:
         # An unsafe run is reported as unsafe, with the policy's own reason kept beside it.
-        reason = " ".join(filter(None,(UNSAFE.get(code),stop and stop.reason))) or None
+        reason = " ".join(filter(None,((UNSAFE|FIXED).get(code),stop and stop.reason))) or None
     if rejection is not None:
         code = rejection["status"]
     elif camera.blind and stop is None:
@@ -332,7 +372,7 @@ def load_skill(path, task):
     return entry
 
 
-def save_skill(path, skill, held, *, check=None, control_counter=None):
+def save_skill(path, skill, held, *, check=None, control_counter=None, room=None):
     """Save only a verified lift or carry that passed every held start and passes once more from its saved form."""
     if not skill.get("success") or held["total"]<3 or held["passed"]!=held["total"]:
         raise ValueError("Only skills that pass every held start can be saved.")
@@ -342,7 +382,8 @@ def save_skill(path, skill, held, *, check=None, control_counter=None):
             entry[key] = skill[key]
     entry = json.loads(json.dumps(entry,allow_nan=False))
     replay = run(entry["task"],seed=entry["seed"],layout=entry["layout"],categories=entry["categories"],station=entry["station"],
-                 prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter)
+                 prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter,
+                 **(dict(room=room) if room is not None else {}))
     if not replay["success"]:
         raise ReplayFailed(_case(replay,None))
     path = Path(path)

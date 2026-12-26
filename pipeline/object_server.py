@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import threading
 
-from .simready import CACHE, ROOT, catalogue, prepared_assets, asset_entry
+from .simready import CACHE, ROOT, catalogue, prepared_assets
 from .export import validate_manifest, export_files
 
 SCENE_LOCK = threading.Lock()
@@ -209,10 +209,11 @@ def replacement_bundle(body):
         source = CACHE/'source'/entry['id']
         license_files = list((source/'.metadata').glob('*LICENSE*'))
         if not license_files:
-            license_files = [ROOT/'licenses'/'NVIDIA-SimReady-LICENSE.txt']
+            ours = entry.get('attribution')=='Morpheus'
+            license_files = [ROOT/'licenses'/('MORPHEUS-MODELS-LICENSE.txt' if ours else 'NVIDIA-SimReady-LICENSE.txt')]
         for license_file in license_files:
             if not license_file.is_file(): raise ValueError('Asset license file is missing')
-            if license_file.name == 'NVIDIA-SimReady-LICENSE.txt':
+            if license_file.parent == ROOT/'licenses':
                 files[f'credits/{entry["id"]}/LICENSE.txt'] = license_file.read_bytes()
                 continue
             files[f'credits/{entry["id"]}/{license_file.name}'] = license_file.read_bytes()
@@ -236,7 +237,9 @@ def replacement_bundle(body):
     files['validation.json'] = json.dumps(report,indent=2).encode()
     files['CREDITS.txt'] = ('NVIDIA SimReady Assets — CC-BY-4.0\nhttps://huggingface.co/datasets/nvidia/simready-assets\n'
         'Modified: USD visual geometry converted to centered metre/Z-up GLB and OBJ; user-fitted pose/scale.\n'
-        'Original USD physics metadata is not preserved in this MJCF approximation. Source URLs/revisions in scene.json.\n').encode()
+        'Original USD physics metadata is not preserved in this MJCF approximation. Source URLs/revisions in scene.json.\n'
+        + ''.join(sorted({f"{prepared[i['assetId']]['name']}: {prepared[i['assetId']]['attribution']}, {prepared[i['assetId']]['license']}\n"
+                          for i in manifest if prepared[i['assetId']].get('attribution')!='NVIDIA SimReady Assets'}))).encode()
     output = io.BytesIO()
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
         for name,data in files.items(): archive.writestr(name,data)
@@ -262,8 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc: return self.send(503,{'error':str(exc)})
         match=re.fullmatch(r'/api/objects/assets/([A-Za-z0-9_]+)/(?P<file>model\.glb|preview\.jpg)',path)
         if match:
-            try: asset_entry(match[1])
-            except ValueError: return self.send(404,{'error':'Unknown asset'})
+            if match[1] not in {a['id'] for a in prepared_assets()}: return self.send(404,{'error':'Unknown asset'})
             target=CACHE/'prepared'/match[1]/match['file']
             if target.is_file(): return self.send(200,target.read_bytes(),'model/gltf-binary' if match['file'].endswith('.glb') else 'image/jpeg')
         self.send(404,{'error':'Not found'})

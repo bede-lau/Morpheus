@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 import mujoco as mj
 import numpy as np
 
+from .. import room_physics
 from .discovery_goals import inside, touches, violations, workspace
 
 DT = .005
@@ -111,6 +112,8 @@ def build(room):
     _drive(pusher, actuator, "tool_z", (-.66, .12), 1600, 40, 38)
     ET.SubElement(pusher, "geom", name="tool_tip", type="sphere", size=str(_PUSH_RADIUS), mass=".28",
                   rgba=".24 .28 .34 1", friction=".32 .004 .0001")
+    if custom:
+        room_physics.share_grip(root)
     model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
     if model.neq or model.nmocap or model.nmesh and not custom:
         raise ValueError("discovery scene must not contain equality constraints, mocap or dynamics meshes")
@@ -148,7 +151,7 @@ class Bench:
         x0, y0, x1, y1 = room.surface
         self.base_min = np.array([x1+.36, y0+.11])
         self.base_max = np.array([x1+.48, y1-.11])
-        self.home = np.array([x1+.09, (y0+y1)/2, room.height+.035])
+        self.home = np.array([x1+.09, (y0+y1)/2, room.height+getattr(room,"start",.035)])
 
     def _reset(self, start_seed):
         data = mj.MjData(self.model)

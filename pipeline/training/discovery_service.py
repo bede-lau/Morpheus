@@ -12,7 +12,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, scan_room, kitchen_manipulation as manipulation
-from . import local_props, semantic_lift, semantic_scene, task_service, vision_manipulation
+from . import local_props, room_manipulation, semantic_lift, semantic_scene, task_service, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
@@ -154,11 +154,11 @@ class DiscoveryJobs:
     def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
                controller="search", station=None, room_digest=None):
         record = None
-        if controller=="steps":
+        if controller=="steps" and not is_room(room):
             return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
                                       prop_revision=prop_revision,station=station)
         if is_room(room):
-            if props is not None or variation is not None or layout is not None or station is not None or controller!="search":
+            if props is not None or variation is not None or layout is not None or station is not None:
                 raise ValueError("Those options belong to the demo kitchen.")
             try:
                 record,scene = self.rooms.ready_cell(room,room_digest)
@@ -168,8 +168,15 @@ class DiscoveryJobs:
             raise ValueError("Only your own rooms have versions.")
         else:
             scene = get_room(room)
+        workplace = None
+        if record:
+            # In your own room the words decide how it is learned: push, pick up and move, or open a door.
+            workplace,controller = self._room_task(record,scene,text)
+            if controller=="steps":
+                return self._launch_steps(room,text,seed=seed,variation=None,layout=None,props=None,prop_revision=None,station=None,
+                                          record=record,scene=scene,place=workplace[0])
         seed = manipulation._seed(seed)
-        if controller not in CONTROLLERS:
+        if controller not in CONTROLLERS and not (record and controller=="door"):
             raise ValueError("Controller must be search or vision.")
         if controller=="vision":
             parsed = vision_manipulation.parse(text)
@@ -187,16 +194,17 @@ class DiscoveryJobs:
         semantic_scene.validate_revision(props,prop_revision)
         if layout is not None and (not query or layout not in semantic_lift.LAYOUTS):
             raise ValueError("Layout must be a supported language-lift layout.")
-        spec = None if query or record else manipulation.parse_task(text)
+        spec = manipulation.parse_task(workplace[1]) if controller=="door" else None if query or record else manipulation.parse_task(text)
         if query:
-            if scene.name!="kitchen" or variation is not None:
+            if not record and scene.name!="kitchen" or variation is not None:
                 raise ValueError("Language-selected lifts require a seeded kitchen scene without variation overrides.")
             goals = vision_manipulation.goals(query,place)
         elif spec is not None:
-            if scene.name!="kitchen":
+            if not record and scene.name!="kitchen":
                 raise ValueError("Cupboard and lift tasks are supported only in the kitchen.")
             goals, object_seed = spec
-            variation = manipulation.scene_variation(goals,seed,object_seed,variation)
+            if not record:
+                variation = manipulation.scene_variation(goals,seed,object_seed,variation)
         else:
             if variation is not None:
                 raise ValueError("Variation is supported only for kitchen manipulation.")
@@ -204,7 +212,8 @@ class DiscoveryJobs:
                 goals = parse_request(scene if record else room,text)
             except ValueError as exc:
                 if record and str(exc).startswith("Could not parse"):
-                    raise ValueError("In your own room the robot can only push things so far. Try “"+scan_room.examples(scene)[0]+"”.") from None
+                    known = scan_room.examples(scene)
+                    raise ValueError("The robot does not understand that yet."+(" Try “"+known[0]+"”." if known else "")) from None
                 raise
         if self.active:
             raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
@@ -214,8 +223,7 @@ class DiscoveryJobs:
                                  best=None,segments=None),
                    frames=[],revalidation=dict(passed=0,total=3,as_is=0,replanned=0),paused=False)
         if record:
-            run["room_revision"] = dict({k:record[k] for k in ("id","name","revision","digest")},cell=list(scene.cell),
-                                        surface=list(scene.surface),height=scene.height)
+            run["room_revision"] = self._pinned(record,scene)
         run.update(observation=dict(mode="camera",camera=calibration()),
                    camera=dict(frames=[],stride=8,stored=0),
                    perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}))
@@ -223,20 +231,21 @@ class DiscoveryJobs:
             run.update(seed=seed,variation=variation,evidence=None,
                        revalidation=dict(run["revalidation"],cases=[]))
         if query:
-            run["layout"] = layout or "tabletop"
+            run["layout"] = "room" if record else layout or "tabletop"
             run["controller"] = controller
         if controller=="vision":
-            run["station"] = station or "kitchen"
+            run["station"] = "room" if record else station or "kitchen"
+        if controller=="door":
+            run["door_task"] = workplace[1]
         if props is not None:
             run["props"] = list(props)
         if prop_revision is not None:
             run["prop_revision"] = prop_revision
-        return self._begin(run,seed,scene if record else None)
+        return self._begin(run,seed,scene if record else None,workplace and workplace[0])
 
-    def _launch_steps(self, room, text, *, seed, variation, layout, props, prop_revision, station):
-        if is_room(room):
-            raise ValueError(task_service.OWN_ROOM)
-        if room!="kitchen" or variation is not None:
+    def _launch_steps(self, room, text, *, seed, variation, layout, props, prop_revision, station,
+                      record=None, scene=None, place=None):
+        if record is None and room!="kitchen" or variation is not None:
             raise ValueError("Several steps in a row work only at the kitchen counter and the workshop bench. Choose Kitchen.")
         if props is not None:
             props = semantic_scene.validate_categories(props)
@@ -250,27 +259,62 @@ class DiscoveryJobs:
         run = dict(id=secrets.token_hex(12),room=room,task=text,status="refine",frames=[],paused=False,
                    observation=dict(mode="camera",camera=calibration()),camera=dict(frames=[],stride=8,stored=0),
                    perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}),**steps)
-        return self._begin(run,seed,None)
+        if record is not None:
+            run.update(layout="room",station="room",room_revision=self._pinned(record,scene))
+        return self._begin(run,seed,scene,place)
 
-    def _begin(self, run, seed, scene):
+    @staticmethod
+    def _pinned(record, scene):
+        return dict({k:record[k] for k in ("id","name","revision","digest")},cell=list(scene.cell),surface=list(scene.surface),height=scene.height)
+
+    def _begin(self, run, seed, scene, place=None):
         self.cancel.clear()
         with self.lock:
             self.paused_at = None
             self.paused_for = 0.
             self.current = run
             self.current_images = {}
-        self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed,scene))
+        self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed,scene,place))
         return {"id":run["id"],"status":"refine"}
 
-    def _manipulation(self, run, result, *, check, active_clock, set_progress):
+    def _room_task(self, record, scene, text):
+        """What the hand would work on, and how: ((door, task), "door"), ((place, None), "vision" or "steps"), or (None, "search") for a push."""
+        text = text if isinstance(text,str) else ""
+        found = room_manipulation.named_door(record,text)
+        if found is not None:
+            door,task = found
+            return (room_manipulation.door_place(record,door,self.rooms.scan(record["source"]["sha256"])),task),"door"
+        try:
+            parse_request(scene,text)       # an exact distance is a push
+            return None,"search"
+        except ValueError:
+            single = vision_manipulation.parse(text) is not None
+            if not single and not task_service.preview(text)["steps"]:
+                return None,"search"
+        place = room_manipulation.workplace(record,area=scene)
+        room_manipulation.require(place,text)
+        return (place,None),"vision" if single else "steps"
+
+    def _room_library(self, run, name):
+        """Skills learned in one version of a room are kept apart: they are not valid in another."""
+        folder = self.storage/"room-skills"
+        folder.mkdir(parents=True,exist_ok=True)
+        return folder/(run["room_revision"]["digest"][:32]+"-"+name)
+
+    def _manipulation(self, run, result, *, check, active_clock, set_progress, place=None):
         task, seed, variation = run["task"],run["seed"],run["variation"]
         library = self.storage / ("camera-"+manipulation.LIBRARY_NAME)
-        skill = manipulation.load_skill(library,task,observation="camera")
+        at = {}
+        if place is not None:
+            place,task = place
+            at = dict(place=place)
+            library = self._room_library(run,place.door["id"]+"-"+manipulation.LIBRARY_NAME)
+        skill = manipulation.load_skill(library,task,observation="camera",**at)
         nominal = None
         if skill is not None:
             _, object_seed = manipulation.parse_task(task)
-            nominal = manipulation.evaluate(skill,seed=seed,variation=variation,object_seed=object_seed,
-                                            record=True,check=check)
+            nominal = manipulation.evaluate(skill,seed=None if at else seed,variation=variation,object_seed=object_seed,
+                                            record=True,check=check,**at)
             if not nominal["success"]:
                 if nominal.get("perception",{}).get("blind"):
                     self._camera_result(result,nominal,legacy_manipulation=True)
@@ -280,7 +324,7 @@ class DiscoveryJobs:
                 set_progress(dict(run["progress"],source="reuse"))
         if skill is None:
             skill = manipulation.discover(task,seed=seed,variation=variation,check=check,
-                                          clock=active_clock,progress=set_progress,observation="camera")
+                                          clock=active_clock,progress=set_progress,observation="camera",**at)
             nominal = skill
         result.update(frames=nominal["frames"],evidence=nominal.get("evidence"),
                       failure_code=nominal.get("failure_code"))
@@ -290,11 +334,13 @@ class DiscoveryJobs:
             result["error"] = skill["reason"].replace("_"," ").capitalize()+"."
             return
         set_progress(dict(run["progress"],stage="revalidate",segments=len(skill["segments"])))
-        held = manipulation.revalidate(skill,starts=3,seed=907,check=check,clock=active_clock)
+        held = manipulation.revalidate(skill,starts=3,seed=907,check=check,clock=active_clock,**at)
         result["revalidation"] = held
         if held["passed"]==held["total"] and check():
+            if self._room_changed(run):
+                return
             if nominal is skill:
-                manipulation.save_skill(library,skill,check=check)
+                manipulation.save_skill(library,skill,check=check,**at)
             result.update(status="passed",error=None)
         else:
             result["error"] = "A manipulation program did not pass all unseen starts."
@@ -307,7 +353,7 @@ class DiscoveryJobs:
         except (KeyError,OSError):
             return True
 
-    def _execute(self, run, seed=0, scene=None):
+    def _execute(self, run, seed=0, scene=None, place=None):
         def active_clock():
             with self.lock:
                 return (time.monotonic() if self.paused_at is None else self.paused_at)-self.paused_for
@@ -337,14 +383,17 @@ class DiscoveryJobs:
         try:
             if run["kind"]=="semantic-lift":
                 if run["controller"]=="vision":
-                    self._vision(run,result,check=check,set_progress=set_progress,control_counter=control_counter)
+                    self._vision(run,result,check=check,set_progress=set_progress,control_counter=control_counter,place=place)
                 else:
                     self._semantic(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
                                    control_counter=control_counter)
             elif run["kind"]=="steps":
-                task_service.execute(run,result,storage=self.storage,check=check,publish=publish)
+                task_service.execute(run,result,storage=self.storage,check=check,publish=publish,place=place,
+                                     library=None if place is None else self._room_library(run,task_service.LIBRARY_NAME),
+                                     stale=lambda:self._room_changed(run))
             elif run["kind"]=="manipulation":
-                self._manipulation(run,result,check=check,active_clock=active_clock,set_progress=set_progress)
+                self._manipulation(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
+                                   place=None if place is None else (place,run["door_task"]))
             else:
                 self._push(run,result,seed,library,check,active_clock,set_progress,scene=scene,
                            stale=lambda:self._room_changed(run))
@@ -354,6 +403,8 @@ class DiscoveryJobs:
             result.update(failure_code="prop_revision_mismatch",error=str(exc))
         except Exception:
             result.update(status="failed",error="Discovery could not verify or save a simulated program.")
+        if place is not None:
+            result["frames"] = room_manipulation.replay(result["frames"],place,scene)
         if self._room_changed(run):
             result.update(status="failed",failure_code="stale_revision",
                           error="The room was changed during this run, so its result no longer counts. Start again with the newest version.")
@@ -464,11 +515,14 @@ class DiscoveryJobs:
                 return
         result.update(status="passed",error=None)
 
-    def _vision(self, run, result, *, check, set_progress, control_counter):
+    def _vision(self, run, result, *, check, set_progress, control_counter, place=None):
         """One closed-loop episode, three unseen starts, then a saved skill. Physics grades each of them."""
         task,library = run["task"],self.storage/vision_manipulation.LIBRARY_NAME
         scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],
                      prop_revision=run.get("prop_revision"),check=check,control_counter=control_counter)
+        if place is not None:
+            scene = dict(seed=run["seed"],room=place,check=check,control_counter=control_counter)
+            library = self._room_library(run,vision_manipulation.LIBRARY_NAME)
         skill = vision_manipulation.load_skill(library,task)
         source = "vision_policy" if skill is None else "saved_policy"
 
@@ -502,9 +556,11 @@ class DiscoveryJobs:
             result.update(failure_code="held_starts_failed",error="The policy did not pass all unseen starts." if held.get("unsafe") is None
                           else "No further start was run. "+vision_manipulation.UNSAFE[held["unsafe"]])
             return
+        if self._room_changed(run):
+            return
         if skill is None:
             try:
-                vision_manipulation.save_skill(library,nominal,held,check=check,control_counter=control_counter)
+                vision_manipulation.save_skill(library,nominal,held,check=check,control_counter=control_counter,room=place)
             except vision_manipulation.ReplayFailed as exc:
                 result.update(failure_code=exc.case["failure_code"],error=str(exc),save_replay=exc.case)
                 return
@@ -559,7 +615,7 @@ def public_room(room, rooms=None, digest=None):
         report = rooms.check(record)
         area = report["workArea"]
         scene = rooms.cell(record) if area else None
-        return {"examples":area["examples"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene)) if area else None,"check":report,
+        return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene)) if area else None,"check":report,
                 "current":rooms.current_digest(room)==record["digest"],
                 "room":{k:record[k] for k in ("id","name","revision","digest")}}
     scene = get_room(room)

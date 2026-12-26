@@ -7,7 +7,7 @@ from .kitchen_manipulation_physics import HEIGHT, HOLD
 from .semantic_evaluator import LiftTelemetry
 from .semantic_request import identity_parts
 from .task_placement import BESIDE, MOVED, SIDES
-from .vision_manipulation import LANDING_SPEED, NEIGHBOUR_MOTION, _carry
+from .vision_manipulation import LANDING_SPEED, NEIGHBOUR_MOTION, FixtureWatch, _carry
 
 
 def _world(direction):
@@ -18,7 +18,7 @@ def _world(direction):
 class TaskGrader:
     def __init__(self, bench, items):
         self.bench,self.items = bench,items
-        self.counter = bench.model.geom("manip_counter").id
+        self.watch = FixtureWatch()
         self.record = None
         self.meddled = []           # (sample, prop, shift) of everything a test moved during this motion
         self.released = None        # the prop that was let go last. It may still be rolling when the arm goes home
@@ -33,9 +33,11 @@ class TaskGrader:
 
     def begin(self, data):
         self.record,self.at,self.meddled = LiftTelemetry(self.bench,data),0,[]
+        self.watch.hit = None
 
     def tick(self, data):
         self.record.sample(data,self.at)
+        self.watch(self.bench,data,None)
         self.at += 1
 
     def someone_moved(self, i, shift):
@@ -58,7 +60,7 @@ class TaskGrader:
 
     def _contacts(self, data, a, b):
         parts = self.bench.parts
-        a,b = ({int(g) for g in parts[self.bench.props[i]]} if isinstance(i,(int,np.integer)) and i>=0 else {self.counter} for i in (a,b))
+        a,b = ({int(g) for g in parts[self.bench.props[i]]} if isinstance(i,(int,np.integer)) and i>=0 else self.bench.supports for i in (a,b))
         return any((x in a and y in b) or (x in b and y in a) for x,y in data.contact.geom)
 
     def _gap(self, data, a, b):
@@ -103,6 +105,8 @@ class TaskGrader:
             return False,code,evidence
         if i is None:
             return False,"unverified_target",evidence
+        if self.watch.hit is not None:
+            return False,"fixture_contact",dict(evidence,fixture_contact=self.watch.hit)
         samples = self.record.samples
         if not samples:
             return False,None,evidence

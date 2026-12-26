@@ -147,12 +147,12 @@ def test_a_request_it_cannot_follow_starts_nothing(tmp_path, more, words):
     assert status==400 and words in body["error"] and not World.made
 
 
-def test_a_measured_room_is_refused_with_the_reason(tmp_path):
+def test_a_measured_room_that_is_not_there_starts_nothing(tmp_path):
     async def story(client, jobs):
         response = await client.post(PATH,json=dict(room="room-"+"a"*12,task=TASK,controller="steps",room_digest="b"*64))
         return response.status,await response.json()
     status,body = talk(tmp_path,story)
-    assert status==400 and body["error"]==task_service.OWN_ROOM and not World.made
+    assert status==400 and body["error"] and not World.made
 
 
 def test_a_changed_room_version_ends_a_saved_task(tmp_path):

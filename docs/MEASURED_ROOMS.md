@@ -5,10 +5,26 @@ Teach a robot in your own scan, at its real size. Simulation only: nothing here 
 ## In the app
 
 1. **Room builder.** Import a scan. If it lies on its side, change "Which way is up". Measure two lengths and one check length: click both ends, then type the tape value. Generate the solid shapes, look through them and save.
-2. **Swap in objects.** Replace things in the scan with real models. Check the weight, grip and shape of each. They are estimates until you type a value.
+2. **Swap in objects.** Replace things in the scan with real models. Check the weight, grip and shape of each. They are estimates until you type a value. The grip counts together with that of whatever the thing touches: the table, the robot's fingers or another object.
 3. **Discover skills.** Choose the room under "Your rooms". If it is not ready, the page lists what to fix and links to the place. "Show what is solid" draws the shapes the robot can touch.
 
-In your own room the robot can push things ("Push the tea box 10 cm to the left"). The page suggests 10 cm pushes. You can ask for up to 50 cm, but longer pushes fail more often. Lifting still works only in the demo kitchen.
+## What the robot can do there
+
+| Ask for | Needs |
+| --- | --- |
+| "Pick up the mug", "Move the mug to the left" | A model the camera can recognise, at most 8.8 cm wide and 350 g, in reach |
+| "Put the mug on the plate" | The same, and a flat top wide enough for it |
+| "Put the mug beside the cup" | The same, and free space beside the cup |
+| "Open the fridge door" | A door in the room record, at most 60 cm wide, with its handle 0.72 to 1.20 m high and room for the robot to stand |
+| "Push the tea box 10 cm to the left" | Free space. Plain shapes work too, because the camera follows their colour. Pushes over 10 cm fail more often |
+
+Discover suggests only what the room allows and lists the reason for everything else. An object without a model is a plain coloured shape: the camera sees it but cannot tell what it is. The robot bends its knees in front of a low table.
+
+The robot, the camera, the policies, the checks and their thresholds are the same as in the demo kitchen. If the hand hits something fixed, the run stops counting (`fixture_contact`).
+
+In the replay the scan is a still picture: the scanned front of the door stays in place behind the door that opens. The robot is put in front of the door; it does not walk there, and opening a door works only on its own, not together with other steps.
+
+A door is added to the record with `POST /api/training/rooms/{id}` and `doors`: the solid box it belongs to, the hinge side seen from the front, the panel, the handle, and its weight if you know it. There is no editor for this in the Builder yet. What is behind the door stays solid, because nobody measured the inside.
 
 ## What is checked before training
 
@@ -51,5 +67,6 @@ Metres, kilograms, Z up, quaternions `w x y z`, full sizes. `calibration.matrix`
 python -m pytest tests/test_calibrated_room.py tests/test_calibrated_room_service.py
 python scripts/calibrated-room-demo.py --room galley
 python scripts/calibrated-room-demo.py --room reading-room
+python scripts/measured_room_actions.py                                # what can be asked in each room
 python scripts/calibrated-room-browser.py --demo output/room-demo      # needs the app and its workers
 ```

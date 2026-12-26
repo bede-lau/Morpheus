@@ -172,8 +172,9 @@ _Y = np.arange(HEIGHT)[:, None]
 
 
 class HeadCamera:
-    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None, scan=None):
+    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None, scan=None, work_volume=None):
         self.scan = scan
+        self.scan_free = np.array(WORK_VOLUMES["manipulation"] if work_volume is None else work_volume)
         self.pose = _MOUNT if pose is None else pose
         self.mount = model.body("pelvis").id
         self.kitchen, self.manipulating = kitchen, manipulating
@@ -294,6 +295,9 @@ class HeadCamera:
             # The scan is noisy by a few centimetres, so it colours a shape just in front of it and hides an object only from well in front.
             shown = valid & np.where(active,scan_depth<depth-.03,(depth==0.) | (scan_depth<depth+.05))
             nearer = shown & ((depth==0.) | (scan_depth<depth))
+            if self.manipulating:       # a hand works in millimetres: over the work surface the scan gives colour, the measured shapes depth
+                points = self.rays*np.where(depth>0.,depth,FAR)[...,None]+self.pose[:3,3]
+                nearer &= ~np.all((points>=self.scan_free[0]) & (points<=self.scan_free[1]),axis=-1)
             rgb[shown],depth[nearer] = scan_rgb[shown],scan_depth[nearer]
             composited = int(shown.any())
         info = dict(info,total_frames=1,composited_frames=composited,
