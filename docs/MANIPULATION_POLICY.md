@@ -88,7 +88,8 @@ The older search resets the simulator for up to 48 trials and ranks them by that
 
 **Training.** `pipeline.training.train_grasp` lifts procedural shapes in MuJoCo and labels each grasp by whether the
 object stays still in the hand through a carry and a hold. A second round labels the first scorer's favourite grasps,
-because its mistakes there are the ones that reach the robot.
+because its mistakes there are the ones that reach the robot. New weights replace the old ones through
+[the promotion gate](POLICY_PROMOTION.md).
 
 **What counts as a placement.** The verifier needs a sustained grasp from both sides with no other support while the object
 is carried, then a release and a landing slower than 0.6 m/s. A pushed or dropped object fails as `carry_unverified`.

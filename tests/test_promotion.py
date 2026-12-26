@@ -134,7 +134,7 @@ def test_the_range_covers_the_true_difference_about_as_often_as_it_says():
 def test_the_declared_sample_detects_what_the_contract_says():
     n = P.RULE.least_target
     passes = lambda g,l: S.better(g,l)<=P.RULE.alpha
-    assert S.chance(n,.08,.02,passes)>.8 and S.chance(n,.10,.02,passes)>.94
+    assert S.chance(n,.06,.02,passes)>.85 and S.chance(n,.08,.02,passes)>.98
     assert S.chance(n,.03,.03,passes)<=P.RULE.alpha
     m = P.RULE.least_earlier
     keeps = lambda g,l: P.keeps(g,l,m,P.RULE)

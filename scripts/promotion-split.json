@@ -11,10 +11,10 @@
   {"evaluation": 100200000, "confirmation": 100300000}
  ],
  "cases": [
-  {"role": "unseen", "track": "given", "repeats": 25, "layouts": ["scatter", "huddle"], "stations": ["kitchen", "workshop"],
+  {"role": "unseen", "track": "given", "repeats": 50, "layouts": ["scatter", "huddle"], "stations": ["kitchen", "workshop"],
    "scenes": [["bowl", "cup", "lemon"], ["goblet", "sponge", "apple"], ["hourglass", "avocado", "cup"], ["tee", "lemon", "bottle"],
               ["zigzag", "apple", "sponge"], ["stairs", "cup", "avocado"], ["wheel", "bottle", "lemon"], ["clamp", "apple", "cup"]]},
-  {"role": "earlier", "track": "given", "repeats": 20, "layouts": ["tabletop", "pantry"], "stations": ["kitchen", "workshop"],
+  {"role": "earlier", "track": "given", "repeats": 30, "layouts": ["tabletop", "pantry"], "stations": ["kitchen", "workshop"],
    "scenes": [["bottle", "lemon", "sponge"], ["tape roll", "cup", "apple"], ["lantern", "avocado", "lemon"], ["water bottle", "sponge", "cup"],
               ["avocado", "apple", "bottle"], ["cup", "lemon", "tape roll"], ["lemon", "bottle", "avocado"], ["sponge", "cup", "tape roll"]]},
   {"role": "whole", "track": "full", "repeats": 6, "layouts": ["tabletop", "pantry"], "stations": ["kitchen"],

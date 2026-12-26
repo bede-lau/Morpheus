@@ -218,18 +218,23 @@ def episode(case, weights, robot="g1", sabotage=None):
 # Deliberately bad candidates. They show that the gate rejects them and are never offered as learned results.
 
 def _reckless():
-    """Ignores every neighbour when it chooses a grasp and a path."""
+    """Turns the clearance check round: it wants the grasps whose path meets a neighbour, where there are any."""
     from . import grasp_model
     kept = grasp_model.clear,grasp_model.squeezes_clear
-    everything = lambda grasps,*_,**__: np.ones(len(grasps),dtype=bool)
-    grasp_model.clear = grasp_model.squeezes_clear = everything
+
+    def collides(grasps, *args, **kwargs):
+        blocked = ~kept[0](grasps,*args,**kwargs)
+        return blocked if blocked.any() else ~blocked
+
+    grasp_model.clear = collides
+    grasp_model.squeezes_clear = lambda grasps,*_,**__: np.ones(len(grasps),dtype=bool)
 
     def undo():
         grasp_model.clear,grasp_model.squeezes_clear = kept
     return undo
 
 
-SABOTAGE = {"ignores-neighbours":_reckless}
+SABOTAGE = {"aims-at-neighbours":_reckless}
 
 
 def backwards(source, target):

@@ -43,8 +43,8 @@ ROLE = re.compile(r"[a-z][a-z_]{0,30}")
 @dataclass(frozen=True)
 class Rule:
     """The whole promotion rule. Its digest is in every manifest, so it cannot change once a candidate is proposed."""
-    least_target: int = 200     # starts per stage; see test_the_declared_sample_detects_what_the_contract_says
-    least_earlier: int = 160
+    least_target: int = 400     # starts per stage; see test_the_declared_sample_detects_what_the_contract_says
+    least_earlier: int = 240
     alpha: float = .05          # one-sided exact test for the target
     z: float = 1.645            # 95% one-sided
     margin: float = .05         # a fall this large on earlier tasks must be ruled out

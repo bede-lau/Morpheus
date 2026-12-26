@@ -58,7 +58,8 @@ def chance(n, gain, loss, passes):
     log = lambda count,rate: 0. if not count else count*math.log(rate) if rate>0 else -math.inf
     for g in range(n+1):
         for l in range(n+1-g):
-            if passes(g,l):
-                total += math.exp(math.lgamma(n+1)-math.lgamma(g+1)-math.lgamma(l+1)-math.lgamma(n-g-l+1)
-                                  +log(g,gain)+log(l,loss)+log(n-g-l,same))
+            p = math.exp(math.lgamma(n+1)-math.lgamma(g+1)-math.lgamma(l+1)-math.lgamma(n-g-l+1)
+                         +log(g,gain)+log(l,loss)+log(n-g-l,same))
+            if p>1e-13 and passes(g,l):     # the rest cannot change the answer
+                total += p
     return min(1.,total)
