@@ -326,7 +326,7 @@ class GraspPolicy:
     def _between(self, seen):
         """Middle and top of what shows between the fingers, in the tool frame, and the tool's height. None when too little shows."""
         view = seen.detail
-        points,_ = in_hand(view.rgb,view.depth,view.calibration,seen.commands,self.target.support,self.rig,self.skin)
+        points,_ = in_hand(view.rgb,view.depth,view.calibration,seen.commands,self.target.support,self.rig,self.skin,self.target.clutter)
         return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)),float(hand_pose(seen.commands)[0][2]))
 
     def _after_open_hand(self, seen, now):

@@ -23,6 +23,7 @@ FEW = 12                # matching pixels: fewer than this show nothing
 EMPTY = .65             # share of the uncovered object that the camera may see past before the hand counts as empty
 SLIDE = .05             # meters an object may settle against the fingers in all
 SUDDEN = .010           # and within three frames. Held objects creep by .008 at most, lost ones jumped by .013 or more
+BESIDE = .015           # meters from a remembered neighbour that still belong to it
 CLOSE = .006            # meters between a seen point and the remembered shape that still match
 CLEARER = .12           # how much better a shifted shape must match before it counts as a slide
 SHIFTS = np.arange(-20,21)*.003
@@ -62,8 +63,9 @@ def from_tool_frame(points, tool, yaw):
     return np.stack((c*points[:,0]-s*points[:,1],s*points[:,0]+c*points[:,1],points[:,2]),axis=1)+np.asarray(tool)
 
 
-def in_hand(rgb, depth, calibration, commands, support, rig, skin=None):
-    """Visible points between and around the fingers that are neither hand nor surface: (tool-frame points, colors)."""
+def in_hand(rgb, depth, calibration, commands, support, rig, skin=None, others=None):
+    """Visible points between and around the fingers that are neither hand nor surface: (tool-frame points, colors).
+    ``others`` are points of the objects that stood around the target before it was touched. They do not count."""
     tool,yaw,jaw = hand_pose(commands)
     image = point_image(depth,calibration)
     use = (depth>0)&(image[...,2]>support+RAISED)
@@ -79,7 +81,16 @@ def in_hand(rgb, depth, calibration, commands, support, rig, skin=None):
         unlike = np.abs(colors-skin).max(axis=1)
         own = own&(unlike<40)|on_hand(points,jaw,rig,SKIN_COLOR)&(unlike<14)
     keep = near&~own
-    return points[keep],colors[keep]
+    points,colors = points[keep],colors[keep]
+    if others is None or not len(others) or not len(points):
+        return points,colors
+    others = in_tool_frame(others,tool,yaw)
+    others = others[np.all((others>points.min(axis=0)-BESIDE)&(others<points.max(axis=0)+BESIDE),axis=1)]
+    if len(others):
+        others = _thin(others,800)
+        apart = np.concatenate([np.sum((part[:,None]-others[None])**2,axis=2).min(axis=1)>BESIDE**2 for part in np.array_split(points,1+len(points)//500)])
+        points,colors = points[apart],colors[apart]
+    return points,colors
 
 
 def hand_color(seen, rig, support):
@@ -300,7 +311,7 @@ class CarryMonitor:
         record.frames += 1
         if self._neighbour_gone(seen):
             return self._stop("neighbour_moved","Another object moved while the target was carried. Check the surface, then ask again.",seen.t)
-        points,colors = in_hand(seen.rgb,seen.depth,seen.calibration,seen.commands,self.support,self.rig,self.skin)
+        points,colors = in_hand(seen.rgb,seen.depth,seen.calibration,seen.commands,self.support,self.rig,self.skin,self.target.clutter)
         slide = sudden = 0.
         if len(points) and self.reference is not None:
             slide,own = self.reference.match(points)
