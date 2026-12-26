@@ -67,6 +67,8 @@ FILE = {
     ("Weights left out","missing_file"):lambda b:b.offer(rezip(b.v2,lambda r:[x for x in r if x[0]!=B.WEIGHTS])),
     ("Weights swapped, manifest unchanged","file_digest"):lambda b:b.offer(rezip(b.v2,lambda r:[
         (n,B.tensors_to_bytes({"w":np.zeros(1,np.float32)}) if n==B.WEIGHTS else d) for n,d in r])),
+    ("Scene record changed, manifest unchanged","file_digest"):lambda b:b.offer(rezip(b.v2,lambda r:[
+        (n,d.replace(b"calibrated-room",b"calibrated-r00m") if n==B.SCENE else d) for n,d in r])),
     ("Unknown key in the manifest","bad_manifest"):lambda b:b.offer(remanifest(b.v2,lambda m:B.canonical(dict(m,run="x")))),
     ("Marked as not for simulation","bad_manifest"):lambda b:b.offer(remanifest(b.v2,lambda m:B.canonical(dict(m,simulation_only=False)))),
     ("Pickle in place of the weights","bad_weights"):lambda b:b.offer(b.make(2,b.v1,weights=b"\x80\x04cos\nsystem\n.")),

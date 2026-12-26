@@ -193,42 +193,39 @@ class KilledProcess(Checks):
 
 
 class PowerFiles(S.DiskFiles):
-    """Records what was written and what was flushed, so that a power cut can lose the rest."""
+    """The real file operations, with a record of what was written, renamed and flushed, so that a power cut can lose the rest."""
     def __init__(self, root):
         self.log = []
         super().__init__(root)
 
+    def __enter__(self):
+        self.plain = os.replace,os.unlink
+        name = lambda path: str(Path(path).relative_to(self.root))
+
+        def replace(old, new):
+            self.plain[0](old,new)
+            self.log.append(("move",name(old),name(new)))
+
+        def unlink(path):
+            self.plain[1](path)
+            self.log.append(("remove",name(path)))
+        os.replace,os.unlink = replace,unlink
+        return self
+
+    def __exit__(self, *_):
+        os.replace,os.unlink = self.plain
+
     def _put(self, path, data, flags):
-        name = str(path.relative_to(self.root))
+        self.current = str(path.relative_to(self.root))
         old = b"" if flags&os.O_TRUNC or not path.exists() else path.read_bytes()
-        self.log.append(("data",name,old+bytes(data)))
-        fd = os.open(path,os.O_WRONLY|os.O_CREAT|flags,0o600)
-        try:
-            os.write(fd,data)
-            self.current = name
-            self._flush(fd)
-        finally:
-            os.close(fd)
+        self.log.append(("data",self.current,old+bytes(data)))
+        super()._put(path,data,flags)
 
     def _flush(self, fd):
         self.log.append(("flush",self.current))
 
     def _flush_folder(self, path):
         self.log.append(("folder",str(Path(path).relative_to(self.root))))
-
-    def replace(self, name, data):
-        path = self.root/name
-        self._put(path.with_name(path.name+".new"),data,os.O_TRUNC)
-        self.move(name+".new",name)
-
-    def move(self, old, new):
-        os.replace(self.root/old,self.root/new)
-        self.log.append(("move",old,new))
-        self._flush_folder((self.root/new).parent)
-
-    def remove(self, name):
-        super().remove(name)
-        self.log.append(("remove",name))
 
 
 def after_power_cut(log, lose):
@@ -282,7 +279,8 @@ class PowerCut(Checks):
             station.t = 0.
             station.receiver = Receiver(S.Store(files),profile(),probe=lambda b:None,clock=lambda:station.t,
                                         wall=lambda:NOW+station.t,allow_standins=True)
-            station.run(lambda name:told.append((len(files.log),name)))
+            with files:
+                station.run(lambda name:told.append((len(files.log),name)))
             cuts = 0
             with Kill():
                 for at in range(len(files.log)+1):

@@ -135,6 +135,7 @@ python -m tests.bundle_faults --write
 | Record over 1 MB | `too_large` | 0, v1 | 0, v1 |
 | Weights left out | `missing_file` | 0, v1 | 0, v1 |
 | Weights swapped, manifest unchanged | `file_digest` | 0, v1 | 0, v1 |
+| Scene record changed, manifest unchanged | `file_digest` | 0, v1 | 0, v1 |
 | Unknown key in the manifest | `bad_manifest` | 0, v1 | 0, v1 |
 | Marked as not for simulation | `bad_manifest` | 0, v1 | 0, v1 |
 | Pickle in place of the weights | `bad_weights` | 0, v1 | 0, v1 |

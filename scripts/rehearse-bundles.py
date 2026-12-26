@@ -431,13 +431,11 @@ def rehearse(job, folder):
             link.kill()
             link.start()
             row["transfer_resumed_at"] = link.ask("begin",digest=B.sha256(one),size=len(one))
-            for data in (one,two):
-                sha = link.deliver(data)
-                t = time.perf_counter()
-                link.ask("verify",digest=sha)
-                row["verify_s"] = round(time.perf_counter()-t,3)
-                if data is one:
-                    link.ask("activate",digest=sha,operator="rehearsal")
+            sha = link.deliver(one)
+            t = time.perf_counter()
+            link.ask("verify",digest=sha)
+            row["verify_s"] = round(time.perf_counter()-t,3)
+            link.ask("activate",digest=sha,operator="rehearsal")
             row["refused_offers"] = refused_offers(link,two,name)
             link.deliver(two)
             link.ask("verify",digest=B.sha256(two))

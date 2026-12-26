@@ -286,6 +286,24 @@ class Rules(unittest.TestCase):
         self.assertEqual(w.receiver.frames,[])
         self.assertEqual(refusal(w.receiver.prepare,w.session),"no_fresh_frames")
 
+    def test_frames_from_before_a_gap_do_not_count(self):
+        w = self.ready()
+        w.connect()
+        w.tick()
+        w.tick()
+        w.t += 1
+        w.tick()
+        self.assertEqual(refusal(w.receiver.prepare,w.session),"no_fresh_frames")
+
+    def test_frames_from_before_an_activation_do_not_count(self):
+        w = self.ready()
+        w.connect()
+        for _ in range(3):
+            w.tick()
+        w.install(V2)
+        self.assertEqual(w.receiver.reason,"activated")
+        self.assertEqual(refusal(w.receiver.prepare,w.session),"no_fresh_frames")
+
     def test_an_unknown_stop_button_counts_as_pressed(self):
         w = self.ready()
         w.session = w.receiver.connect()
