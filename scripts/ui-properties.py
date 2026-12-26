@@ -12,7 +12,7 @@ from playwright.async_api import async_playwright, Error
 PAGES={"home":"/","scan":"/?view=train&room=custom","builder":"/?view=builder","objects":"/?view=objects","demo":"/?view=demo","robots":"/?view=robots",
  "discover":"/?view=discover","train":"/?view=train&room=kitchen","so101":"/?view=train&robot=so101","vision":"/?view=vision","crossing":"/?view=crossing","compare":"/?view=workspace"}
 JUNK=["","   ","Pick up the avocado","Move the avocado to the left","Open the cupboard","x"*500,"<img src=x onerror=window.__injected=1>","🥑"*60,"ارفع الكوب","-1","1e309","4294967296","0.5","W"*120,"'\"\\%00&room=studio"]
-QUERIES=["","&room=nowhere","&run=zz","&run="+"f"*24,"&robot=%00","&task="+"%F0%9F%A5%91"*40,"&crowd=up&detour=down","&scan=__proto__","&model=constructor"]
+QUERIES=["","&room=nowhere","&run=zz","&run="+"f"*24,"&robot=%00","&task="+"%F0%9F%A5%91"*40,"&task=put+the+cup+on+the+book,+then+move+it+back","&crowd=up&detour=down","&scan=__proto__","&model=constructor"]
 STORED=['{',"null","[1,null,{}]",'{"widthFraction":1e9,"right":-5,"bottom":null}','[{"id":"'+"a"*24+'","room":"kitchen","task":"'+"W"*400+'","status":"passed","passed":3,"total":3,"at":1}]']
 SIZES=[(1440,900),(1024,700),(834,1112),(390,844),(320,640)]
 
@@ -44,10 +44,15 @@ def fake_run(r,body):
     run={"room":body.get("room","kitchen"),"task":body.get("task",""),"status":status,"frames":frames,"goals":[],
       "progress":{"trial":r.choice([0,4,192]),"budget":192,"stage":"done","best":r.choice([None,.5]),"source":r.choice(["search","policy","reuse"])},
       "revalidation":{"passed":passed,"total":total}}
+    if body.get("controller")=="steps":
+        kind="steps"; end=r.choice(["failed","running"]) if status=="failed" and passed==0 else "verified"
+        run.update(steps=[{"text":"Put the cup on the book","state":"verified","tries":r.choice([0,1,2])},{"text":"Move the "+r.choice(["cup","W"*120])+" back","state":end,"tries":1}],
+          stop={"code":"target_lost","reason":"I lost sight of the object I was moving.","step":2} if end=="failed" else None,progress=dict(run["progress"],trial=2,budget=2))
     if kind: run["kind"]=kind
     if body.get("controller"): run["controller"]=body["controller"]
     if kind=="semantic-lift": run["camera_backdrop"]={"registered_kitchen":r.random()<.5}
     if status=="failed": run["error"]=r.choice(["Every trial missed the target.","The camera stopped. "+"W"*200]); run["failure_code"]=r.choice([None,"held_starts_failed"])
+    if run.get("stop"): run["error"]=run["stop"]["reason"]
     if r.random()<.2: run["commanded_control_steps"]=0
     return run
 
@@ -78,7 +83,9 @@ class Session:
                     return await route.fulfill(json={"id":run[1],**live})
                 return await route.fulfill(json={"id":run[1],**job["end"]})
             if q.method=="POST":
-                body=q.post_data_json if "json" in q.headers.get("content-type","") else {}; now=asyncio.get_event_loop().time()
+                body=q.post_data_json if "json" in q.headers.get("content-type","") else {}
+                if path=="/api/training/discovery/steps": return await route.fulfill(json=r.choice([{"steps":[{"text":"Put the cup on the book","state":"pending","tries":0}]*r.randint(1,4),"message":None,"question":False},{"steps":[],"message":"Which object do you mean? Name it.","question":True}]))
+                now=asyncio.get_event_loop().time()
                 if path=="/api/training/discovery":
                     if s.posts: s.fail("R19 one press starts one run","a second start before the first was answered")
                     s.posts.append(now)

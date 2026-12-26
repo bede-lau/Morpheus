@@ -261,7 +261,7 @@ export default function Discovery(){
             <div className="discover-verdict" data-tone={tone}>
               <h2>{run.status==='refine'&&<span className="dot" data-tone={run.paused?'warn':'live'}/>}{heading}</h2>
               <p>“{run.task}”</p>
-              {run.status!=='refine'&&(several&&!run.revalidation.cases?.length?<p className="hint">Unseen starts come after the steps work here, so none were tried.</p>:<Starts passed={run.revalidation.passed} total={run.revalidation.total}/>)}
+              {run.status!=='refine'&&(several&&!run.revalidation.cases?.length?<p className="hint">No unseen starts were tried. The steps have to work here first.</p>:<Starts passed={run.revalidation.passed} total={run.revalidation.total}/>)}
             </div>
             {run.status==='refine'&&<progress max={run.progress.budget} value={several?run.steps?.filter(x=>x.state==='verified').length:run.progress.trial} aria-label={several?'Steps':policy?'Grasp attempts':'Discovery trials'}/>}
             <p role="status">{several??policy??`${run.progress.trial} / ${run.progress.budget} trials`}
