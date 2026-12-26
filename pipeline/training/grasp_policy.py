@@ -4,12 +4,13 @@ A learned scorer picks the grasp. The controller then watches the scene while it
 the target shifts and lifts each grip a little before trusting it. A grip that is loose there is set back, masked
 and replaced by another. Once the object has left its place, losing it ends the request.
 """
+from dataclasses import replace
 import math
 
 import numpy as np
 
 from . import grasp_model
-from .carry_monitor import in_hand
+from .carry_monitor import hand_color, in_hand
 from .policy_interface import Done, Episode, Look, Setpoint, Stop
 from .policy_perception import clusters, make_target, seen_past, visibility, without_hand
 from .semantic_perception import discover_candidates, point_image
@@ -75,6 +76,7 @@ class GraspPolicy:
         self.aside = False
         self.pending = None
         self.verdict = None
+        self.skin = None
         self._withdraw_for("first",rig.home[2])
 
     def _replan(self):
@@ -234,6 +236,9 @@ class GraspPolicy:
         if self.verdict is not None:
             return self.verdict
         now = seen.commands[-1]
+        if self.skin is None:
+            view = seen.detail or seen
+            self.skin = hand_color(replace(seen,rgb=view.rgb,depth=view.depth,calibration=view.calibration),self.rig,self.target.support)
         if self.pending is not None and seen.detail is not None:
             purpose,self.pending = self.pending,None
             outcome = getattr(self,"_after_"+purpose)(seen,now)
@@ -321,7 +326,7 @@ class GraspPolicy:
     def _between(self, seen):
         """Middle and top of what shows between the fingers, in the tool frame. None when too little shows."""
         view = seen.detail
-        points,_ = in_hand(view.rgb,view.depth,view.calibration,seen.commands,self.target.support,self.rig)
+        points,_ = in_hand(view.rgb,view.depth,view.calibration,seen.commands,self.target.support,self.rig,self.skin)
         return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)))
 
     def _after_open_hand(self, seen, now):

@@ -170,7 +170,8 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
                                        replace(observation,rgb=view.rgb,depth=view.depth,calibration=view.calibration))
                 if stop is not None:
                     break
-            action = policy.act(observation)
+            # Without evidence of the carried object the arm waits one frame. The monitor ends the run on the next.
+            action = current if detail is None and monitor.missing else policy.act(observation)
             if detail is not None:
                 stop = monitor.follow(getattr(policy,"target",target),detail)
                 if stop is not None:

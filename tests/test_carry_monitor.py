@@ -23,15 +23,15 @@ from tests.test_manipulation_policy import Centered, episode
 
 SUPPORT = -.18
 RED,GREEN,GREY,HAND = (200,60,50),(60,190,70),(125,125,125),(69,87,107)
-CAMERA = calibration(4)
+CAMERA = calibration(2)
+_T = np.asarray(CAMERA["T_mount_camera"]).reshape(4,4)
+_V,_U = np.mgrid[0:CAMERA["height"],0:CAMERA["width"]]
+RAYS = np.stack(((_U-CAMERA["cx"])/CAMERA["fx"],(_V-CAMERA["cy"])/CAMERA["fy"],np.ones(_U.shape)),axis=-1)@_T[:3,:3].T
 
 
 def draw(tool, jaw, held=None, others=()):
     """RGB-D picture of a flat surface, the open or closed hand and some boxes, by casting the camera's own rays."""
-    t = np.asarray(CAMERA["T_mount_camera"]).reshape(4,4)
-    v,u = np.mgrid[0:CAMERA["height"],0:CAMERA["width"]]
-    rays = np.stack(((u-CAMERA["cx"])/CAMERA["fx"],(v-CAMERA["cy"])/CAMERA["fy"],np.ones(u.shape)),axis=-1)@t[:3,:3].T
-    depth,rgb = np.full(u.shape,np.inf),np.zeros((*u.shape,3),np.uint8)
+    depth,rgb = np.full(_U.shape,np.inf),np.zeros((*_U.shape,3),np.uint8)
     solids = [((.6,0.,SUPPORT-.02),(.5,.6,.02),GREY)]
     for i,(center,half) in enumerate(G1.boxes):
         center = np.array(center)-(0.,np.sign(center[1])*jaw if i else 0.,0.)
@@ -39,7 +39,7 @@ def draw(tool, jaw, held=None, others=()):
     solids += [(np.add(tool,held[0]),held[1],held[2])] if held else []
     for center,half,color in (*solids,*others):
         with np.errstate(divide="ignore",invalid="ignore"):
-            a,b = (np.subtract(center,half)-t[:3,3])/rays,(np.add(center,half)-t[:3,3])/rays
+            a,b = (np.subtract(center,half)-_T[:3,3])/RAYS,(np.add(center,half)-_T[:3,3])/RAYS
         near,far = np.minimum(a,b).max(axis=-1),np.maximum(a,b).min(axis=-1)
         hit = (near<far)&(near>0)&(near<depth)
         depth[hit],rgb[hit] = near[hit],color
@@ -58,7 +58,7 @@ class Bench:
         self.there = True
         rgb,depth = draw((.3,-.2,.1),0.,others=[*self.others,(self.start,self.block,RED)])
         self.monitor = C.CarryMonitor(G1)
-        grid = lambda c,h: np.stack(np.meshgrid(*[np.linspace(a-b,a+b,12) for a,b in zip(c,h)]),axis=-1).reshape(-1,3)
+        grid = lambda c,h: np.stack(np.meshgrid(*[np.linspace(a-b,a+b,31) for a,b in zip(c,h)]),axis=-1).reshape(-1,3)
         top = lambda c,h: grid(c,h)[np.isclose(grid(c,h)[:,2],c[2]+h[2])]
         clutter = np.concatenate([top(c,h) for c,h,_ in self.others])
         self.monitor.reset(Target(top(self.start,self.block),SUPPORT,tuple(self.start),clutter,np.empty((0,3))),
@@ -90,10 +90,16 @@ class Bench:
         return None
 
 
+def cover(bench):
+    """Something comes between the camera and the hand, away from both."""
+    bench.others.append((bench.tool+.4*(_T[:3,3]-bench.tool),(.07,.07,.07),GREY))
+
+
 EVENTS = dict(
     loss=(lambda b:setattr(b,"there",False),"carry_lost"),
     identity=(lambda b:setattr(b,"color",GREEN),"identity_conflict"),
     slip=(lambda b:setattr(b,"offset",np.array((0.,0.,.035))),"carry_slipping"),
+    cover=(cover,"carry_unseen"),
     neighbour=(lambda b:b.others.clear(),"neighbour_moved"),
 )
 
@@ -128,6 +134,12 @@ class MonitorTests(unittest.TestCase):
                     self.assertIn(code,C.LOST)
                     self.assertTrue(stop.reason.endswith("again."),stop.reason)    # tells a person what to do
 
+    def test_a_clear_loss_stops_on_the_first_frame_that_shows_it(self):
+        bench = Bench()
+        self.assertIsNone(bench.carry(10))
+        bench.there = False
+        self.assertEqual(bench.go(1).code,"carry_lost")
+
     def test_the_first_event_decides_in_every_order(self):
         """Later events cannot hide, replace or undo the first one."""
         for order in permutations(EVENTS,3):
@@ -147,7 +159,8 @@ class MonitorTests(unittest.TestCase):
         bench.there = False
         first = bench.go(4)
         bench.there = True
-        self.assertEqual(bench.go(4),first)
+        self.assertIsNotNone(first)
+        self.assertIs(bench.go(4),first)
 
     def test_a_grip_that_fails_before_the_object_leaves_its_place_is_not_a_carry(self):
         bench = Bench()
@@ -245,6 +258,25 @@ class EpisodeTests(unittest.TestCase):
         self.assertIsNone(run.at)
         run = Watch(pull,"lift",6,hook=stale("place"))
         self.assert_ended(run,{"carry_lost","carry_slipping"})
+
+    def test_the_arm_waits_on_a_frame_without_evidence(self):
+        real,calls,asked = C.in_hand,[0],[]
+
+        def blink(*a, **k):
+            calls[0] += 1
+            points,colors = real(*a,**k)
+            return (points[:0],colors[:0]) if calls[0]==8 else (points,colors)
+
+        class Asked(Centered):
+            def act(self, observation):
+                asked.append(observation.t)
+                return super().act(observation)
+
+        with patch.object(C,"in_hand",blink):
+            result,_ = episode(place="right",policy=Asked(place="right"))
+        self.assertIsNone(result["stop"])
+        self.assertEqual(int((np.diff(asked)>.075).sum()),1)        # one frame was not the policy's to answer
+        self.assertTrue(V.placement_verdict(result,"right",.005)[0])
 
     def test_a_healthy_carry_is_still_verified_at_both_stations(self):
         for station in STATIONS:

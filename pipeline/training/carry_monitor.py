@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from .policy_interface import Stop
-from .policy_perception import seen_past
+from .policy_perception import seen_past, visibility
 from .semantic_perception import point_image
 
 LAG = .7                # frames by which the hand trails its command
@@ -18,11 +18,15 @@ SKIN = .007             # meters around the hand's solids that count as the hand
 SKIN_COLOR = .025       # further out, only pixels of the hand's own color do
 RAISED = .012           # height above the support that belongs to an object and not to the surface
 ARM = .02               # rise of the closed hand that starts a carry
-FEW = 5                 # pixels: fewer than this show nothing
-LEFT = .35              # share of the first in-hand picture that must remain
-SLIDE = .018            # meters an object may shift against the fingers
+LEFT = .30              # share of the first in-hand picture; a loss leaves less than this
+FEW = 12                # matching pixels: fewer than this show nothing
+EMPTY = .65             # share of the uncovered object that the camera may see past before the hand counts as empty
+SLIDE = .03             # meters an object may move against the fingers; completed development carries stay below .025
+CLOSE = .006            # meters between a seen point and the remembered shape that still match
+CLEARER = .12           # how much better a shifted shape must match before it counts as a slide
+SHIFTS = np.arange(-20,21)*.003
 UNSEEN_FRAMES = 2       # frames without evidence before the carry ends
-ALIKE = .35             # overlap of two color palettes that can still be the same object
+ALIKE = .20             # overlap of two color palettes that can still be the same object
 PATCH = .02
 PATCH_GONE = .75
 LOST = {"carry_lost","carry_slipping","carry_unseen","identity_conflict","neighbour_moved"}
@@ -52,6 +56,11 @@ def on_hand(points, jaw, rig, margin):
     return hit
 
 
+def from_tool_frame(points, tool, yaw):
+    c,s = math.cos(yaw),math.sin(yaw)
+    return np.stack((c*points[:,0]-s*points[:,1],s*points[:,0]+c*points[:,1],points[:,2]),axis=1)+np.asarray(tool)
+
+
 def in_hand(rgb, depth, calibration, commands, support, rig, skin=None):
     """Visible points between and around the fingers that are neither hand nor surface: (tool-frame points, colors)."""
     tool,yaw,jaw = hand_pose(commands)
@@ -65,9 +74,24 @@ def in_hand(rgb, depth, calibration, commands, support, rig, skin=None):
     near = (points[:,0]>behind)&(points[:,0]<ahead)&(np.abs(points[:,1])<aside)&(np.abs(points[:,2])<.14)
     own = on_hand(points,jaw,rig,SKIN)
     if skin is not None:
-        own |= on_hand(points,jaw,rig,SKIN_COLOR)&(np.abs(colors-skin).max(axis=1)<14)
+        # The object holds the fingers further apart than they were told, so their outline alone would cover part of it.
+        unlike = np.abs(colors-skin).max(axis=1)
+        own = own&(unlike<40)|on_hand(points,jaw,rig,SKIN_COLOR)&(unlike<14)
     keep = near&~own
     return points[keep],colors[keep]
+
+
+def hand_color(seen, rig, support):
+    """The hand's own color, from a frame that shows it open and away from everything, else None."""
+    if seen.commands[-1].tool[2]<support+.12:
+        return None
+    tool,yaw,jaw = hand_pose(seen.commands)
+    points = in_tool_frame(point_image(seen.depth,seen.calibration)[seen.depth>0],tool,yaw)
+    colors = seen.rgb[seen.depth>0][on_hand(points,jaw,rig,SKIN)].astype(int)
+    if len(colors)<40:
+        return None
+    middle = np.median(colors,axis=0)
+    return middle if np.mean(np.abs(colors-middle).max(axis=1)<14)>.8 else None
 
 
 def palette(colors):
@@ -99,6 +123,57 @@ def colors_of(points, rgb, depth, calibration, margin=.012):
     return rgb[v[ok],u[ok]]
 
 
+def _matches(points, shape):
+    return np.min(np.sum((points[:,None]-shape[None])**2,axis=2),axis=1)<CLOSE**2
+
+
+def _thin(points, count):
+    return points[::max(1,len(points)//count)]
+
+
+class Shape:
+    """The object as it first showed in the hand, and how far it has moved against the fingers since."""
+    def __init__(self, points):
+        self.count,self.points = len(points),points
+        self.low,self.high = points.min(axis=0)-.01,points.max(axis=0)+.01
+        self.offset = np.zeros(3)
+
+    def match(self, points):
+        """(movement in the hand in meters, boolean per point that belongs to the object)."""
+        shape,some = _thin(self.points,400),_thin(points,150)
+        self._settle(some,shape)
+        still = _matches(some-self.offset,shape).mean()
+        if still<.85:                       # a quick slide moves further than settling can follow
+            shares = np.array([_matches(some-self.offset-(0.,0.,z),shape).mean() for z in SHIFTS])
+            best = int(np.argmax(shares-1e-3*np.abs(SHIFTS)))
+            if shares[best]>=still+CLEARER:
+                self.offset = self.offset+(0.,0.,SHIFTS[best])
+                self._settle(some,shape)
+        own = _matches(points-self.offset,shape)
+        if own.mean()>.9:
+            self._grow(points-self.offset,own)
+        return float(np.linalg.norm(self.offset)),own
+
+    def _settle(self, some, shape):
+        """Follow a small movement: the mean step from the remembered shape to the points beside it."""
+        offset = self.offset.copy()
+        for _ in range(4):
+            moved = some-offset
+            apart = np.sum((moved[:,None]-shape[None])**2,axis=2)
+            nearest = np.argmin(apart,axis=1)
+            close = apart[np.arange(len(some)),nearest]<(2*CLOSE)**2
+            if close.sum()<max(FEW,.3*len(some)):
+                return
+            offset = offset+(moved[close]-shape[nearest[close]]).mean(axis=0)
+        self.offset = offset
+
+    def _grow(self, points, own):
+        """Turning past the camera uncovers a little more of the object, never something outside its first outline."""
+        new = points[~own&np.all((points>self.low)&(points<self.high),axis=1)]
+        if len(new) and len(self.points)<4000:
+            self.points = np.concatenate((self.points,new))
+
+
 @dataclass
 class CarryRecord:
     """What the camera showed while something was carried. For reports only: nothing here feeds control."""
@@ -108,7 +183,8 @@ class CarryRecord:
     last_seen_t: float | None = None    # last frame that showed the target in the hand
     last_command_t: float | None = None # frame after which the last command was issued
     stop: dict | None = None            # code, reason, t and the measurements that decided it
-    least_share: float | None = None
+    least_share: float | None = None    # smallest visible part, against the first in-hand picture
+    most_past: float = 0.               # largest share of the uncovered object that the camera saw past
     most_slide_m: float = 0.
     least_alike: float | None = None
     trace: list = field(default_factory=list)   # the last 40 checks
@@ -123,7 +199,10 @@ class CarryMonitor:
         self.record = CarryRecord()
         self.state = "free"         # free, gripped, carrying
         self.skin = None
+        self.missing = 0            # frames in a row without evidence
         self.target = None
+        self.ended = None           # the first stop. Nothing that happens later can lift or replace it
+        self.t = 0.
 
     def reset(self, target, detail):
         """``detail`` is the frame perception's selected surface was taken from."""
@@ -134,12 +213,12 @@ class CarryMonitor:
 
     def follow(self, target, detail):
         """The policy found the target again. It must still look like what perception selected."""
-        if target is self.target:
-            return None
+        if self.ended is not None or target is self.target:
+            return self.ended
         share = alike(self.identity,palette(colors_of(target.points,detail.rgb,detail.depth,detail.calibration)))
         if share<ALIKE:
             return self._stop("identity_conflict","The object at the target's place does not look like the one that was chosen. "
-                              "Check what is there and ask again.",detail.t if hasattr(detail,"t") else self.t,alike=share)
+                              "Check what is there and ask again.",self.t,alike=share)
         self.target,self.support = target,target.support
         self._patches(target.clutter)
         return None
@@ -165,7 +244,8 @@ class CarryMonitor:
 
     def _stop(self, code, reason, t, **measured):
         self.record.stop = dict(code=code,reason=reason,t=t,**{k:None if v is None else round(float(v),4) for k,v in measured.items()})
-        return Stop(reason,code)
+        self.ended = Stop(reason,code)
+        return self.ended
 
     def commanded(self, t):
         self.record.last_command_t = t
@@ -178,6 +258,8 @@ class CarryMonitor:
         """A terminal ``Stop`` or None. Call it for every fresh frame before the policy sees that frame.
 
         ``seen`` is the tracking frame, or the full-resolution one of the same instant when ``wants_detail``."""
+        if self.ended is not None:
+            return self.ended
         now,self.t = seen.commands[-1],seen.t
         closed = now.jaw>.5*self.rig.jaw_max
         if self.state=="free":
@@ -202,16 +284,15 @@ class CarryMonitor:
         return self._check(seen,rise)
 
     def _learn_skin(self, seen):
-        """The hand's own color, from frames that show it open and away from everything."""
-        if self.skin is not None or seen.commands[-1].tool[2]<self.support+.12:
-            return
-        tool,yaw,jaw = hand_pose(seen.commands)
-        points = in_tool_frame(point_image(seen.depth,seen.calibration)[seen.depth>0],tool,yaw)
-        colors = seen.rgb[seen.depth>0][on_hand(points,jaw,self.rig,SKIN)].astype(int)
-        if len(colors)>=40:
-            middle = np.median(colors,axis=0)
-            if np.mean(np.abs(colors-middle).max(axis=1)<14)>.8:
-                self.skin = middle
+        if self.skin is None:
+            self.skin = hand_color(seen,self.rig,self.support)
+
+    def _past(self, seen):
+        """Of the remembered object that nothing covers, the share that the camera now sees past."""
+        tool,yaw,_ = hand_pose(seen.commands)
+        points = from_tool_frame(_thin(self.reference.points,600)+self.reference.offset,tool,yaw)
+        present,gone,_ = visibility(points,seen.depth,seen.calibration,margin=.015)
+        return gone/(present+gone) if present+gone>.05 else 0.
 
     def _check(self, seen, rise):
         record = self.record
@@ -219,32 +300,41 @@ class CarryMonitor:
         if self._neighbour_gone(seen):
             return self._stop("neighbour_moved","Another object moved while the target was carried. Check the surface, then ask again.",seen.t)
         points,colors = in_hand(seen.rgb,seen.depth,seen.calibration,seen.commands,self.support,self.rig,self.skin)
+        slide = 0.
+        if len(points) and self.reference is not None:
+            slide,own = self.reference.match(points)
+            points,colors = points[own],colors[own]
         count = len(points)
-        middle = np.median(points,axis=0) if count else None
-        share = None if self.reference is None else count/self.reference[0]
-        shown = count>=FEW and (share is None or share>=LEFT)
-        slide = 0. if self.reference is None or middle is None else float(np.linalg.norm(middle-self.reference[1]))
+        share = None if self.reference is None else count/self.reference.count
+        # The hand can come to cover the object. Seeing past the place where it should be is what shows a loss.
+        past = 0. if self.reference is None else self._past(seen)
+        gone = past>EMPTY and (share is None or share<LEFT)
+        shown = count>=FEW and not gone
         match = alike(self.identity,palette(colors)) if count>=FEW else None
-        record.trace.append((round(seen.t,3),count,round(slide,4),None if match is None else round(match,3)))
+        record.trace.append((round(float(seen.t),3),count,round(slide,4),None if match is None else round(match,3),round(past,3)))
         del record.trace[:-40]
-        measured = dict(share=share,slide_m=slide,alike=match,rise_m=rise)
+        measured = dict(share=share,past=past,slide_m=slide,alike=match,rise_m=rise)
         if not shown:
             self.missing += 1
-            if self.missing<UNSEEN_FRAMES:
+            if self.missing<UNSEEN_FRAMES and not gone:
                 return None
-            return self._stop("carry_lost","The object left the hand. It may lie somewhere else now. Check the surface, then ask again.",seen.t,**measured)
+            if self.reference is None or past>.5:
+                return self._stop("carry_lost","The object left the hand. It may lie somewhere else now. Check the surface, then ask again.",seen.t,**measured)
+            return self._stop("carry_unseen","The camera could no longer see the object in the hand, so the robot stopped. "
+                              "Clear the view, check the hand, then ask again.",seen.t,**measured)
         self.missing = 0
         if match<ALIKE:
             return self._stop("identity_conflict","What the hand holds does not look like the object that was chosen. "
                               "Check what it picked up before asking again.",seen.t,**measured)
         if self.reference is None:
-            self.reference = count,middle
+            self.reference = Shape(points)
             share = 1.
-        elif rise>ARM and slide>SLIDE:
+        elif rise>ARM and abs(slide)>=SLIDE:
             return self._stop("carry_slipping","The object was sliding out of the fingers, so the robot stopped. Take it from the hand or "
                               "clear the surface below, then ask again.",seen.t,**measured)
         record.last_seen_t = seen.t
         record.least_share = share if record.least_share is None else min(share,record.least_share)
-        record.most_slide_m = max(record.most_slide_m,slide)
+        record.most_past = max(record.most_past,past)
+        record.most_slide_m = max(record.most_slide_m,abs(slide))
         record.least_alike = match if record.least_alike is None else min(match,record.least_alike)
         return None
