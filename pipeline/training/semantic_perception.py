@@ -841,8 +841,11 @@ def select_visible(candidates, query, score, cache, *, confirm, embed=None, refe
                 # confirm the rival before rejecting a wide-context detection.
                 middle = prop.context[-2]
                 if not any(np.array_equal(middle,view) for view in (prop.crop,prop.foreground,prop.context[-1])):
-                    request_score = float(score([middle],query)[0])
-                    rival_score = float(score([middle],rival["prompt"])[0])
+                    scores = np.asarray([score([middle],label) for label in (query,rival["prompt"])],dtype=float)
+                    if scores.shape!=(2,1) or not np.all((0.<=scores)&(scores<=1.)):
+                        raise SelectionError("Invalid intermediate RGB competition scores.",
+                                             **dict(evidence,status="ambiguous"))
+                    request_score,rival_score = scores[:,0].tolist()
                     if rival_score>request_score and rival_score>=STRONG_SCORE:
                         evidence["intermediate_scores"] = dict(request=request_score,rival=rival_score)
                         evidence["branch"] = "pooled-rival-after-"+evidence["branch"]

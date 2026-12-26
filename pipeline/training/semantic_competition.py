@@ -91,14 +91,22 @@ def compare(tight, masked, query, target, model, confirm, *, diagnostics=False, 
                                       key=lambda row:(row["siglip_margin"][1],row["prompt"]),default=None)
     if cross_view:
         ranked = sorted(cross_view_rivals,key=lambda row:-row[0])[:WIDE_RIVAL_LIMIT]
+
+        def masked_detection(prompt):
+            values = np.asarray(confirm([masked],prompt),dtype=float)
+            if values.shape!=(1,) or not 0.<=values[0]<=1.:
+                from .semantic_perception import SelectionError
+                raise SelectionError("Invalid masked rival detection.",status="ambiguous",query=query)
+            return float(values[0])
+
         # A shaded reconstruction loses colour and texture. Keep the depth
         # veto for plausible alternatives, but exclude classes already ruled
         # out by both RGB crops and the independent masked detector.
         relief_rivals = []
         for _,prompt,tight_margin,masked_margin in ranked:
             if target_owl >= .5 and max(tight_margin,masked_margin) <= -2*gap:
-                rival_owl = float(confirm([masked],prompt)[0])
-                if 0. <= rival_owl < semantic_owl.STRONG_SCORE:
+                rival_owl = masked_detection(prompt)
+                if rival_owl < semantic_owl.STRONG_SCORE:
                     continue
             relief_rivals.append(prompt)
         report["relief_rivals"] = relief_rivals
@@ -107,8 +115,8 @@ def compare(tight, masked, query, target, model, confirm, *, diagnostics=False, 
         for _,prompt,tight_margin,masked_margin in ranked:
             if min(tight_margin,masked_margin)<=0. or tight_margin+masked_margin<gap:
                 continue
-            rival_owl = float(confirm([masked],prompt)[0])
-            if semantic_owl.STRONG_SCORE <= rival_owl <= 1.:
+            rival_owl = masked_detection(prompt)
+            if rival_owl >= semantic_owl.STRONG_SCORE:
                 report["pooled_rival"] = dict(prompt=prompt,owl=rival_owl,
                                               siglip_margin=[tight_margin,masked_margin])
                 break

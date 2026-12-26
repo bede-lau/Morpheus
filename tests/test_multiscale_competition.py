@@ -25,6 +25,10 @@ def test_keep_depth_check_unless_rgb_strongly_excludes_rival(monkeypatch,target,
     (.05, .04, False, False),
     (.20, .01, False, False),
     (.20, .04, True, False),
+    (np.nan, .04, False, "invalid"),
+    (1.01, .04, False, "invalid"),
+    (.20, np.inf, False, "invalid"),
+    (.20, -.1, False, "invalid"),
 ])
 def test_detected_rival_requires_third_distinct_scale(monkeypatch,middle_score,masked_owl,shared,refuse):
     model,confirm = models(monkeypatch,"goblet",.15,{"bowl":(1.,1.2,masked_owl)})
@@ -41,7 +45,11 @@ def test_detected_rival_requires_third_distinct_scale(monkeypatch,middle_score,m
     def select():
         return perception.select_visible((candidate,),"goblet",score,{},confirm=confirm,competition=model)
 
-    if refuse:
+    if refuse=="invalid":
+        with pytest.raises(perception.SelectionError,match="Invalid") as rejected:
+            select()
+        assert rejected.value.evidence["status"]=="ambiguous"
+    elif refuse:
         with pytest.raises(perception.SelectionError) as rejected:
             select()
         assert rejected.value.evidence["status"]=="absent"
