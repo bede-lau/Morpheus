@@ -17,4 +17,4 @@ python scripts/discovery-browser.py --url http://127.0.0.1:5174 --room kitchen -
 
 ## Crowd speed check
 
-`scripts/crowd-browser.py` fails now and then on its speed assertion, on the pages from before and after the redesign. It measures real time, so it needs an otherwise idle computer. It has not been repeated on one yet.
+`scripts/crowd-browser.py` fails now and then on its speed assertion, on the pages from before and after the redesign. It measures real time, so it needs an otherwise idle computer. On an idle one (26 December 2026) it passed 12 of 12 runs of the default scene: both robots, both sides, three times each, at 12.9 to 13.7 decisions a second. The other scenes and the interruption modes were not repeated.
