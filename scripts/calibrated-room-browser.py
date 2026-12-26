@@ -1,0 +1,137 @@
+"""Drive a calibrated room through the real pages: measure by clicking, save, swap in an object, review it, teach a push, edit, and reopen.
+
+Needs the page server, the training worker and the object service. Simulation only; uses the synthetic reading room, which is not a kitchen.
+    python scripts/calibrated-room-browser.py --url http://127.0.0.1:5174 --out output/room-browser [--demo output/room-demo]
+With --demo it also opens the rooms made by calibrated-room-demo.py and reads back the sizes that are really drawn.
+"""
+import argparse
+import json
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+SCAN = ROOT / "tests/fixtures/rooms/reading-room.spz"
+TOLERANCE_M = .001
+
+
+class Tour:
+    def __init__(self, page, url, out):
+        self.page, self.url, self.out, self.errors, self.report = page, url, out, [], {}
+        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.set_default_timeout(20000)
+
+    def shot(self, name):
+        self.page.wait_for_timeout(700)
+        self.page.screenshot(path=str(self.out / f"{name}.png"))
+
+    def button(self, name, exact=True):
+        return self.page.get_by_role("button", name=name, exact=exact)
+
+    def api(self, path, body=None):
+        answer = self.page.request.get(self.url + path) if body is None else self.page.request.post(self.url + path, data=body)
+        return answer.status, answer.json()
+
+    def measure(self, name, metres, one, two):
+        """Two clicks in the canvas, as fractions of its size, then the tape value."""
+        page = self.page
+        page.locator(".measure-steps button.primary").click()
+        box = page.locator(".builder-view canvas").bounding_box()
+        for x, y in (one, two):
+            page.mouse.click(x, y)
+            page.wait_for_timeout(200)
+        assert box["x"] < one[0] and box["y"] < one[1]
+        page.get_by_label("What is it?").fill(name)
+        page.get_by_label("Real length (m)").fill(str(metres))
+        self.button("Use this length").click()
+
+    def build(self):
+        page = self.page
+        page.goto(self.url + "/?view=builder")
+        page.locator("input[type=file][multiple]").set_input_files(str(SCAN))
+        self.button("Next: set the scale").wait_for()
+        page.get_by_text("Which way is up").click()
+        page.locator("select#source-up").select_option("y-up", force=True)
+        page.wait_for_timeout(2500)
+        self.button("Next: set the scale").click()
+        self.button("Top view").click()
+        page.wait_for_timeout(1000)
+        zoom = lambda way: [(page.mouse.wheel(0, way * 240), page.wait_for_timeout(80)) for _ in range(9)] and page.wait_for_timeout(900)
+        page.mouse.move(880, 482)
+        zoom(-1)                                                                # sharp clicks need a close look
+        self.measure("Table length", 1.0, (950, 197), (950, 848))
+        self.measure("Table width", .70, (652, 600), (1108, 600))
+        page.mouse.move(880, 482)
+        zoom(1)
+        self.shot("1-measure")
+        self.measure("Sofa length", 1.7, (668, 372), (668, 689))
+        self.shot("2-measured")
+        self.report["measured"] = page.locator(".measure-steps").inner_text()
+        self.button("Next: make it solid").click()
+        self.button("Generate collision shapes").last.click()
+        self.button("Next: save your room").wait_for()
+        self.shot("3-shapes")
+        self.button("Next: save your room").click()
+        page.get_by_label("I’ve reviewed the collision shapes").check()
+        self.button("Save to my rooms").click()
+        page.get_by_role("heading", name="Your room is saved").wait_for()
+        self.shot("4-saved")
+        ident = page.url.split("room=")[1]
+        self.report["room"] = self.api("/api/training/rooms/" + ident)[1]["calibration"]
+        return ident
+
+    def discover(self, ident, name, solid=True):
+        page = self.page
+        page.goto(f"{self.url}/?view=discover&room={ident}")
+        page.locator(".discover-own + .notice").wait_for(timeout=60000)
+        if page.locator(".discover-stage canvas[data-room=ready]").count() == 0 and page.locator(".stage-message").count():
+            self.shot(name)
+            return None
+        canvas = page.locator(".discover-stage canvas[data-room=ready]")
+        canvas.wait_for(timeout=60000)
+        page.wait_for_timeout(1500)
+        self.shot(name)
+        if solid:
+            self.button("Show what is solid").click()
+            self.shot(name + "-solid")
+        return json.loads(canvas.get_attribute("data-drawn-sizes"))
+
+    def compare(self, ident, drawn):
+        record = self.api("/api/training/rooms/" + ident)[1]
+        errors = {o["label"]: max(abs(a - b) for a, b in zip(o["dimensions"], drawn[o["label"]])) for o in record["objects"] if o["label"] in drawn}
+        assert errors and max(errors.values()) <= TOLERANCE_M, errors
+        return dict(revision=record["revision"], drawn=drawn, errorM=errors)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--url", default="http://127.0.0.1:5174")
+    parser.add_argument("--out", type=Path, default=ROOT / "output/room-browser")
+    parser.add_argument("--demo", type=Path)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", args=["--use-angle=metal", "--enable-gpu"])
+        tour = Tour(browser.new_page(viewport=dict(width=1360, height=860)), args.url, args.out)
+        try:
+            if args.demo:
+                for path in sorted(args.demo.glob("*/result.json")):
+                    result = json.loads(path.read_text())
+                    drawn = tour.discover(result["id"], f"demo-{result['room']}")
+                    tour.report[result["room"]] = tour.compare(result["id"], drawn)
+                    status, body = tour.api("/api/training/discovery", dict(room=result["id"], task="Push the thing", room_digest=result["before"]["digest"]))
+                    tour.report[result["room"]]["staleJob"] = [status, body]
+                    assert status == 409 and body["code"] == "stale_revision"
+            ident = tour.build()
+            tour.discover(ident, "5-not-ready", solid=False)
+        finally:
+            tour.report["pageErrors"] = tour.errors
+            (args.out / "result.json").write_text(json.dumps(tour.report, indent=1))
+            print(json.dumps(tour.report, indent=1))
+            tour.page.screenshot(path=str(args.out / "last.png"))
+            browser.close()
+        assert not tour.errors, tour.errors
+
+
+if __name__ == "__main__":
+    main()

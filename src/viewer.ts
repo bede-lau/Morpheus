@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SplatMesh, SparkRenderer, SplatFileType } from '@sparkjsdev/spark';
 import { createSplatCrop, createSplatCutaway, roomCropBounds, suggestedCutawayHeight } from './cutaway';
 import { computeBounds, estimateFloorZ, roomFootprintBounds, transformPoints } from './geometry';
+import { visibleSurface } from './splat-pick';
 import type { Collider, SceneInfo, Vec3 } from './types';
 
 type Hooks = {onSelect:(id:string|null)=>void;onChange:(id:string,p:Vec3,s:Vec3,q:[number,number,number,number])=>void;onMeasure:(distance:number,scanPoints:[Vec3,Vec3])=>void;onStatus:(text:string)=>void};
@@ -86,7 +87,7 @@ export class RoomViewer {
     if(aligned.length){const bounds=computeBounds(aligned,.008);if(this.info){this.info.bounds=bounds.size;this.info.floorZ=bounds.min[2]}this.cutaway?.setHeight(suggestedCutawayHeight(bounds.min[2],bounds.max[2]));this.cropFloor=bounds.min[2];this.updateCrop();}
     this.clearMeasure();this.home();
   }
-  setScale(value:number){if(!Number.isFinite(value)||value<=0)throw new Error('Scale must be positive.');const ratio=value/this.scale;this.scale=value;this.sourceRoot.scale.setScalar(value);this.sourceRoot.position.copy(this.offset).multiplyScalar(value);this.points=transformPoints(this.basePoints,value);if(this.cutaway)this.cutaway.setHeight(this.cutaway.height*ratio);this.cropFloor*=ratio;this.updateCrop();this.clearMeasure();this.home()}
+  setScale(value:number){if(!Number.isFinite(value)||value<=0)throw new Error('Scale must be positive.');const ratio=value/this.scale;this.scale=value;this.sourceRoot.scale.setScalar(value);this.sourceRoot.position.copy(this.offset).multiplyScalar(value);this.points=transformPoints(this.basePoints,value);if(this.cutaway)this.cutaway.setHeight(this.cutaway.height*ratio);this.cropFloor*=ratio;this.updateCrop();this.clearMeasure();this.camera.position.multiplyScalar(ratio);this.orbit.target.multiplyScalar(ratio);this.orbit.update()}
   /** Display-only crop box around the room footprint: reference-mesh samples, or 2nd–98th percentile splat samples without a mesh. */
   private cropBounds(){const b=roomFootprintBounds(this.points,this.mesh?.008:.02);return roomCropBounds(b,this.cropFloor)}
   private updateCrop(){if(this.crop&&this.points.length){const b=this.cropBounds();this.crop.setBounds(b.min,b.max)}}
@@ -96,7 +97,12 @@ export class RoomViewer {
   /** Raw scan to a level room with the floor at zero, still in scan units. */
   getBase(){const {matrix}=this.getTransform();return matrix.map((v,i)=>i%4===3?v:v/this.scale)}
   getGeometryPoints(useMesh:boolean){return useMesh&&this.mesh?this.points:this.splat?this.sampleSplat(this.splat):this.points}
-  visibleSplatHit(ray:THREE.Raycaster){return this.splat?ray.intersectObject(this.splat,false).find(hit=>!this.cutaway?.enabled||hit.point.z<=this.cutaway.height):undefined}
+  visibleSplatHit(ray:THREE.Raycaster):{point:THREE.Vector3}|undefined{
+    const splat=this.splat;if(!splat)return;splat.updateMatrixWorld(true);
+    const local=ray.ray.clone().applyMatrix4(splat.matrixWorld.clone().invert()),cut=this.cutaway?.enabled?this.cutaway.height:Infinity,world=new THREE.Vector3();
+    const point=visibleSurface(visit=>splat.forEachSplat(visit),local,centre=>world.copy(centre).applyMatrix4(splat.matrixWorld).z<=cut);
+    return point?{point:point.applyMatrix4(splat.matrixWorld)}:undefined;
+  }
   interior(){if(!this.info||!this.splat)return;this.sourceRoot.updateMatrixWorld(true);const position=new THREE.Vector3(0,0,0).applyMatrix4(this.sourceRoot.matrixWorld),target=new THREE.Vector3(-1,0,1.5).applyMatrix4(this.sourceRoot.matrixWorld);this.camera.position.copy(position);this.orbit.target.copy(target);this.orbit.update()}
   home(){let center:Vec3,size:Vec3;if(this.points.length){const b=computeBounds(this.points,.008);center=b.center;size=b.size}else if(this.boxes.size){this.colliderRoot.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(this.colliderRoot);center=b.getCenter(new THREE.Vector3()).toArray() as Vec3;size=b.getSize(new THREE.Vector3()).toArray() as Vec3}else return;
     // Frame the trimmed room, not the loose splats around it.
@@ -116,7 +122,7 @@ export class RoomViewer {
   private onClick=(e:PointerEvent)=>{
     if(Math.hypot(e.clientX-this.down.x,e.clientY-this.down.y)>5||this.transform.dragging||this.transform.axis)return;
     const rect=this.renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),this.camera);
-    if(this.measuring){let hits=this.mesh?ray.intersectObject(this.mesh,true):this.splat?ray.intersectObject(this.splat,false):[];const hit=hits.find(h=>!this.cutaway?.enabled||h.point.z<=this.cutaway.height+.03);if(!hit)return;if(this.measurePoints.length===2)this.clearMeasure();this.measurePoints.push(hit.point.clone());const dot=new THREE.Mesh(new THREE.SphereGeometry(.045),new THREE.MeshBasicMaterial({color:0xe5a33c,depthTest:false}));dot.position.copy(hit.point);dot.renderOrder=100;this.measureRoot.add(dot);if(this.measurePoints.length===2){const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.measurePoints),new THREE.LineBasicMaterial({color:0xe5a33c,depthTest:false}));line.renderOrder=100;this.measureRoot.add(line);this.hooks.onMeasure(this.measurePoints[0].distanceTo(this.measurePoints[1]),this.measurePoints.map(p=>this.sourceRoot.worldToLocal(p.clone()).toArray()) as [Vec3,Vec3]);}return;}
+    if(this.measuring){const hit=this.mesh?ray.intersectObject(this.mesh,true).find(h=>!this.cutaway?.enabled||h.point.z<=this.cutaway.height+.03):this.visibleSplatHit(ray);if(!hit)return;if(this.measurePoints.length===2)this.clearMeasure();this.measurePoints.push(hit.point.clone());const dot=new THREE.Mesh(new THREE.SphereGeometry(.02),new THREE.MeshBasicMaterial({color:0xe5a33c,depthTest:false}));dot.position.copy(hit.point);dot.renderOrder=100;this.measureRoot.add(dot);if(this.measurePoints.length===2){const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.measurePoints),new THREE.LineBasicMaterial({color:0xe5a33c,depthTest:false}));line.renderOrder=100;this.measureRoot.add(line);this.hooks.onMeasure(this.measurePoints[0].distanceTo(this.measurePoints[1]),this.measurePoints.map(p=>this.sourceRoot.worldToLocal(p.clone()).toArray()) as [Vec3,Vec3]);}return;}
     if(!this.showColliders)return;const hit=ray.intersectObjects([...this.boxes.values()],false)[0];this.hooks.onSelect(hit?hit.object.userData.id:null);
   }
   private clearSource(){this.transform.detach();this.cutaway?.dispose();this.cutaway=null;this.crop?.dispose();this.crop=null;if(this.splat){this.splat.dispose();this.splat=null}if(this.mesh)this.mesh.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});this.sourceRoot.clear();this.sourceRoot.position.set(0,0,0);this.sourceRoot.scale.setScalar(1);this.sourceRoot.quaternion.identity();this.mesh=null;this.points=new Float32Array();this.basePoints=new Float32Array();this.clearMeasure()}

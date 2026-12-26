@@ -33,7 +33,7 @@ export function MeasureSteps({ references, check, scale, points, measuring, onMe
         {d ? <span>{bad ? null : <Check size={14} aria-hidden="true"/>}{d.metres.toFixed(3)} m{i === 2 ? ' · check' : ''}{references.length >= 2 && ` · ${bad ? 'off by' : 'within'} ${Math.max(1, Math.round(Math.abs(offBy(d, scale)) * 1000))} mm`}</span>
           : i === next && <span>{slot.hint}</span>}
         {!d && i === next && (measuring ? <div className="stack measure-form">
-          <p role="status">{points ? 'Now type its real length.' : 'Click the two ends in the scan.'}</p>
+          <p role="status">{points ? 'Now type its real length.' : 'Zoom in, then click just inside its two ends.'}</p>
           {points && <div className="pair"><label className="field">What is it?<input value={name} maxLength={60} placeholder={i === 1 ? 'Door height' : 'Counter length'} onChange={e => setName(e.target.value)}/></label>
             <label className="field">Real length (m)<input type="number" inputMode="decimal" min=".2" max="100" step=".001" value={metres} onChange={e => setMetres(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') use(); }}/></label></div>}
           {points && metres !== '' && !long && <small>Use a length between 0.2 and 100 m.</small>}

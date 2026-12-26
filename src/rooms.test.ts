@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { allowedCheck, allowedFit, estimatedWords, fitDistances, fixPlace, hiddenBox, isRoomId, offBy, rescaled, type Distance, type RoomObject } from './rooms';
+import { allowedCheck, allowedFit, estimatedWords, fitDistances, fixPlace, hiddenBox, isRoomId, measuredWell, offBy, rescaled, type Distance, type RoomObject } from './rooms';
 
 for (const name of ['galley', 'reading-room']) test(`the browser finds the scale of the ${name} within half a percent and its check passes`, () => {
   const room = JSON.parse(readFileSync(`tests/fixtures/rooms/${name}.json`, 'utf8'));
@@ -9,6 +9,8 @@ for (const name of ['galley', 'reading-room']) test(`the browser finds the scale
   assert.ok(Math.abs(scale / room.truth.metresPerUnit - 1) < .005, String(scale));
   for (const r of room.calibration.references as Distance[]) assert.ok(Math.abs(offBy(r, scale)) < allowedFit(r.metres));
   assert.ok(Math.abs(offBy(room.calibration.check, scale)) < allowedCheck(room.calibration.check.metres));
+  assert.ok(measuredWell(room.calibration.references, room.calibration.check, scale));
+  assert.ok(!measuredWell(room.calibration.references, null, scale) && !measuredWell(room.calibration.references, { ...room.calibration.check, metres: room.calibration.check.metres * 1.05 }, scale));
 });
 test('no distance gives no scale, and a precise tape counts for more', () => {
   assert.equal(fitDistances([]), null);

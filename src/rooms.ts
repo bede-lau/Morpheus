@@ -50,6 +50,10 @@ export const offBy = (d: Distance, scale: number) => scale * length(d) - d.metre
 export const allowedFit = (metres: number) => Math.max(.02, .015 * metres);
 export const allowedCheck = (metres: number) => Math.max(.015, .01 * metres);
 
+/** Two lengths that agree and a third that confirms them. The worker decides again when the room is saved. */
+export const measuredWell = (references: Distance[], check: Distance | null, scale: number) => references.length >= 2 && !!check
+  && references.every(r => Math.abs(offBy(r, scale)) <= allowedFit(r.metres)) && Math.abs(offBy(check, scale)) <= allowedCheck(check.metres);
+
 const words: Record<string, string> = { massKg: 'weight', inertia: 'balance', friction: 'grip', shape: 'solid shape', dimensions: 'size' };
 /** The fields of an object nobody measured, in plain words. */
 export const estimatedWords = (o: Pick<RoomObject, 'estimates'>) => o.estimates.map(e => words[e] ?? e);

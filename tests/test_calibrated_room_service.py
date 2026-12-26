@@ -152,7 +152,7 @@ def solved(monkeypatch, *, during=lambda: None):
 
     monkeypatch.setattr(discovery, "discover", discover)
     monkeypatch.setattr(discovery, "revalidate", lambda *a, **k: dict(success=True, passed=3, total=3, as_is=3, replanned=0))
-    monkeypatch.setattr(discovery, "replay", lambda *a, **k: dict(success=True, frames=[{}], metrics={}, perception={}))
+    monkeypatch.setattr(discovery, "replay", lambda *a, **k: dict(success=True, frames=[{}], metrics={}, perception=dict(blind=False)))
     return calls
 
 

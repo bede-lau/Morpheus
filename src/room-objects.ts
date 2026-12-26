@@ -29,6 +29,11 @@ export function objectNode(item: Solid, onReady: () => void = () => {}, onMissin
   else plain();
   return { node, dispose() { gone = true; node.removeFromParent(); free(node); } };
 }
+/** Size of what is really drawn, in the object's own axes. Read back for acceptance checks, never assumed. */
+export function drawnSize(node: THREE.Object3D): number[] {
+  const copy = new THREE.Group(); for (const child of node.children) copy.add(child.clone());
+  copy.updateMatrixWorld(true); return new THREE.Box3().setFromObject(copy, true).getSize(new THREE.Vector3()).toArray();
+}
 export function free(root: THREE.Object3D) {
   root.traverse(o => { if (!(o instanceof THREE.Mesh)) return; o.geometry.dispose();
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) { for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose(); m.dispose(); } });

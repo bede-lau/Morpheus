@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SparkRenderer, SplatEdit, SplatEditRgbaBlendMode, SplatEditSdf, SplatEditSdfType, SplatFileType, SplatMesh } from '@sparkjsdev/spark';
 import { createSplatCutaway } from './cutaway';
-import { objectNode, solidMesh } from './room-objects';
+import { drawnSize, objectNode, solidMesh } from './room-objects';
 import { scanUrl } from './rooms';
 import type { MeasuredObject, MeasuredProp, OwnRoomScene } from './discovery-player';
 
@@ -25,11 +25,14 @@ export function ownRoomLayer(scene: THREE.Scene, view: THREE.WebGLRenderer, data
   const walls = data.statics.map(([, position, quaternion, dimensions]) => { const mesh = solidMesh({ dimensions, shape: 'box', rgba: [] }, glass); place(mesh, position, quaternion); shapes.add(mesh); return mesh; });
   scene.add(shapes);
   const nodes = new Map<string, ReturnType<typeof objectNode> & { shell: THREE.Mesh }>();
+  const sizes: Record<string, number[]> = {};
+  // Measured from the drawn triangles, for scripts/calibrated-room-browser.py.
+  const note = (id: string) => { const n = nodes.get(id); if (n?.node.children.length) { sizes[id] = drawnSize(n.node); view.domElement.dataset.drawnSizes = JSON.stringify(sizes); } };
   function show(id: string, item: MeasuredObject, position: readonly number[], quaternion: readonly number[]) {
     let entry = nodes.get(id);
     if (!entry) {
-      const node = objectNode({ assetId: item.asset, dimensions: item.dimensions, shape: item.shape, rgba: item.rgba }, () => { if (!disposed) invalidate(); }, () => { if (!disposed) fail('An object model could not load, so its plain shape is shown.'); });
-      const shell = solidMesh(item, glass); entry = Object.assign(node, { shell }); nodes.set(id, entry); scene.add(node.node, shell);
+      const node = objectNode({ assetId: item.asset, dimensions: item.dimensions, shape: item.shape, rgba: item.rgba }, () => { if (!disposed) { note(id); invalidate(); } }, () => { if (!disposed) fail('An object model could not load, so its plain shape is shown.'); });
+      const shell = solidMesh(item, glass); entry = Object.assign(node, { shell }); nodes.set(id, entry); scene.add(node.node, shell); note(id);
     }
     entry.node.visible = true; place(entry.node, position, quaternion); place(entry.shell, position, quaternion); entry.shell.scale.fromArray(item.dimensions).multiplyScalar(1.004); entry.shell.visible = solid;
   }
