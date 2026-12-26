@@ -290,3 +290,9 @@ def test_a_room_with_nothing_to_handle_is_not_ready(galley):
     with pytest.raises(ValueError, match="nothing in this room"):
         store.ready_cell(record["id"], empty["digest"])
     assert public_room(record["id"], store)["scene"] is None
+
+
+def test_a_second_room_from_the_same_scan_gets_its_own_name(galley):
+    store, record = galley
+    again, third = store.create(draft("galley")), store.create(draft("galley"))
+    assert [again["name"], third["name"]] == [record["name"] + " 2", record["name"] + " 3"]

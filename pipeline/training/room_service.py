@@ -145,6 +145,11 @@ class RoomStore:
         scan = self.scan(source.get("sha256"))
         if scan is None:
             raise ValueError("Upload the scan before saving its room.")
+        if isinstance(data.get("name"), str):               # two rooms from one file must be told apart
+            name, taken, n = data["name"].strip(), {r["name"] for r in self.list()}, 1
+            while data["name"] in taken:
+                n += 1
+                data = dict(data, name=f"{name[:76]} {n}")
         record = rooms.create(data, scan=scan)
         record = dict(record, id="room-" + secrets.token_hex(6), revision=1, parentDigest=None)
         return self._save(record, None)

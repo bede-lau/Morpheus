@@ -148,6 +148,18 @@ class Tour:
         assert status == 409 and body["code"] == "stale_revision", (status, body)
         return dict(before=before, after=after, staleJob=[status, body])
 
+    def reopen(self, ident):
+        """The Room builder shows the same measurements and shapes it saved."""
+        record, page = self.api("/api/training/rooms/" + ident)[1], self.page
+        page.goto(f"{self.url}/?view=builder&room={ident}")
+        page.get_by_text(f"{len(record['environment']['colliders'])} shapes").first.wait_for()
+        page.get_by_role("button", name="Scale").first.click()
+        shown = page.locator(".measure-steps").inner_text()
+        self.shot("13-reopened")
+        for length in (*record["calibration"]["references"], record["calibration"]["check"]):
+            assert length["name"] in shown and f"{length['metres']:.3f} m" in shown, shown
+        return shown
+
     def compare(self, ident, drawn):
         record = self.api("/api/training/rooms/" + ident)[1]
         errors = {o["label"]: max(abs(a - b) for a, b in zip(o["dimensions"], drawn[o["label"]])) for o in record["objects"] if o["label"] in drawn}
@@ -183,6 +195,7 @@ def main():
             tour.report["verdict"] = tour.teach()
             tour.report["edit"] = tour.edit(ident, 1, .11)
             tour.report["own room after"] = tour.compare(ident, tour.discover(ident, "12-edited"))
+            tour.report["reopened"] = tour.reopen(ident)
         finally:
             tour.report["pageErrors"] = tour.errors
             (args.out / "result.json").write_text(json.dumps(tour.report, indent=1))

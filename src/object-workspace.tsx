@@ -107,7 +107,7 @@ export default function ObjectWorkspace(){
     :step===1?(selection?<><small>{busy==='preview'?'Loading the model…':'Choose a model above to try it in the room.'}</small><button onClick={pick} disabled={!!busy}>Pick again</button></>:<button className="primary big" disabled={!ready} onClick={pick}><MousePointerClick size={17}/>Select object in scan</button>)
     :step===2?<button className="primary big" onClick={apply} disabled={!!busy||!preview}>Replace selected splats</button>
     :roomId?<>{edited||!check?.ready?<button className="primary big" disabled={!!busy||!edited} onClick={()=>void saveRoom()}>{busy==='save'?'Saving…':'Save changes'}</button>
-       :<a className="button primary big" href={`/?view=discover&room=${roomId}`}>Teach a skill in this room</a>}{!edited&&!check?.ready&&<small>{!room?'Opening your room…':!check?'Checking the room…':!mine.length?'Swap in at least one object first.':'Nothing to save yet. Fix what is listed above.'}</small>}</>
+       :<a className="btn primary big" href={`/?view=discover&room=${roomId}`}>Teach a skill in this room</a>}{!edited&&!check?.ready&&<small>{!room?'Opening your room…':!check?'Checking the room…':!mine.length?'Swap in at least one object first.':'Nothing to save yet. Fix what is listed above.'}</small>}</>
     :<><button className="primary big" disabled={!!busy||!ready||!replacements.length&&!sceneRevision} onClick={saveScene}>{busy==='save'?'Saving…':'Save to simulation workspace'}</button>{!replacements.length&&!sceneRevision&&<small>Replace at least one object first.</small>}</>}
    </div>
   </aside>
