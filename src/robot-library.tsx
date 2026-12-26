@@ -60,10 +60,13 @@ export default function RobotLibrary(){
   useEffect(()=>{stage.current?.pose(pose);},[pose]);
   useEffect(()=>{
     if(!playing || model.id!=='so101') return;
-    const start=performance.now()-frame.current*trace.dt*1000;
+    const firstFrame=frame.current;
+    let start:number|undefined;
     let raf=0;
     const advance=(now:number)=>{
-      const i=Math.min(trace.frames.length-1,Math.floor((now-start)/(trace.dt*1000)));
+      // The first frame timestamp can precede the click that started playback.
+      start ??= now;
+      const i=Math.min(trace.frames.length-1,firstFrame+Math.floor((now-start)/(trace.dt*1000)));
       if(i!==frame.current){
         frame.current=i;
         setPose(Object.fromEntries(trace.names.map((name,k)=>[name,trace.frames[i][k]])));
