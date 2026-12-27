@@ -147,6 +147,13 @@ def run(args):
     return dict(row,version=_version(root),seconds=round(time.time()-began,1))
 
 
+def _by_room(rows):
+    """Completed per measured room and per object asked for: the first one the request names."""
+    asked = [(f"{r['room']}, {min((w for w in ('mug','cup','book') if w in (r.get('text') or '')),key=(r.get('text') or '').find,default='nothing possible')}",r)
+             for r in rows if r.get("room")]
+    return {k:f"{sum(r['completed'] for n,r in asked if n==k)}/{n}" for k,n in sorted(Counter(k for k,_ in asked).items())}
+
+
 def table(rows):
     return dict(requests=len(rows),completed=sum(r["completed"] for r in rows),
                 stopped_after_motion=sum(bool(r["moved"]) and not r["completed"] for r in rows),
@@ -156,6 +163,7 @@ def table(rows):
                 robot_done_but_check_failed=[r["seed"] for r in rows if r["thought_done"]],
                 by_action={a:f"{sum(r['completed'] for r in rows if r['action']==a)}/{n}" for a,n in Counter(r["action"] for r in rows).items()},
                 by_object={o:f"{sum(r['completed'] for r in rows if r.get('object')==o)}/{n}" for o,n in Counter(r.get("object") for r in rows).items() if o},
+                by_room=_by_room(rows),
                 codes=dict(Counter(str(r["code"]) for r in rows if not r["completed"]).most_common()))
 
 
