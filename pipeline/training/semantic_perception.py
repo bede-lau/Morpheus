@@ -108,6 +108,11 @@ def proposal_components(parts, points, scale, eye):
     eligible = [i for i,(l,t,r,d) in enumerate(boxes)
                 if sizes[i]<=450*scale**2 and r-l<=50*scale and d-t<=55*scale]
     roots = list(range(len(parts)))
+    # The nearer side of a curved object can lie between two samples. It is
+    # not a third surface hiding a gap between them.
+    labels = np.full(points.shape[:2],-1,dtype=np.int32)
+    for i,(ys,xs) in enumerate(parts):
+        labels[ys,xs] = i
 
     def root(i):
         while roots[i]!=i:
@@ -147,7 +152,9 @@ def proposal_components(parts, points, scale, eye):
             # Require an observed foreground occluder, not an empty gap.
             delta = np.linalg.norm(center-eye,axis=1)
             expected = np.minimum(np.linalg.norm(first-eye,axis=1),np.linalg.norm(last-eye,axis=1))
-            if np.any((np.linalg.norm(first-last,axis=1)<.046) & (delta>.10) & (delta+.018<expected)):
+            blocker = np.array([root(i) for i in roots]+[-1])[labels[mid[:,0],mid[:,1]]]
+            interrupted = (blocker!=a) & (blocker!=b) & (delta>.10) & (delta+.018<expected)
+            if np.any((np.linalg.norm(first-last,axis=1)<.046) & interrupted):
                 boxes[a],sizes[a],roots[b] = union,sizes[a]+sizes[b],a
     buckets = {}
     for i,part in enumerate(parts):

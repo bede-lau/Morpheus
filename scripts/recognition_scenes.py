@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 os.environ.setdefault("OMP_NUM_THREADS","1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
@@ -160,6 +161,19 @@ def capture(job, scale=4):
     return frame.rgb,frame.depth,shown,camera,truth
 
 
+def save_cache(path, **arrays):
+    """Parallel renderers may finish the same scene. Never expose their partial files to readers."""
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as stream:
+        part = Path(stream.name)
+        try:
+            np.savez_compressed(stream,**arrays)
+            stream.close()
+            part.replace(path)
+        finally:
+            part.unlink(missing_ok=True)
+
+
 def frame(job, scale=4):
     """``scale`` 4 is the first look (640x480), 8 a closer one (1280x960)."""
     fields = {k:job.get(k) for k in ("seed","layout","categories","wide","station","duplicate")}
@@ -168,10 +182,7 @@ def frame(job, scale=4):
     path = WORK/"frames"/(hashlib.sha256(json.dumps(fields,sort_keys=True).encode()).hexdigest()[:16]+".npz")
     if not path.exists():
         rgb,depth,shown,camera,truth = capture(job,scale)
-        path.parent.mkdir(parents=True,exist_ok=True)
-        part = path.with_suffix(".part.npz")
-        np.savez_compressed(part,rgb=rgb,depth=depth,shown=shown,camera=json.dumps(camera),truth=json.dumps(truth))
-        part.replace(path)
+        save_cache(path,rgb=rgb,depth=depth,shown=shown,camera=json.dumps(camera),truth=json.dumps(truth))
     with np.load(path,allow_pickle=False) as saved:
         return (saved["rgb"],saved["depth"],saved["shown"],json.loads(str(saved["camera"])),json.loads(str(saved["truth"])))
 
