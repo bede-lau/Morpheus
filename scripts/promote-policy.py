@@ -83,6 +83,10 @@ def main():
         print(P.prompt(registry.brief()))
     elif args.step=="propose":
         training,why = suggest(registry.brief())
+        try:
+            R.compatible(registry.weights(),args.robot,adapt=True)
+        except P.Refused as exc:
+            training,why = dict(training,start=None),f"{why}. Trained from nothing: {exc}"
         show(registry.propose(args.name,round=args.round,target=args.target,training={**training,**args.training},why=args.why or why))
     elif args.step=="train":
         show(R.train(registry,args.name,split_file=args.split.resolve(),workers=args.workers))

@@ -388,25 +388,29 @@ def _files(paths):
 
 def revisions(robot="g1"):
     """Digests of everything besides the weights that changes what an episode means."""
-    from . import grasp_model, robots
+    from . import grasp_model, grasp_model_v1, robots
     code = [p for p in HERE.glob("*.py") if not p.name.startswith(("promotion","train_grasp"))]
-    look = "".join(getsource(f) for f in (grasp_model.frame,grasp_model._maps,grasp_model.features,grasp_model.network))
+    look = "".join(getsource(f) for f in (grasp_model.frame,grasp_model._maps,grasp_model._grip,grasp_model.features,grasp_model.network,
+                                              grasp_model_v1.features,grasp_model_v1.network))
     # This file builds the hidden scenes and grades them, so it belongs to the scenes.
     return dict(code=_files(code),rig=sha256(repr(robots.get(robot).rig).encode()).hexdigest(),
                 scenes=_files([HERE/"semantic_scene.py",HERE/"vision_assets.json",HERE/"promotion_run.py"]),
                 features=sha256(look.encode()).hexdigest())
 
 
-def compatible(file, robot="g1"):
-    """Whether these weights fit the current hand and inputs. Saved weights are only reused when they do."""
-    from . import grasp_model, robots
+def compatible(file, robot="g1", *, adapt=False):
+    """Whether these weights fit the current hand and inputs. Saved weights are only reused when they do.
+
+    Both scorers can be run. To ``adapt`` weights they must be of the kind that the trainer makes now."""
+    from . import grasp_model, grasp_model_v1, robots
     try:
         import torch
         rig = robots.get(robot).rig
         saved = torch.load(file,map_location="cpu",weights_only=True)
-        wanted = {k:v.shape for k,v in grasp_model.network().state_dict().items()}
-        if saved.get("version")!=grasp_model.VERSION:
+        kind = {m.VERSION:m for m in ((grasp_model,) if adapt else (grasp_model,grasp_model_v1))}.get(saved.get("version"))
+        if kind is None:
             raise ValueError("another model version")
+        wanted = {k:v.shape for k,v in kind.network().state_dict().items()}
         if not math.isclose(saved.get("unit",1.),grasp_model.unit(rig),abs_tol=1e-6) or saved.get("rig",rig.name)!=rig.name:
             raise ValueError("another hand")
         for state in saved["members"]:
@@ -493,7 +497,7 @@ def train(registry, name, *, split_file, workers=1):
     folder = registry.job(name)
     settings = json.loads((folder/"job.json").read_text())
     if settings["training"]["start"]:
-        compatible(folder/"start.pt",registry.robot)
+        compatible(folder/"start.pt",registry.robot,adapt=True)
     ran = promotion.isolated([sys.executable,"-m","pipeline.training.promotion_train",str(folder),str(workers)],folder,
                              hide=(registry.root,split_file),seconds=settings["training"]["seconds"])
     compatible(folder/"weights.pt",registry.robot)

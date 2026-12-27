@@ -302,3 +302,49 @@ def test_what_creeps_out_of_a_finished_hand_is_not_a_loss_but_is_counted(monkeyp
     row,_ = R.episode(c,"unused")
     P.check_result(dict(row,side="candidate"))
     assert row["fell_after"] and row["object_lost"] is False and row["verified"] and row["unsafe"]==[]
+
+
+def first_scorer(path):
+    import torch
+    from pipeline.training import grasp_model_v1
+    torch.manual_seed(3)
+    torch.save(dict(version=1,members=[grasp_model_v1.network().state_dict()]),path)
+    return path
+
+
+def test_both_scorers_run_but_only_the_new_kind_can_be_trained_further(tmp_path):
+    from pipeline.training import grasp_model
+    from pipeline.training.policy_rig import G1
+    old,new = first_scorer(tmp_path/"old.pt"),saved(tmp_path/"new.pt")
+    assert [grasp_model.load(f,rig=G1).version for f in (old,new)]==[1,2]
+    R.compatible(old)
+    R.compatible(new)
+    R.compatible(new,adapt=True)
+    with pytest.raises(P.Refused) as caught:
+        R.compatible(old,adapt=True)
+    assert caught.value.code=="incompatible_start"
+
+
+def test_each_scorer_is_offered_the_grasps_it_learned_from(tmp_path, monkeypatch):
+    import numpy as np
+    from pipeline.training import grasp_model, grasp_model_v1, grasp_policy
+    from pipeline.training.policy_interface import Target
+    from pipeline.training.policy_rig import G1
+    asked = []
+    for module in (grasp_model,grasp_model_v1):
+        monkeypatch.setattr(module,"candidates",lambda *a,m=module: asked.append(m.VERSION) or np.empty((0,4)))
+    for file in (first_scorer(tmp_path/"old.pt"),saved(tmp_path/"new.pt")):
+        policy = grasp_policy.GraspPolicy(grasp_model.load(file,rig=G1))
+        policy.rig,policy.target = G1,Target(np.zeros((30,3)),0.,(0,0,0),np.empty((0,3)),np.empty((0,3)))
+        assert policy._replan().code=="no_grasp"
+    assert asked==[1,2]
+
+
+def test_the_first_scorer_stays_in_use_where_it_is_installed(tmp_path, monkeypatch):
+    from pipeline.training import grasp_model
+    monkeypatch.delenv("MORPHEUS_GRASP_MODEL",raising=False)
+    monkeypatch.setattr(grasp_model,"ROOT",tmp_path)
+    assert grasp_model.path().name=="grasp-v2.pt"
+    (tmp_path/"grasp-v2.pt").touch()
+    (tmp_path/"grasp-v1.pt").touch()
+    assert grasp_model.path().name=="grasp-v1.pt"

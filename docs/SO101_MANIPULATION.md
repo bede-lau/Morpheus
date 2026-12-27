@@ -115,6 +115,25 @@ budget, so the useful part is the arm's own practice.
 - **A flaw in this pilot split.** "Bottle" was also meant to be missing in 4 scenes that hold a water bottle. In all 4 such requests per robot,
   recognition chose the water bottle. The verifier rejected any lift as the wrong identity. The held-out split has no such pair.
 
+## Save, then replay in a fresh process
+
+`scripts/replay-robots.py` lifts once, tries three unseen starts, saves only at 3/3, then a new Python process loads the file and runs three
+other starts. **Each robot has one verified 3/3 replay.** These scenes were picked because they had already passed or
+nearly passed, so they show that saving and replaying work, not how often. Every attempt:
+
+| Robot | Scene | Request | Unseen starts | Fresh-process replay |
+|---|---|---|---|---|
+| SO-101 | 62500003, pantry | fish | 3/3, saved | **3/3** |
+| SO-101 | 62500002, tabletop | fish | 2/3 (`no_grasp`) | not saved |
+| G1 | 12, pantry | avocado | 3/3, saved | **3/3** |
+| G1 | 62500009, pantry | fish | 2/3 (`slip`) | not saved |
+| G1 | 62500009, pantry | water bottle | 2/3 (`absent`) | not saved |
+| G1 | 62500005, pantry | water bottle | 2/3 (`absent`) | not saved |
+| G1 | 62500008, tabletop | fish | 1/3 (two `slip`) | not saved |
+
+The scenes hold fish, water bottle and sponge, except seed 12 (avocado, cup, apple) and 62500005 (apple, water bottle, lemon). No replay
+on the tabletop layout has been saved yet, on either robot.
+
 ## Failure cases
 
 | Seed | Request | Robot | What happened |

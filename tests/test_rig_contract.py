@@ -123,8 +123,9 @@ class RigContract:
 
         robot = train_grasp.ROBOTS[self.name]()
         self.assertIs(robot.rig,self.robot.rig)
-        labels = np.concatenate([train_grasp.examples(seed,robot)[2] for seed in (62100000,62100001)])
-        self.assertEqual(set(labels.tolist()),{True,False})
+        scenes = [train_grasp.examples(seed,robot) for seed in range(62100000,62100005)]
+        held = np.concatenate([s[2][:,1] for s in scenes if s is not None])
+        self.assertEqual(set(held.tolist()),{True,False})
 
     def test_it_starts_clear_of_objects_with_all_of_them_in_view(self):
         from pipeline.training.semantic_perception import discover_candidates

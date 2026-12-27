@@ -305,6 +305,29 @@ reported a success. It now issues none. The workshop went from 560 to none.
 - The scorer fits this parallel jaw. Unchanged, it lifted 71% on the SO-101. Trained on that arm's own grasps, 89%.
 - Everything here is simulation. Nothing has run on a real robot.
 
+## Retraining the grasp scorer (issue 30)
+
+A second scorer was trained on more varied shapes, friction, mass and pushes, with the same number of simulated grasps as the
+first (304,218). It ties with the first one, so it is not shown to be better. Both ran once on the same 104 fresh scenes,
+seeds 61200000 to 61200103, with the correct target given:
+
+| | First scorer | Second scorer | Gained, lost | Exact McNemar |
+|---|---|---|---|---|
+| Lifts | 97 | 96 | 4, 5 | p = 1.0 |
+| Lifts that also pass three of three unseen starts | 87 | 89 | 9, 7 | p = .80 |
+| Episodes that disturbed a neighbour | 0 of 395 | 0 of 392 | | |
+
+The rule for going on to the held-out scenes was committed before training (`check` in `scripts/grasp-split.json`). It asks for
+at least as many lifts, so the second scorer fails it by one. The held-out scenes were not run. The seven objects wider
+than 100 mm went from 4 lifts to 1. Fish went from 6 to 8 and avocado from 7 to 8.
+
+These numbers were measured on the old friction settings, so do not compare them with results from after that fix.
+
+Both scorers can be loaded. The weights file says which one it is, and each one is offered the kind of grasps it learned from.
+The first scorer, `grasp-v1.pt`, stays in use where it is installed. A newer one replaces it only by passing the gate in
+[policy promotion](POLICY_PROMOTION.md). Only the second kind can be trained further, because the two networks differ.
+The other results on this page belong to the first scorer.
+
 ## Reproduce
 
 Weights, datasets and run files stay under `.morpheus`, outside Git.
