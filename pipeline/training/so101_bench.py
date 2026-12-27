@@ -189,6 +189,7 @@ class So101Bench:
     """What ``ManipulationBench`` offers the runner and the trainer, for the arm."""
     def __init__(self, variation):
         self.variation = variation
+        self.materials = {}         # only a measured room has surfaces of its own to report
         self.place = STATIONS[variation.get("station","kitchen")]
         self.model = m = build(variation)
         self.dt = float(m.opt.timestep)

@@ -61,23 +61,19 @@ class Asked:
 
 
 @pytest.fixture
-def scene(monkeypatch):
-    """Two objects in view. The test gives the name match of the first one."""
-    from tests.test_recognition_ranking import Model
-    from types import SimpleNamespace
-    thing = SimpleNamespace(grasp_cloud=(np.zeros((400, 3)), 0.), foreground=np.zeros((4, 4, 3), np.uint8), crop=None)
-    monkeypatch.setattr(ranking, "views", lambda *a: (None, None))
+def scene():
+    """Two objects in view and a closer picture. The test gives the name match of the first one."""
+    from tests import test_recognition_ranking as recognition
 
     def ask(match, album):
-        model = Model("jar", [match, {"book": 8.}])
-        monkeypatch.setattr(ranking, "_embed", lambda *a: np.array(model.vectors))
-        model.describe = lambda *a: model.request
-        return ranking.select([thing, thing], "jar", None, None, None, model, album=album)
+        rgb, depth, found = recognition.scene(2)
+        model = recognition.Model("jar", [match, {"book": 8.}])
+        return ranking.select(found, "jar", rgb, depth, recognition.CAMERA, model, closer=recognition.finer(rgb, depth), album=album)
     return ask
 
 
 def test_a_picture_counts_only_when_the_name_is_unsure_and_the_evidence_says_so(scene):
-    sure, unsure, other = {"request": 9.}, {"request": 5., "soda can": 5.4}, {"request": 0., "soda can": 8.}
+    sure, unsure, other = {"request": 9.}, {"request": 5., "soda can": 6.}, {"request": 0., "soda can": 8.}
     album = Asked((.95, .5))
     picked, evidence = scene(sure, album)
     assert picked is not None and evidence["matched_by"] == "name" and not album.asked
