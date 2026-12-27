@@ -73,7 +73,8 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
     ET.SubElement(root, "option", timestep=str(timestep), integrator="implicitfast",
                   iterations=str(iterations), gravity="0 0 -9.81", cone="elliptic", impratio="10")
     default = ET.SubElement(root, "default")
-    ET.SubElement(default, "geom", condim="4", friction=_vec((.9*friction_scale,.008,.001)),
+    # condim 6 turns on the rolling friction (third value, metres). Without it a knocked round object never slows down.
+    ET.SubElement(default, "geom", condim="6", friction=_vec((.9*friction_scale,.008,.001)),
                   solref=".008 1")
     world, actuators = ET.SubElement(root, "worldbody"), ET.SubElement(root, "actuator")
     ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
