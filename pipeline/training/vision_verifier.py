@@ -7,6 +7,7 @@ import zlib
 import numpy as np
 
 from . import discovery_backdrop
+from .policy_interface import InvalidObservation
 from .sensor_integrity import integrity_reason
 from .vision_camera import HeadCamera, accumulate_backdrop, calibration, merge_backdrops
 from .semantic_request import identity_parts
@@ -49,10 +50,17 @@ def preview_images(frame):
 
 class CameraRun:
     def __init__(self, model, labels, phase, hook, *, scene, publish=False, tracker=None, visuals=(),
-                 recognition_sensor=None, initial_recognition=None):
-        self.sensor = HeadCamera(model,kitchen=scene in ("kitchen","manipulation"),
-                                 manipulating=scene=="manipulation",visuals=visuals)
-        self.calibration = dict(calibration(),work_volume=WORK_VOLUMES[scene])
+                 recognition_sensor=None, initial_recognition=None, pose=None, backdrop=True, room=None):
+        self.sensor = HeadCamera(model,kitchen=backdrop and scene in ("kitchen","manipulation"),
+                                 manipulating=scene=="manipulation",visuals=visuals,pose=pose)
+        # A calibrated scan brings its own backdrop, object colours and reach.
+        scan_room = room if hasattr(room,"work_volume") else None
+        if scan_room is not None:
+            self.sensor = HeadCamera(model,visuals=(*visuals,*scan_room.visuals(model)),pose=pose,scan=scan_room.scan,
+                                     manipulating=scene=="manipulation",work_volume=scan_room.work_volume)
+        self.calibration = dict(calibration(pose=pose),work_volume=WORK_VOLUMES[scene] if scan_room is None else scan_room.work_volume)
+        if scan_room is not None:
+            self.calibration["palette"] = scan_room.palette
         self.tracker = Tracker(labels,self.calibration) if tracker is None else tracker(self.calibration)
         self.recognition_sensor = recognition_sensor
         self.initial_recognition = initial_recognition
@@ -75,6 +83,8 @@ class CameraRun:
         self.stop_on_depth_loss = False
         self.require_registered_kitchen = False
         self.scan_failure = None
+        self.guard = None           # called with each raw source frame before its pixels are cleaned
+        self.frame_time = None
 
     def require(self, label):
         if label is not None and label!=self.required and self.tracker.estimates[label].state=="unseen":
@@ -102,6 +112,9 @@ class CameraRun:
         frame = actual if self.hook is None else self.hook(actual)
         if frame is None:
             frame = replace(actual,rgb=np.zeros_like(actual.rgb),depth=np.zeros_like(actual.depth))
+        if self.guard is not None:
+            self.guard(frame,actual)
+        self.frame_time = frame.t
         if (frame.rgb.shape != actual.rgb.shape or frame.rgb.dtype != np.uint8
                 or frame.depth.shape != actual.depth.shape or frame.depth.dtype != np.float32):
             raise ValueError("Frame hook must preserve calibrated array shapes and dtypes")
@@ -112,13 +125,41 @@ class CameraRun:
         depth.setflags(write=False)
         return rgb,depth
 
+    def _guarded_pixels(self,frame,actual,commands):
+        try:
+            return self._policy_pixels(frame)
+        except InvalidObservation as exc:
+            self._reject(str(exc),actual,commands,exc)
+
+    def _look_closer(self, data, actual, commands, step):
+        """A finer picture from the same place, for a request the first one did not settle. Returns a camera fault or None."""
+        sensor = self.recognition_sensor.closer()
+        # Every trial of a search starts from the identical scene, so its first closer picture is taken once.
+        frame = sensor.first_frame if step==0 and self.initial_recognition is not None else None
+        if frame is None:
+            frame = sensor.capture(data,step=step,phase=self.phase)
+            if step==0:
+                sensor.first_frame = frame
+        if self.require_registered_kitchen:
+            self._require_backdrop(frame.backdrop,actual,commands)
+        rgb,depth = self._guarded_pixels(frame,actual,commands)
+        if not np.any(depth):
+            return None         # the refusal from the first picture stands
+        camera = dict(sensor.calibration,work_volume=self.calibration["work_volume"],pixel_scale=sensor.pixel_scale)
+        reason = integrity_reason(rgb,depth,camera)
+        if reason is None:
+            self.tracker.look_closer(rgb,depth,camera)
+        return reason
+
     def capture(self, data, commands, step):
         actual = self.sensor.capture(data,step=step,phase=self.phase)
         if self.policy_audit is not None:
             self.policy_audit["tracking_frames"] += 1
         if self.require_registered_kitchen:
             self._require_backdrop(actual.backdrop,actual,commands)
-        rgb,depth = self._policy_pixels(actual)
+        rgb,depth = self._guarded_pixels(actual,actual,commands)
+        if self.guard is not None:
+            actual = replace(actual,t=float(self.frame_time))
         if self.policy_audit is not None and self.index==0:
             self.policy_audit["initial_image_sha256"] = self._image_digest(rgb,depth)
         # The detail sensor identifies semantic lifts, not palette-based discovery.
@@ -132,7 +173,7 @@ class CameraRun:
                 self._recognition_backdrop = accumulate_backdrop(self._recognition_backdrop,detail.backdrop)
             if self.require_registered_kitchen:
                 self._require_backdrop(detail.backdrop,actual,commands)
-            detail_rgb,detail_depth = self._policy_pixels(detail)
+            detail_rgb,detail_depth = self._guarded_pixels(detail,actual,commands)
             if self.policy_audit is not None:
                 self.policy_audit.setdefault("recognition_image_sha256",self._image_digest(detail_rgb,detail_depth))
             if np.any(detail_depth):
@@ -141,6 +182,8 @@ class CameraRun:
                 reason = integrity_reason(detail_rgb,detail_depth,camera)
                 if reason is None:
                     self.tracker.recognize(detail_rgb,detail_depth,actual.t,camera)
+                    if getattr(self.tracker,"looking_again",False):
+                        reason = self._look_closer(data,actual,commands,step)
             else:
                 rgb,depth = np.zeros_like(rgb),np.zeros_like(depth)
                 rgb.setflags(write=False)
@@ -188,7 +231,7 @@ class CameraRun:
         self._reject(self.scan_failure.get("reason") or "Registered kitchen camera backdrop was not verified.",
                      actual,commands)
 
-    def _reject(self, reason, actual, commands):
+    def _reject(self, reason, actual, commands, error=None):
         self.blind = reason
         source = actual if actual is not None else self.current
         if source is not None:
@@ -201,7 +244,7 @@ class CameraRun:
                 self.index += 1
                 if self.publish:
                     self.store(actual,estimates)
-        raise Blind(reason)
+        raise Blind(reason) if error is None else error
 
     @staticmethod
     def _image_digest(rgb,depth):
@@ -235,7 +278,8 @@ class CameraRun:
 
     def payload(self):
         backdrop = self.backdrop_provenance()
-        return dict(observation=dict(mode="camera",camera=calibration(),backdrop=backdrop),camera_backdrop=backdrop,
+        view = {k:v for k,v in self.calibration.items() if k not in ("work_volume","palette")}
+        return dict(observation=dict(mode="camera",camera=view,backdrop=backdrop),camera_backdrop=backdrop,
                     camera=dict(frames=self.frames,stride=self.stride,stored=len(self.frames)),
                     perception=dict(blind=self.blind is not None,blind_reason=self.blind,
                                     max_coast_frames=MAX_COAST,first_seen_s=self.tracker.first_seen),

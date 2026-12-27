@@ -17,6 +17,7 @@ WORK_VOLUMES = {
     "kitchen": ((.15,-.65,-.25),(1.25,.65,.50)),
     "workshop": ((.15,-.65,-.20),(1.35,.65,.50)),
     "studio": ((.15,-.65,-.50),(1.25,.65,.50)),
+    "so101": ((.075,-.42,-.16),(.52,.42,.065)),     # the arm's base frame, from just before its block, below its hand at rest
     "manipulation": ((.13,-.55,-.25),(1.05,.55,.52)),
 }
 
@@ -32,7 +33,7 @@ class Estimate:
 
 
 def visible_points(rgb, depth, calibration, label):
-    color = np.asarray(PALETTE[label]).reshape(-1, 3)
+    color = np.asarray(calibration.get("palette",PALETTE)[label]).reshape(-1, 3)
     mask = np.zeros(depth.shape, bool)
     for c in color:
         mask |= np.all(rgb == c, axis=2)

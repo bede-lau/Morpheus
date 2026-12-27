@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Pause, Play, RotateCcw } from 'lucide-react';
-import { Brand } from './brand';
+import { Eye, EyeOff, LoaderCircle, Pause, Play, RotateCcw } from 'lucide-react';
+import { Shell } from './ui/shell';
 import { ReuiSelect } from './reui-dropdown';
 import { createCamera, type CameraState } from './crossing-camera';
 import type { KitchenMap } from './training-kitchen';
-import './training.css';
 import './crossing.css';
 
 type Command = 'block' | 'clear' | 'cross' | 'reverse';
@@ -62,7 +61,7 @@ function RouteTrace({decision,trail}:{decision:Decision;trail:string[]}) {
     aria-label="Camera estimates of the robot path, obstacles and their predicted positions">
     <path d="M60 16V186" stroke="#ffffff66" strokeDasharray="3 5"/>
     <rect x="54" y="12" width="12" height="6" fill="#ff56d6" rx="2"/>
-    <polyline points={trail.join(' ')} fill="none" stroke="#98efc5" strokeWidth="3" strokeLinejoin="round"/>
+    <polyline points={trail.join(' ')} fill="none" stroke="#cfdcf5" strokeWidth="3" strokeLinejoin="round"/>
     {decision.cartOffset!=null && decision.forecast!=null && decision.crossing!=null && <>
       <rect x={x(decision.cartOffset)-10} y={cartY-7} width="20" height="14" fill="#ff7043" rx="3"/>
       <rect x={x(decision.forecast)-10} y={cartY-7} width="20" height="14" fill="none"
@@ -73,11 +72,11 @@ function RouteTrace({decision,trail}:{decision:Decision;trail:string[]}) {
       return <g key={t.id} opacity={t.missed ? .55 : 1}>
         <ellipse cx={x(t.x+t.vx*forecastSeconds)} cy={y(t.y+t.vy*forecastSeconds)} rx={radius+2} ry={radius+2}
           stroke={trackColor(t.id)} strokeDasharray="3 2" strokeWidth="1.6" fill="none"/>
-        <circle cx={x(t.x)} cy={y(t.y)} r={radius} fill={trackColor(t.id)} stroke="#102820"/>
-        <text x={x(t.x)} y={y(t.y)+4} fontSize="12" fontWeight="700" textAnchor="middle" fill="#102820">{t.id}</text>
+        <circle cx={x(t.x)} cy={y(t.y)} r={radius} fill={trackColor(t.id)} stroke="#181c28"/>
+        <text x={x(t.x)} y={y(t.y)+4} fontSize="12" fontWeight="700" textAnchor="middle" fill="#181c28">{t.id}</text>
       </g>;
     })}
-    {robotVisible && <circle cx={x(decision.offset!)} cy={y(decision.goal!)} r="6" fill="#98efc5" stroke="#103428" strokeWidth="2"/>}
+    {robotVisible && <circle cx={x(decision.offset!)} cy={y(decision.goal!)} r="6" fill="#cfdcf5" stroke="#fff" strokeWidth="2"/>}
     <text x="60" y="197" textAnchor="middle" fontSize="10" fill="white">Camera path</text>
   </svg>;
 }
@@ -113,8 +112,8 @@ function CameraBoxes({tracks}:{tracks:Track[]}) {
 }
 
 function TrackList({tracks,side,covered,semantic}:{tracks:Track[];side?:Side|null;covered:boolean;semantic?:Decision['semantic']}) {
-  return <section className="crowd-list" aria-label="Camera tracks" id="crossing-tracks">
-    <div className="crowd-summary"><strong>Camera tracks</strong>
+  return <section className="crowd-list section" aria-label="Camera tracks" id="crossing-tracks">
+    <div className="between"><h2>Camera tracks</h2>
       <span>Passing side <b id="crossing-side">{covered?'—':side??'—'}</b></span>
     </div>
     {covered || !tracks.length ? <p className="hint">{covered?'Tracking paused while the camera is covered.':'No active tracks in view.'}</p>:
@@ -156,7 +155,6 @@ export default function Crossing() {
   const host=useRef<HTMLDivElement>(null);
   const loop=useRef<{play:()=>void; pause:()=>void; cover:(value:boolean)=>void; command:(c:Command)=>void}|undefined>(undefined);
   useEffect(()=>{
-    document.title=title+' · Morpheus';
     const controller=new AbortController();
     const {signal}=controller;
     let camera:ReturnType<typeof createCamera> | undefined;
@@ -281,99 +279,91 @@ export default function Crossing() {
     (crowd?'Press Start to track each obstacle from the robot’s camera.':detour?'The cart starts on the '+detour+'. Press Start to follow its movement.':'Start to watch the cart move into the aisle.'):
     paused?'Resume to continue from this view.':covered?'The controller receives blank frames. Uncover the camera to resume sensing.':
     decision?.reason || 'Waiting for the first camera reading.');
-  return <main className={crowd?'train crossing crowd':'train crossing'}>
-    <header><a href="/" aria-label="Morpheus home"><Brand/></a>
-      <a href="/?view=train&room=kitchen"><ArrowLeft size={16}/>Kitchen training</a></header>
-    <div className="cross-layout">
-      <section className="cross-intro">
-        <h1>{title}</h1>
-        <p>Walk toward the <span className="cross-target">magenta marker</span>. {crowd?
-          'The robot looks for people, tracks nearby obstacles and waits for room to pass.':detour?
-          'The robot predicts where the cart will move and looks for room to pass. It waits if the gap is too narrow.':
-          'The robot uses color and depth to yield to the cart and continue when the aisle clears.'}</p>
-        <nav className="cross-modes" aria-label="Navigation mode">
-          {crowd&&<a href={'/?view=crossing&robot='+robot+'&scenario='+scenario+'&crowd='+(crowd==='right'?'left':'right')}>
-            Mirror the scene →
-          </a>}
-          <a href={'/?view=crossing&robot='+robot+(detour?'':'&detour=right')}>{detour?'Try yielding instead':'Try predictive detours'} →</a>
-          {detour&&<a href={'/?view=crossing&robot='+robot+'&detour='+(detour==='right'?'left':'right')}>
-            Start cart on the {detour==='right'?'left':'right'} →
-          </a>}
-        </nav>
+  const mode=crowd?'crowd':detour?'detour':'wait';
+  const link=(extra:string)=>'/?view=crossing&robot='+robot+extra;
+  return <Shell section="teach" page="crossing" title={title} className="crossing" next={{label:'compare robots',href:'/?view=workspace'}}>
+    <div className="studio three">
+      <section className="panel" aria-label="Set up the walk">
+        <div className="panel-body">
+          <div className="panel-head"><h1>Avoid obstacles</h1>
+            <p>The robot walks to the <span className="cross-target">magenta marker</span> using only its own camera.</p></div>
+          <nav className="cross-modes" aria-label="Navigation mode">
+            {([['crowd','Moving obstacles','People and objects cross its path','&crowd=right'],['detour','Predictive detours','Goes around a rolling cart','&detour=right'],['wait','Camera navigation','Waits until a cart has passed','']] as const).map(([id,name,text,extra])=>
+              <a key={id} href={link(extra)} aria-current={mode===id?'page':undefined}><strong>{name}</strong><small>{text}</small></a>)}
+          </nav>
+          {crowd&&<div className="field"><label htmlFor="crossing-scenario">Scene</label>
+            <ReuiSelect id="crossing-scenario" disabled={live||loading} value={scenario}
+              onChange={e=>{setSession({auto:false});setScenario(e.target.value);}}>
+              <option value="case">Walker and suitcase</option>
+              <option value="basket">Walker and rolling basket</option>
+              <option value="tower">Walker and tall cabinet</option>
+              <option value="plant">Walker and potted plant</option>
+              <option value="pair">Two people</option>
+            </ReuiSelect></div>}
+          <div className="field"><label htmlFor="crossing-robot">Robot</label>
+            <ReuiSelect id="crossing-robot" disabled={live||loading} value={robot}
+              onChange={e=>{setSession({auto:false});setRobot(e.target.value);}}>
+              <option value="g1">Unitree G1</option><option value="go2">Unitree Go2</option>
+            </ReuiSelect></div>
+          {crowd&&<a href={link('&scenario='+scenario+'&crowd='+(crowd==='right'?'left':'right'))}>Mirror the scene</a>}
+          {detour&&<a href={link('&detour='+(detour==='right'?'left':'right'))}>Start the cart on the {detour==='right'?'left':'right'}</a>}
+          <div className="section ruled"><h3>{crowd?'Change the crossing':detour?'Control the cart':'Test a crossing'}</h3>
+            <p className="hint">{active?'Try to catch the robot out while it walks.':'These work once the robot is walking.'}</p>
+            <div className="cross-actions">
+              {(detour||crowd?detourActions:crossingActions).map(c=><button id={'crossing-'+c} key={c} disabled={!active}
+                onClick={()=>loop.current?.command(c)}>{commands[c]}</button>)}
+              <button id="crossing-cover" disabled={!active} onClick={()=>loop.current?.cover(!covered)}>
+                {covered?<Eye size={16}/>:<EyeOff size={16}/>}{covered?'Uncover camera':'Cover camera'}
+              </button>
+            </div></div>
+        </div>
+        <div className="panel-foot"><div className="row">
+          {live?<button id="crossing-pause" className="primary big grow" onClick={()=>paused?loop.current?.play():loop.current?.pause()}>
+            {paused?<Play size={16}/>:<Pause size={16}/>}{paused?'Resume':'Pause'}
+          </button>:status==='idle'||loading?<button id="crossing-start" className="primary big grow" disabled={loading} onClick={()=>loop.current?.play()}>
+            <Play size={16}/>{loading?'Opening the camera…':'Start'}</button>:null}
+          {status!=='idle'&&!loading&&<button id="crossing-restart" className={live?'big':'primary big grow'}
+            onClick={()=>setSession({auto:true})}><RotateCcw size={16}/>Restart</button>}
+        </div></div>
       </section>
-      <section className="cross-feed" aria-label="Robot camera">
-        <div id="crossing-view">
+      <section className="feed-main" aria-label="Robot camera">
+        <div className="stage"><div className="feed" id="crossing-view">
           <div ref={host} className="cross-canvas"/>
           {crowd&&active&&!covered&&decision?.mode!=='stopped'&&<CameraBoxes tracks={decision?.tracks??[]}/>}
           {(detour||crowd)&&decision&&!covered&&<RouteTrace decision={decision} trail={trail.current}/>}
           {(covered||loading||status==='error')&&<div className="cross-mask">
-            {covered&&<EyeOff size={28}/>}{loading?'Opening first-person view…':heading}
+            {covered&&<EyeOff size={28}/>}{loading&&<LoaderCircle className="spin" size={26}/>}{loading?'Opening the robot’s camera…':heading}
           </div>}
-          <div className="cross-overlay">
-            <span>Unitree {robot==='g1'?'G1':'Go2'} · First person</span>
-            <span id="crossing-fps">{active&&fps>0?fps.toFixed(1)+' fps':active?'Live':heading}</span>
-          </div>
-        </div>
-        <div id="crossing-status" role="status" data-mode={decision?.mode} data-status={status}>
+          <div className="stage-top"><span className="tape">Simulation</span>
+            <span className="float cross-who">What the {robot==='g1'?'G1':'Go2'} sees</span>
+            <span id="crossing-fps" className="float push" hidden={!active}>{fps>0?fps.toFixed(1)+' fps':'Live'}</span></div>
+        </div></div>
+        <div className="feed-state"><div id="crossing-status" role="status" data-mode={decision?.mode} data-status={status}>
           <strong>{heading}</strong><span>{reason}</span>
-        </div>
-        {crowd&&<TrackList tracks={decision?.tracks??[]} side={decision?.side} covered={covered} semantic={decision?.semantic}/>}
-        {detour&&<dl className="cross-forecast" aria-label="Predicted cart position relative to the marker">
-          <div><dt>Cart in 0.6 s</dt><dd id="crossing-forecast">{covered?'—':directed(decision?.forecast,'m')}</dd></div>
-          <div><dt>Passing side</dt><dd id="crossing-side">{covered?'—':decision?.side??'—'}</dd></div>
-        </dl>}
+        </div></div>
       </section>
-      <section className="cross-controls" aria-label="Simulation controls">
-        {crowd&&<>
-          <label htmlFor="crossing-scenario">Scene</label>
-          <ReuiSelect id="crossing-scenario" disabled={live||loading} value={scenario}
-            onChange={e=>{setSession({auto:false});setScenario(e.target.value);}}>
-            <option value="case">Walker and suitcase</option>
-            <option value="basket">Walker and rolling basket</option>
-            <option value="tower">Walker and tall cabinet</option>
-            <option value="plant">Walker and potted plant</option>
-            <option value="pair">Two people</option>
-          </ReuiSelect>
-        </>}
-        <label htmlFor="crossing-robot">Robot</label>
-        <div className="cross-row">
-          <ReuiSelect id="crossing-robot" disabled={live||loading} value={robot}
-            onChange={e=>{setSession({auto:false});setRobot(e.target.value);}}>
-            <option value="g1">Unitree G1</option><option value="go2">Unitree Go2</option>
-          </ReuiSelect>
-          {live?<button id="crossing-pause" className="primary" onClick={()=>paused?loop.current?.play():loop.current?.pause()}>
-            {paused?<Play size={16}/>:<Pause size={16}/>}{paused?'Resume':'Pause'}
-          </button>:status==='idle'||loading?<button id="crossing-start" className="primary" disabled={loading} onClick={()=>loop.current?.play()}>
-            <Play size={16}/>Start</button>:null}
-          {status!=='idle'&&!loading&&<button id="crossing-restart" className={live?'':'primary'}
-            onClick={()=>setSession({auto:true})}><RotateCcw size={16}/>Restart</button>}
-        </div>
-        <div className="cross-tests">
-          <h2>{crowd?'Change the crossing':detour?'Control the cart':'Test a crossing'}</h2>
-          <div className={detour||crowd?'cross-actions detour-actions':'cross-actions'}>
-            {(detour||crowd?detourActions:crossingActions).map(c=><button id={'crossing-'+c} key={c} disabled={!active}
-              onClick={()=>loop.current?.command(c)}>{commands[c]}</button>)}
-            <button id="crossing-cover" disabled={!active} onClick={()=>loop.current?.cover(!covered)}>
-              {covered?<Eye size={16}/>:<EyeOff size={16}/>}{covered?'Uncover camera':'Cover camera'}
-            </button>
-          </div>
-        </div>
-        <dl className="cross-data" aria-label="Camera estimates and motion commands">
-          {detour&&<>
+      <section className="panel" aria-label="What the camera measured">
+        <div className="panel-body">
+          {crowd&&<TrackList tracks={decision?.tracks??[]} side={decision?.side} covered={covered} semantic={decision?.semantic}/>}
+          {detour&&<div className="section"><h2>Where the cart will be</h2><dl className="facts" aria-label="Predicted cart position relative to the marker">
+            <div><dt>Cart in 0.6 s</dt><dd id="crossing-forecast">{covered?'—':directed(decision?.forecast,'m')}</dd></div>
+            <div><dt>Passing side</dt><dd id="crossing-side">{covered?'—':decision?.side??'—'}</dd></div>
             <div><dt>Cart velocity</dt><dd id="crossing-velocity">{covered?'—':directed(decision?.velocity,'m/s')}</dd></div>
             <div><dt>Forecast uncertainty</dt><dd>{covered?'—':distance(decision?.uncertainty)}</dd></div>
-          </>}
-          <div><dt>Goal ahead</dt><dd id="crossing-goal">{distance(decision?.goal)}</dd></div>
-          <div><dt>Obstacle ahead</dt><dd id="crossing-obstacle">{distance(decision?.obstacle)}</dd></div>
-          <div><dt>Speed command</dt><dd id="crossing-speed">{decision?decision.speed.toFixed(2)+' m/s':'—'}</dd></div>
-          {detour||crowd?<div><dt>Sidestep command</dt><dd id="crossing-lateral">{decision?directed(decision.lateral??0,'m/s'):'—'}</dd></div>:
-            <div><dt>Turn command</dt><dd id="crossing-turn">{decision?decision.turn.toFixed(2)+' rad/s':'—'}</dd></div>}
-        </dl>
-        <h2>Activity</h2>
-        {history.length?<ol id="crossing-log">{history.map((line,i)=><li key={i}>{line}</li>)}</ol>:
-          <p className="hint">Camera decisions will appear here.</p>}
+          </dl></div>}
+          <div className="section"><h2>Camera estimates</h2><dl className="facts" aria-label="Camera estimates and motion commands">
+            <div><dt>Goal ahead</dt><dd id="crossing-goal">{distance(decision?.goal)}</dd></div>
+            <div><dt>Obstacle ahead</dt><dd id="crossing-obstacle">{distance(decision?.obstacle)}</dd></div>
+            <div><dt>Speed command</dt><dd id="crossing-speed">{decision?decision.speed.toFixed(2)+' m/s':'—'}</dd></div>
+            {detour||crowd?<div><dt>Sidestep command</dt><dd id="crossing-lateral">{decision?directed(decision.lateral??0,'m/s'):'—'}</dd></div>:
+              <div><dt>Turn command</dt><dd id="crossing-turn">{decision?decision.turn.toFixed(2)+' rad/s':'—'}</dd></div>}
+          </dl></div>
+          <div className="section"><h2>What happened</h2>
+            {history.length?<ol id="crossing-log">{history.map((line,i)=><li key={i}>{line}</li>)}</ol>:
+              <p className="hint">Each decision the robot makes will be listed here.</p>}</div>
+          <p className="hint">Rustic kitchen by World Labs. Simulated colour and depth camera, local MuJoCo simulation.</p>
+        </div>
       </section>
     </div>
-    <footer>Rustic kitchen · World Labs · Simulated RGB and depth camera · Local MuJoCo simulation</footer>
-  </main>;
+  </Shell>;
 }

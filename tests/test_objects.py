@@ -116,6 +116,25 @@ class NativeAssetTests(unittest.TestCase):
                 self.assertIn('assets/object_0.glb',archive.namelist())
                 self.assertIn('credits/'+asset['id']+'/LICENSE.txt',archive.namelist())
 
+    def test_one_edited_axis_changes_only_that_axis(self):
+        import mujoco
+        import numpy as np
+        asset=self.assets[0]
+        size=[*asset['dimensions'][:2],asset['dimensions'][2]*1.5]
+        item={'assetId':asset['id'],'position':[0,0,.8],'quaternion':[1,0,0,0],'scale':1}
+        def extent(update):
+            archive=zipfile.ZipFile(io.BytesIO(replacement_bundle({'replacements':[{**item,**update}]})))
+            model=mujoco.MjModel.from_xml_string(archive.read('scene.xml').decode(),{'assets/object_0.obj':archive.read('assets/object_0.obj')})
+            from pipeline.calibrated_room import rotation
+            mesh=model.mesh('object_0').id
+            start,count=model.mesh_vertadr[mesh],model.mesh_vertnum[mesh]
+            return np.ptp(model.mesh_vert[start:start+count]@rotation(model.mesh_quat[mesh]).T,axis=0)
+        np.testing.assert_allclose(extent({'dimensions':size}),size,atol=1e-3)
+        np.testing.assert_allclose(extent({'scale':[1,1,1.5]}),size,atol=1e-3)
+        np.testing.assert_allclose(extent({}),asset['dimensions'],atol=1e-3)
+        for update in [{'scale':[1,1]},{'scale':[1,0,1]},{'dimensions':[.1,.1,0]},{'dimensions':[.1,.1]}]:
+            with self.subTest(update=update),self.assertRaises(ValueError):replacement_bundle({'replacements':[{**item,**update}]})
+
     def test_rejects_invented_asset_and_bad_transforms(self):
         item={'assetId':self.assets[0]['id'],'position':[0,0,1],'quaternion':[1,0,0,0],'scale':1}
         for update in [{'assetId':'../../secret'},{'scale':0},{'quaternion':[0,0,0,0]},{'position':[float('nan'),0,0]}]:

@@ -1,7 +1,8 @@
 import {ReuiSelect} from './reui-dropdown';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUp, Check, Pause, Play, RotateCcw, Hand, Square, Upload, X } from 'lucide-react';
-import { Brand } from './brand';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Check, Pause, Play, RotateCcw, Hand, Square, Upload, X } from 'lucide-react';
+import { Shell } from './ui/shell';
+import { Fold, Offline } from './ui/kit';
 import { cameraTaskExample, twoTargetExample, openCameraTask, previewCameraTask, readCameraDraft, type CameraPlan } from './camera-task';
 import type { RobotId } from './replay';
 import { trainingScene, type Frame, type RoomPreview } from './training-scene';
@@ -73,6 +74,7 @@ type Job = {
   skill?:unknown;
 };
 
+const serviceDown='Training service unavailable. Check that it’s running on this Mac.';
 /** Skill jobs carry a recorded frame that only the skill player understands; regular consumers see none. */
 function separate(job:Job):Job{
   return job?.skill||job?.contract?.task==='skill'?{...job,frame:null}:job;
@@ -81,7 +83,7 @@ async function api<T=Job>(path:string, body?:object,liveId?:string):Promise<T> {
   const response=await fetch('/api/training'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store',headers:liveId?{'X-Morpheus-Run':liveId}:{}});
   if (!response.ok) {
     const data=await response.json().catch(()=>null);
-    throw new Error(data?.error ?? 'Training service unavailable. Check that it’s running on this Mac.');
+    throw new Error(data?.error ?? serviceDown);
   }
   return response.json();
 }
@@ -136,7 +138,6 @@ export default function Training() {
   const last=job?.logs.at(-1)?.message;
   const id=job?.id;
   useEffect(()=>{
-    document.title='Train a robot · Morpheus';
     if(draft)return;
     const url=new URL(location.href);
     const selected=url.searchParams.get('run');
@@ -292,203 +293,220 @@ export default function Training() {
   useEffect(()=>{
     stage.current?.setSkill(replay,{playing:playVerified,rate,restart,onTick:skillTick.current,onMode:skillModeTick.current});
   },[replay,playVerified,rate,restart,robot,room==='lab'?prop:null,map,preview,room,scan]);
-  return <main className={'train '+room}>
-    <header><a href="/" aria-label="Morpheus home"><Brand/></a><a href="/?view=discover&room=kitchen">Discover skills ↗</a><a href="/"><ArrowLeft size={16}/>Back to rooms</a></header>
-    <div className="train-body">
-      <section className="train-controls">
-        <h1>{custom?preview?.name??'Imported room':kitchen?'Rustic kitchen':'Train a robot'}</h1>
-        <p>{custom?'Train G1 or Go2 to visit stops along the route in your room.':kitchen?'Train using mapped stops or check a task that follows a moving object.':'Give your robot a task, then test how it handles a change.'}</p>
-        <nav className="room-switch" aria-label="Training environment">
-          <a href={trainingUrl('kitchen')} aria-current={kitchen?'page':undefined}>Rustic kitchen</a>
-          <a href={trainingUrl('lab',custom?robot:undefined)} aria-current={room==='lab'?'page':undefined}>Practice area</a>
-          {kitchen&&<a href={trainingUrl('lab',robot==='stretch'?'g1':robot)}>Import scan</a>}
-          {!kitchen&&<button type="button" disabled={locked} onClick={()=>file.current?.click()}>
-            <Upload size={14}/>{importing?'Checking room…':'Import room'}
-          </button>}
-        </nav>
-        {!kitchen&&<>
-          <ScanImport disabled={locked} onReady={(raw,visual)=>void importRoom(raw,robot,visual)}/>
-          <input type="file" id="room-file" aria-label="Import room JSON" ref={file} disabled={locked}
-            accept=".json,application/json" onChange={e=>{
-              const upload=e.currentTarget.files?.[0];
-              e.currentTarget.value='';
-              if(upload)void importRoom(upload,robot);
-            }}/>
-          <p className="hint">Room JSON up to 32 KiB · <a href="/rooms/studio.json" download>Download example</a>
-            {robot==='stretch'&&' · Import switches to G1'}</p>
-          {custom&&preview&&!source&&<p role="status">Import this room again to edit the task or retrain.</p>}
-          {preview?.goals&&!scan&&<p className="hint">Physics view restored. Reopen your scan to see its original appearance.</p>}
-        </>}
-        {preview&&<div className="room-items">
-          {scanFailed&&<p role="status">The original scan could not render. You can still train in the physics view.</p>}
-          {scan&&!scanFailed&&<div aria-label="Room display">
-            <button type="button" aria-pressed={showScan} onClick={()=>setShowScan(true)}>Original scan</button>
-            <button type="button" aria-pressed={!showScan} onClick={()=>setShowScan(false)}>Physics</button>
-          </div>}
-          <strong>{preview.goals?'Route distance from start':'Stops from the starting point'}</strong>
-          <div>{Object.entries(preview.targets).sort((a,b)=>a[1]-b[1]).map(([name,x])=>
-            <button type="button" key={name} aria-pressed={selected===name} disabled={locked}
-              onClick={()=>{setFocus(name);setInspecting(true);stage.current?.inspect(name);}}>
-              {name} · {x.toFixed(2)} m
-            </button>)}</div>
-          {scan&&showScan?<p className="hint">The gold line shows the planned route. Switch to Physics to inspect obstacles and unmapped areas.</p>:
-            <p className="hint room-key"><span>Obstacle</span><span>Unknown area</span><span>Stop</span></p>}
-        </div>}
-        {kitchen && <div className="room-switch">
-          <a href={'/?view=crossing&crowd=right&scenario=case&robot='+(robot==='go2'?'go2':'g1')}>Moving obstacles ↗</a>
-          <a href={'/?view=crossing&detour=right&robot='+(robot==='go2'?'go2':'g1')}>Predictive detours ↗</a>
-          <a href={'/?view=crossing&robot='+(robot==='go2'?'go2':'g1')}>Avoid a moving cart ↗</a>
-          <a href="/?view=vision">Track a moving object in first person ↗</a>
-        </div>}
-        <form onSubmit={e=>{e.preventDefault();void send();}}>
-          <div style={{display:'flex',justifyContent:'space-between'}}><label htmlFor="robot">Robot</label><a href="/?view=robots" target="_blank" rel="noreferrer">3D library ↗</a></div>
-          <ReuiSelect id="robot" disabled={locked||(custom&&!source)} value={robot} onChange={e=>{
-            if(e.target.value==='so101'){location.assign('/?view=train&robot=so101');return;}
-            const value=e.target.value as RobotId;
-            if(custom&&source){void importRoom(source,value,scan);return;}
-            clear();setRobot(value);setTask(example(value));setFocus('bowl');
-          }}>{Object.entries(robots).filter(([key])=>!custom||key!=='stretch').map(([key,r])=><option key={key} value={key}>{r.name}</option>)}{!custom&&<option value="so101">SO-101 · Tabletop</option>}</ReuiSelect>
-          <label htmlFor="task">What should it do?</label>
-          <textarea id="task" rows={4} aria-invalid={tooLong} disabled={locked||(custom&&!source)} value={task}
-            onChange={e=>{if(job)clear();setCameraPlan(null);setCameraError('');setTask(e.target.value);}}/>
-          <p className="hint">{custom?'Visit a named stop, wait 1–5 seconds or return home.':kitchen&&robot!=='stretch'?'Use mapped stops, or check a camera-guided task with a floor object.':robots[robot].help} Up to 12 steps.</p>
-          {tooLong && <p role="alert">Your full text is still here. Shorten it to 4,096 characters to train.</p>}
-          {status==='refine' && <div className="refine" role="status">{last}
-            <button type="button" onClick={()=>{clear();setTask(example(robot));}}>Use suggested task</button></div>}
-          {!job?.active && !canPlay && <button className="primary" disabled={locked||tooLong||!task.trim()||(kitchen&&(!map||!!sceneError))||(custom&&(!source||!!sceneError))} type="submit">{room!=='lab'?(cameraPlan?'Train from mapped stops':'Train and watch'):'Train in simulation'} <ArrowUp size={18}/></button>}
-          {kitchen&&robot!=='stretch'&&<div className="train-actions">
-            <button type="button" disabled={locked||tooLong||!task.trim()} onClick={()=>void checkCameraTask()}>Check camera-guided task</button>
-            <button type="button" disabled={locked||tooLong||!task.trim()} onClick={()=>void checkCameraTask(true)}>Interpret with OpenAI</button>
-            <button type="button" disabled={locked} onClick={()=>{clear();setTask(cameraTaskExample);}}>Use a moving-object example</button>
-            <button type="button" disabled={locked} onClick={()=>{clear();setTask(twoTargetExample);}}>Use a two-object example</button>
-            {robot==='g1'&&<button type="button" disabled={locked} onClick={()=>{clear();setTask(skillExample);}}>Use a pick-up example</button>}
-          </div>}
-          {kitchen&&robot!=='stretch'&&<p className="hint">Interpretation may send this task text to OpenAI for up to two calls.</p>}
-        </form>
-        {interpreting&&<p role="status">Interpreting and checking the task…</p>}
-        {cameraError&&<p role="alert">{cameraError}</p>}
-        {cameraPlan&&<section className="progress" aria-label="Camera task preview">
-          <h2>Camera task preview</h2>
-          {cameraPlan.runTask&&<p>Review the interpreted steps against your original request before opening the camera.</p>}
-          {Object.entries(cameraPlan.targets??{[cameraPlan.target]:cameraPlan.targetRange}).map(([name,range])=>
-            <p key={name}>Show the {name} between {range[0].toFixed(2)} and {range[1].toFixed(2)} m along the aisle.</p>)}
-          {cameraPlan.target.toLowerCase()!=='second selected object'&&
-            Object.keys(cameraPlan.targets??{}).some(name=>name.toLowerCase()==='second selected object')&&
-            <p>You can teach the second selected object when the robot reaches its step. Choose <strong>Teach the second object later</strong> in the camera view.</p>}
-          <p>The robot checks each target and its route before approaching.</p>
-          <ol className="steps">{cameraPlan.instructions.map((instruction,i)=><li key={i}>
-            <span aria-hidden="true">{i+1}</span><span>{instruction}</span>
-          </li>)}</ol>
-          <div className="train-actions"><button className="primary" type="button" disabled={locked} onClick={openCameraPreview}>Open first-person view</button></div>
-        </section>}
-        {canPlay && <><label htmlFor="rate">Simulation speed</label>
-          <ReuiSelect id="rate" value={rate} onChange={e=>setRate(Number(e.target.value))}>
-            <option value={1}>Real time</option><option value={.5}>Half speed</option><option value={.25}>Quarter speed</option>
-          </ReuiSelect><div className="train-actions">
-          {!skillTask&&<button className="primary" disabled={locked} onClick={()=>void send('start')}><Play size={16}/>{status==='ready'?'Start live run':'Run again'}</button>}
-          <button disabled={locked||(custom&&!source)} onClick={()=>void send()}>Retrain</button>
-        </div></>}
-        {job?.active && <div className="train-actions">
-          {live && <><button disabled={busy} onClick={()=>void send(status==='paused'?'resume':'pause')}>{status==='paused'?<Play size={15}/>:<Pause size={15}/>}{status==='paused'?'Resume':'Pause'}</button>
-          <button disabled={busy} onClick={()=>void send('nudge')}><Hand size={15}/>Nudge {robot==='stretch'?'bowl':'robot'}</button></>}
-          <button disabled={busy||status==='cancelling'} onClick={()=>void send('cancel')}><Square size={13}/>Cancel</button>
-        </div>}
-        {live && <form className="train-change" onSubmit={e=>{e.preventDefault();void send(change);}}>
-          <label htmlFor="change">Change the run</label>
-          <div><input id="change" value={change} aria-invalid={changeTooLong} placeholder="Try “slow down”" onChange={e=>setChange(e.target.value)}/>
-          <button type="submit" className="primary" disabled={!change.trim()||busy||changeTooLong} aria-label="Send change"><ArrowUp size={18}/></button></div>
-          {changeTooLong && <p role="alert">Keep changes to 120 characters.</p>}
-          <p className="hint">Try “{robot==='stretch'?'push it farther':room!=='lab'?'slow down':'stop farther away'}”, “pause” or “normal speed”.</p>
-        </form>}
-        {map && <div className="room-items">
-          <strong>Mapped in this scan</strong>
-          <div>{Object.keys(map.items).map(name=><button type="button" key={name} aria-pressed={selected===name}
-            disabled={locked} onClick={()=>{setFocus(name);setInspecting(true);stage.current?.inspect(name);}}>{name}</button>)}</div>
-          <p className="hint">{item?item.source+(item.confidence?' · '+Math.round(item.confidence*100)+'% confidence':'')+' · '+item.position.slice(0,2).map(n=>n.toFixed(2)).join(', ')+' m':'Starting point'} · Estimated scale</p>
-        </div>}
-        {error && <p role="alert">{error}</p>}
-        {!job && <p className="hint budget">Runs locally in MuJoCo. {custom?'Imported rooms use local commands without model calls.':(kitchen&&robot!=='stretch'?'Camera-guided tasks use local simulation. Mapped training':'Training')+' uses up to 9 OpenAI calls and 2 training attempts.'}</p>}
-        {skillTask && job && <section className="progress skill" id="skill-panel" aria-label="Supported pick-up skill">
-          <h2 role="status" id="skill-status">{skillTitles[status]??labels[status]}</h2>
-          <p className="skill-request">{skillData?.reused?'The supported G1 with torso-mounted Cartesian gripper starts from previously fitted grasp parameters and checks them again in MuJoCo.':'MuJoCo fits grasp parameters for a supported G1 with torso-mounted Cartesian gripper.'}</p>
-          {skillData?<>
-            <ol className="steps" aria-label="Pick-up stages">{stages.map(([id,label],i)=>
-              <li key={id} aria-current={i===skillStep&&!(verified&&i===3)?'step':undefined} className={i<skillStep||verified&&i===3?'verified':''}>
-                {i<skillStep||verified&&i===3?<Check size={15} aria-label="Verified"/>:<span>{i+1}</span>}{label}
-              </li>)}</ol>
-            <div className="skill-trials" id="skill-trials" role="status">
-              <progress max={limit??Math.max(1,trials.total)} value={Math.min(trials.total,limit??trials.total)} aria-label="Grasp parameter trials"/>
-              <span>{limit?`${trials.total} of ${limit} parameter sets tried`:`${trials.total} parameter sets tried`} · {trials.passed} {trials.passed===1?'set':'sets'} placed the bowl</span>
-            </div>
-            {checks.length>0&&<ul className="skill-checks" aria-label="Held-out starting positions">{checks.map((ok,i)=>
-              <li key={i} className={ok?'passed':'failed'}>{ok?<Check size={13} aria-label="Placed"/>:<X size={13} aria-label="Missed"/>}Held-out start {i+1}</li>)}</ul>}
-            {status==='failed'&&skillData.reason&&<p role="alert">{skillData.reason}</p>}
-            {series&&<figure className="skill-chart"><svg viewBox="0 0 220 44" preserveAspectRatio="none" role="img" aria-label={`${curveName[series.key]??series.key} per trial`}>
-              <polyline fill="none" stroke="#126047" strokeWidth="2" strokeLinejoin="round" points={series.values.length>1?series.values.map((v,i)=>
-                `${(i/(series.values.length-1)*220).toFixed(1)},${(40-(v-Math.min(...series.values))/(Math.max(...series.values)-Math.min(...series.values)||1)*36).toFixed(1)}`).join(' '):'0,40 220,40'}/>
-            </svg><figcaption>{curveName[series.key]??series.key} per trial · latest {series.values.at(-1)!.toFixed(3)}</figcaption></figure>}
-            <dl className="skill-metrics">{Object.entries(skillData.metrics??{}).map(shown).filter((row):row is [string,string]=>!!row).slice(0,8).map(([name,text])=>
-              <div key={name}><dt>{metricName[name]??name}</dt><dd>{text}</dd></div>)}</dl>
-            <details><summary>Fitted grasp parameters</summary>
-              <dl className="skill-metrics">{Object.entries(skillData.params??{}).map(shown).filter((row):row is [string,string]=>!!row).map(([name,text])=>
+  const idle=!job, needsRoom=custom&&!preview;
+  const useExample=(text:string)=>{clear();setTask(text);};
+  const suggestions:[string,string][]=needsRoom||custom&&!source?[]:kitchen&&robot!=='stretch'?[
+    ['Visit the mapped stops',example(robot)],['Follow a moving object',cameraTaskExample],['Two objects',twoTargetExample],
+    ...(robot==='g1'?[['Pick up the bowl',skillExample] as [string,string]]:[])]:example(robot)?[[custom?'Suggested route':'Suggested task',example(robot)]]:[];
+  const blocker=needsRoom?'Import a scan or a room file to start.':custom&&!source?'Import this room again to edit the task or retrain.'
+    :!task.trim()?'Type a task or pick an example.':kitchen&&!map&&!sceneError?'Loading the kitchen map…':'';
+  const showTrain=!job?.active&&!canPlay;
+  const changeForm=live&&<form className="train-change" onSubmit={e=>{e.preventDefault();void send(change);}}>
+    <label htmlFor="change">Change the run while it moves</label>
+    <div className="row"><input id="change" className="grow" value={change} aria-invalid={changeTooLong} placeholder="Try “slow down”" onChange={e=>setChange(e.target.value)}/>
+      <button type="submit" className="primary icon" disabled={!change.trim()||busy||changeTooLong} aria-label="Send change"><ArrowUp size={18}/></button></div>
+    {changeTooLong && <p role="alert">Keep changes to 120 characters.</p>}
+    <p className="hint">Try “{robot==='stretch'?'push it farther':room!=='lab'?'slow down':'stop farther away'}”, “pause” or “normal speed”.</p>
+  </form>;
+  return <Shell section={needsRoom?'space':'teach'} page={needsRoom?'scan':'train'} title={needsRoom?'Import a scan':'Walk a route'} className={'train '+room}
+    next={status==='passed'?{label:'Discover a hand skill',href:'/?view=discover'}:undefined}>
+    <div className="studio">
+      <section className="panel train-controls" aria-label="Task and result">
+        <div className="panel-body">
+          {!idle&&<h1 className="sr-only">Walk a route</h1>}
+          {idle&&<div className="panel-head"><h1>{needsRoom?'Import a scan of your room':custom?preview?.name??'Imported room':'Walk a route'}</h1>
+            <p>{needsRoom?'Bring a 3D scan from your phone. Morpheus finds the floor and the obstacles, then a robot can practise there.':custom?'Teach the G1 or Go2 to visit stops along the route in your room.':kitchen?'Teach a robot to visit places in the kitchen, or check a task that follows a moving object.':'Give a robot a task in an open practice area, then test how it handles a change.'}</p></div>}
+          {error && (error===serviceDown?<Offline onRetry={()=>location.reload()}/>:<p role="alert">{error}</p>)}
+          {skillTask && job && <section className="progress skill section" id="skill-panel" aria-label="Supported pick-up skill">
+            <h2 role="status" id="skill-status">{skillTitles[status]??labels[status]}</h2>
+            <p className="skill-request">{skillData?.reused?'The supported G1 with torso-mounted Cartesian gripper starts from previously fitted grasp parameters and checks them again in MuJoCo.':'MuJoCo fits grasp parameters for a supported G1 with torso-mounted Cartesian gripper.'}</p>
+            {skillData?<>
+              <ol className="steps" aria-label="Pick-up stages">{stages.map(([id,label],i)=>
+                <li key={id} aria-current={i===skillStep&&!(verified&&i===3)?'step':undefined} className={i<skillStep||verified&&i===3?'verified':''}>
+                  {i<skillStep||verified&&i===3?<Check size={15} aria-label="Verified"/>:<span>{i+1}</span>}{label}
+                </li>)}</ol>
+              <div className="skill-trials stack" id="skill-trials" role="status">
+                <progress max={limit??Math.max(1,trials.total)} value={Math.min(trials.total,limit??trials.total)} aria-label="Grasp parameter trials"/>
+                <span>{limit?`${trials.total} of ${limit} parameter sets tried`:`${trials.total} parameter sets tried`} · {trials.passed} {trials.passed===1?'set':'sets'} placed the bowl</span>
+              </div>
+              {checks.length>0&&<ul className="checks skill-checks" aria-label="Held-out starting positions">{checks.map((ok,i)=>
+                <li key={i} className={ok?'passed':'failed'}>{ok?<Check size={13} aria-label="Placed"/>:<X size={13} aria-label="Missed"/>}Held-out start {i+1}</li>)}</ul>}
+              {status==='failed'&&skillData.reason&&<p role="alert">{skillData.reason}</p>}
+              {series&&<figure className="skill-chart"><svg viewBox="0 0 220 44" preserveAspectRatio="none" role="img" aria-label={`${curveName[series.key]??series.key} per trial`}>
+                <polyline fill="none" stroke="var(--tape)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" points={series.values.length>1?series.values.map((v,i)=>
+                  `${(i/(series.values.length-1)*220).toFixed(1)},${(40-(v-Math.min(...series.values))/(Math.max(...series.values)-Math.min(...series.values)||1)*36).toFixed(1)}`).join(' '):'0,40 220,40'}/>
+              </svg><figcaption className="hint">{curveName[series.key]??series.key} per trial · latest {series.values.at(-1)!.toFixed(3)}</figcaption></figure>}
+              <dl className="facts skill-metrics">{Object.entries(skillData.metrics??{}).map(shown).filter((row):row is [string,string]=>!!row).slice(0,8).map(([name,text])=>
                 <div key={name}><dt>{metricName[name]??name}</dt><dd>{text}</dd></div>)}</dl>
+              <Fold title="Fitted grasp parameters">
+                <dl className="facts skill-metrics">{Object.entries(skillData.params??{}).map(shown).filter((row):row is [string,string]=>!!row).map(([name,text])=>
+                  <div key={name}><dt>{metricName[name]??name}</dt><dd>{text}</dd></div>)}</dl>
+              </Fold>
+              <p className="hint skill-assumptions">{robotMode==='proxy'?'Simulation assumptions: this older recording uses a G1-sized proxy without link meshes.':'Simulation assumptions: supported G1 with torso-mounted Cartesian gripper; walking balance is not simulated.'} The bowl lands on the {place} surface — no door or lid is opened. Recorded MuJoCo trajectory at 20 Hz, not real-robot data.</p>
+            </>:<p>{skillTitles[status]??labels[status]} · the recorded trajectory is sent once the task passes.</p>}
+          </section>}
+          {job && <section className="progress section">
+            <h2 role="status"><span className="dot" data-tone={job.active?'live':status==='passed'||status==='ready'?'ok':['failed','fault'].includes(status)?'bad':'warn'}/>{labels[status]}</h2>
+            <p>{job.qualified?'4 of 4 training checks passed. ':''}{live?'Try a nudge or type a change.':status==='ready'?'Start the run to intervene.':status==='refine'?'':last}</p>
+            {status==='refine' && <div className="refine stack" role="status"><p role="alert">{last}</p>
+              <button type="button" onClick={()=>useExample(example(robot))}>Use suggested task</button></div>}
+            {job.results.length>0 && <div className="checks">{job.results.map(r=><span key={r.condition} className={r.status}>{r.status==='passed'?<Check size={14} aria-label="Passed"/>:<X size={14} aria-label="Failed"/>}{r.condition}</span>)}</div>}
+            {(map||preview)&&measured&&<p className="hint learned">{learning} · Training error {measured}</p>}
+            {job.archived && <p className="hint">Saved report only. Train again to start a new simulation.</p>}
+            {job.contract?.steps && <ol className="steps" aria-label="Ordered task">
+              {job.contract.steps.map((step,i)=><li key={i} aria-current={live&&i===done?'step':undefined} className={i<done?'verified':''}>
+                {i<done?<Check size={15} aria-label="Verified"/>:<span>{i+1}</span>}{describe(step,prop,preview)}
+              </li>)}
+            </ol>}
+            <details className="fold" open={!live&&job.active}><summary>Activity<small>{job.calls} model calls</small></summary>
+              <ol ref={log} className="train-log">{job.logs.map((entry,i)=><li key={i}><time>{entry.seconds.toFixed(1)}s</time>{entry.message}</li>)}</ol>
             </details>
-            <p className="hint skill-assumptions">{robotMode==='proxy'?'Simulation assumptions: this older recording uses a G1-sized proxy without link meshes.':'Simulation assumptions: supported G1 with torso-mounted Cartesian gripper; walking balance is not simulated.'} The bowl lands on the {place} surface — no door or lid is opened. Recorded MuJoCo trajectory at 20 Hz, not real-robot data.</p>
-          </>:<p>{skillTitles[status]??labels[status]} · the recorded trajectory is sent once the task passes.</p>}
-        </section>}
-        {job && <section className="progress">
-          <h2 role="status">{labels[status]}</h2>
-          {(map||preview)&&measured&&<p className="learned">{learning} · Training error {measured}</p>}
-          <p>{job.qualified?'4 of 4 training checks passed. ':''}{live?'Try a nudge or type a change.':status==='ready'?'Start the run to intervene.':last}</p>
-          {job.results.length>0 && <div className="checks">{job.results.map(r=><span key={r.condition} className={r.status}>{r.status==='passed'?<Check size={13}/>:<X size={13}/>}{r.condition}</span>)}</div>}
-          {job.archived && <p>Saved report only. Train again to start a new simulation.</p>}
-          {job.contract?.steps && <ol className="steps" aria-label="Ordered task">
-            {job.contract.steps.map((step,i)=><li key={i} aria-current={live&&i===done?'step':undefined} className={i<done?'verified':''}>
-              {i<done?<Check size={15} aria-label="Verified"/>:<span>{i+1}</span>}{describe(step,prop,preview)}
-            </li>)}
-          </ol>}
-          <details open={!live}><summary>Activity · {job.calls} model calls</summary>
-            <ol ref={log}>{job.logs.map((entry,i)=><li key={i}><time>{entry.seconds.toFixed(1)}s</time>{entry.message}</li>)}</ol>
-          </details>
-        </section>}
-      </section>
-      <section className="train-view" aria-label="Robot simulation">
-        <div className="train-canvas" ref={host}/>
-        <div className="view-top"><span>{live && job?.frame?.action && job?.contract?.steps?
-          Math.min(done+1,job.contract.steps.length)+' / '+job.contract.steps.length+' · '+describe(job.frame.action,prop,preview):
-          verified?'Recorded trajectory':job?.active||job?.frame?labels[status]:custom?preview?'Room preview':'Import a room to start':kitchen?'Kitchen preview':'Scene preview'}</span>
-        <button title="Reset view" aria-label="Reset view" onClick={()=>{setInspecting(false);stage.current?.reset();stage.current?.highlight(target);}}><RotateCcw size={16}/></button></div>
-        {(map||preview)&&job?.active&&!live&&!skillData&&<div className="room-learning" role="status">
-          {status==='testing'?'Testing the route · '+job.results.length+' of 4 checks finished':
-            status==='training'&&preview?.goals&&job.frame?'Training in MuJoCo · Accelerated trial':
-            status==='training'?learning??'Learning from simulated movements':last}
+          </section>}
+          <div className="section">
+            {!idle&&<h2>Task</h2>}
+            <nav className="seg room-switch" aria-label="Training environment">
+              <a href={trainingUrl('kitchen')} aria-current={kitchen?'page':undefined}>Rustic kitchen</a>
+              <a href={trainingUrl('lab',custom?robot:undefined)} aria-current={room==='lab'?'page':undefined}>Practice area</a>
+              <a href={trainingUrl('custom')} aria-current={custom?'page':undefined}>My room</a>
+            </nav>
+            {!kitchen&&<div className={needsRoom?'':'train-import'}>
+              <ScanImport disabled={locked} onReady={(raw,visual)=>void importRoom(raw,robot,visual)}/>
+              <div className="row"><button type="button" className="link" disabled={locked} onClick={()=>file.current?.click()}>
+                <Upload size={14} aria-hidden="true"/>{importing?'Checking room…':'Import room'}</button>
+                <small>Room JSON up to 32 KiB · <a href="/rooms/studio.json" download>Download example</a>{robot==='stretch'&&' · Import switches to G1'}</small></div>
+              <input type="file" id="room-file" aria-label="Import room JSON" ref={file} disabled={locked}
+                accept=".json,application/json" onChange={e=>{
+                  const upload=e.currentTarget.files?.[0];
+                  e.currentTarget.value='';
+                  if(upload)void importRoom(upload,robot);
+                }}/>
+              {custom&&preview&&!source&&<p role="status">Import this room again to edit the task or retrain.</p>}
+              {preview?.goals&&!scan&&<p className="hint">Physics view restored. Reopen your scan to see its original appearance.</p>}
+            </div>}
+          </div>
+          <form id="train-form" className="section" hidden={needsRoom} onSubmit={e=>{e.preventDefault();void send();}}>
+            <div className="field"><div className="between"><label htmlFor="robot">Robot</label><a className="hint" href="/?view=robots">See them in 3D</a></div>
+              <ReuiSelect id="robot" disabled={locked||(custom&&!source)} value={robot} onChange={e=>{
+                if(e.target.value==='so101'){location.assign('/?view=train&robot=so101');return;}
+                const value=e.target.value as RobotId;
+                if(custom&&source){void importRoom(source,value,scan);return;}
+                clear();setRobot(value);setTask(example(value));setFocus('bowl');
+              }}>{Object.entries(robots).filter(([key])=>!custom||key!=='stretch').map(([key,r])=><option key={key} value={key}>{r.name}</option>)}{!custom&&<option value="so101">SO-101 · Tabletop</option>}</ReuiSelect></div>
+            <div className="field"><label htmlFor="task">What should it do?</label>
+              <textarea id="task" rows={3} aria-invalid={tooLong} disabled={locked||(custom&&!source)} value={task}
+                onChange={e=>{if(job)clear();setCameraPlan(null);setCameraError('');setTask(e.target.value);}}/>
+              <small>{custom?'Visit a named stop, wait 1–5 seconds or return home.':kitchen&&robot!=='stretch'?'Use mapped stops, or check a camera-guided task with a floor object.':robots[robot].help} Up to 12 steps.</small></div>
+            {tooLong && <p role="alert">Your full text is still here. Shorten it to 4,096 characters to train.</p>}
+            {suggestions.length>0&&!locked&&<ul className="chips" aria-label="Suggested tasks">{suggestions.map(([name,text])=><li key={name}><button type="button" title={text} aria-pressed={text===task} onClick={()=>useExample(text)}>{name}</button></li>)}</ul>}
+            {kitchen&&robot!=='stretch'&&<Fold title="Use the robot’s camera instead" open={!!cameraPlan||!!cameraError||task===cameraTaskExample||task===twoTargetExample||undefined}>
+              <p className="hint">For something that moves, check that the task can be followed by camera, then open the first-person view.</p>
+              <div className="row">
+                <button type="button" className="grow" disabled={locked||tooLong||!task.trim()} onClick={()=>void checkCameraTask()}>Check camera-guided task</button>
+                <button type="button" className="grow" disabled={locked||tooLong||!task.trim()} onClick={()=>void checkCameraTask(true)}>Interpret with OpenAI</button>
+              </div>
+              <p className="hint">Interpretation may send this task text to OpenAI for up to two calls.</p>
+              {interpreting&&<p role="status">Interpreting and checking the task…</p>}
+              {cameraError&&<p role="alert">{cameraError}</p>}
+              {cameraPlan&&<section className="stack" aria-label="Camera task preview">
+                <h2>Camera task preview</h2>
+                {cameraPlan.runTask&&<p>Review the interpreted steps against your original request before opening the camera.</p>}
+                {Object.entries(cameraPlan.targets??{[cameraPlan.target]:cameraPlan.targetRange}).map(([name,range])=>
+                  <p key={name}>Show the {name} between {range[0].toFixed(2)} and {range[1].toFixed(2)} m along the aisle.</p>)}
+                {cameraPlan.target.toLowerCase()!=='second selected object'&&
+                  Object.keys(cameraPlan.targets??{}).some(name=>name.toLowerCase()==='second selected object')&&
+                  <p>You can teach the second selected object when the robot reaches its step. Choose <strong>Teach the second object later</strong> in the camera view.</p>}
+                <p>The robot checks each target and its route before approaching.</p>
+                <ol className="steps">{cameraPlan.instructions.map((instruction,i)=><li key={i}>
+                  <span aria-hidden="true">{i+1}</span><span>{instruction}</span>
+                </li>)}</ol>
+                <button className="primary" type="button" disabled={locked} onClick={openCameraPreview}>Open first-person view</button>
+              </section>}
+            </Fold>}
+          </form>
+          {map && <div className="room-items section">
+            <h3>Places mapped in this scan</h3>
+            <div className="chips">{Object.keys(map.items).map(name=><button type="button" key={name} aria-pressed={selected===name}
+              disabled={locked} onClick={()=>{setFocus(name);setInspecting(true);stage.current?.inspect(name);}}>{name}</button>)}</div>
+            <p className="hint">{item?item.source+(item.confidence?' · '+Math.round(item.confidence*100)+'% confidence':'')+' · '+item.position.slice(0,2).map(n=>n.toFixed(2)).join(', ')+' m':'Starting point'} · Estimated scale</p>
+          </div>}
+          {preview&&<div className="room-items section">
+            {scanFailed&&<p role="status">The original scan could not render. You can still train in the physics view.</p>}
+            {scan&&!scanFailed&&<div className="seg" aria-label="Room display" role="group">
+              <button type="button" aria-pressed={showScan} onClick={()=>setShowScan(true)}>Original scan</button>
+              <button type="button" aria-pressed={!showScan} onClick={()=>setShowScan(false)}>Physics</button>
+            </div>}
+            <h3>{preview.goals?'Route distance from start':'Stops from the starting point'}</h3>
+            <div className="chips">{Object.entries(preview.targets).sort((a,b)=>a[1]-b[1]).map(([name,x])=>
+              <button type="button" key={name} aria-pressed={selected===name} disabled={locked}
+                onClick={()=>{setFocus(name);setInspecting(true);stage.current?.inspect(name);}}>
+                {name} · {x.toFixed(2)} m
+              </button>)}</div>
+            {scan&&showScan?<p className="hint">The gold line shows the planned route. Switch to Physics to inspect obstacles and unmapped areas.</p>:
+              <p className="hint room-key"><span>Obstacle</span><span>Unknown area</span><span>Stop</span></p>}
+          </div>}
+          <p className="hint">{!needsRoom&&!job && <>Runs locally in MuJoCo. {custom?'Imported rooms use local commands without model calls.':(kitchen&&robot!=='stretch'?'Camera-guided tasks use local simulation. Mapped training':'Training')+' uses up to 9 OpenAI calls and 2 training attempts.'} </>}
+            {custom?'Imported collision geometry · Coordinates relative to the robot’s start · Simulation only':<>
+            {kitchen&&<>World Labs · Rustic kitchen · Estimated dimensions · Saved scan detections and simulator pose. </>}Object adapted from <a href="https://huggingface.co/datasets/nvidia/simready-assets">NVIDIA SimReady Assets</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Estimated mass and friction</>}</p>
+        </div>
+        {!needsRoom&&<div className="panel-foot">
+          {changeForm}
+          {showTrain&&blocker&&<p className="hint">{blocker}</p>}
+          {showTrain && <button className="primary wide" form="train-form" disabled={locked||tooLong||!task.trim()||(kitchen&&(!map||!!sceneError))||(custom&&(!source||!!sceneError))} type="submit">{room!=='lab'?(cameraPlan?'Train from mapped stops':'Train and watch'):'Train in simulation'}</button>}
+          {canPlay && <div className="row">
+            {!skillTask&&<button className="primary grow" disabled={locked} onClick={()=>void send('start')}><Play size={16} aria-hidden="true"/>{status==='ready'?'Start live run':'Run again'}</button>}
+            <button className={skillTask?'grow':''} disabled={locked||(custom&&!source)} onClick={()=>void send()}>Retrain</button>
+            <div className="train-rate"><ReuiSelect id="rate" aria-label="Simulation speed" value={rate} onChange={e=>setRate(Number(e.target.value))}>
+              <option value={1}>Real time</option><option value={.5}>Half speed</option><option value={.25}>Quarter speed</option>
+            </ReuiSelect></div></div>}
+          {job?.active && <div className="row">
+            {live && <><button className="grow" disabled={busy} onClick={()=>void send(status==='paused'?'resume':'pause')}>{status==='paused'?<Play size={15} aria-hidden="true"/>:<Pause size={15} aria-hidden="true"/>}{status==='paused'?'Resume':'Pause'}</button>
+            <button className="grow" disabled={busy} onClick={()=>void send('nudge')}><Hand size={15} aria-hidden="true"/>Nudge {robot==='stretch'?'bowl':'robot'}</button></>}
+            <button className={live?'':'grow'} disabled={busy||status==='cancelling'} onClick={()=>void send('cancel')}><Square size={13} aria-hidden="true"/>Cancel</button>
+          </div>}
         </div>}
-        {skillData&&<div className="skill-bar" role="group" aria-label="Recorded trajectory">
-          <div className="skill-phase" role="status"><span id="skill-phase" aria-live="polite">{verified?'Verified trajectory · ':'Fitting · '}{robotMode==='proxy'?'G1-sized proxy · ':''}{skillPhaseLabel(skillPlay.phase,replay?stages[skillStep][1]:'testing grasp parameters',place)}</span>
-            <span>Bowl {skillNow?`${skillNow.bowl[2].toFixed(2)} m high · ${Math.hypot(skillNow.bowl[0]-skillData.target[0],skillNow.bowl[1]-skillData.target[1]).toFixed(2)} m from the ${place}`:''}</span></div>
-          {verified&&<div className="skill-controls">
-            <button type="button" id="skill-replay" onClick={()=>{setRestart(n=>n+1);setReplaying(true);}}><RotateCcw size={15}/>Replay</button>
+      </section>
+      <section className="train-main" aria-label="Robot simulation">
+        <div className="stage train-view">
+          <div className="train-canvas" ref={host}/>
+          <div className="stage-top"><span className="tape">Simulation</span>
+            <span className="float">{live&&<span className="dot" data-tone="live"/>} {live && job?.frame?.action && job?.contract?.steps?
+            Math.min(done+1,job.contract.steps.length)+' / '+job.contract.steps.length+' · '+describe(job.frame.action,prop,preview):
+            verified?'Recorded trajectory':job?.active||job?.frame?labels[status]:custom?preview?'Room preview':'Import a room to start':kitchen?'Kitchen preview':'Scene preview'}</span>
+            <button className="icon push" title="Reset view" aria-label="Reset view" onClick={()=>{setInspecting(false);stage.current?.reset();stage.current?.highlight(target);}}><RotateCcw size={16}/></button></div>
+          {needsRoom&&<div className="stage-message"><Upload size={30} aria-hidden="true"/><p>Your room appears here once you choose a scan.</p></div>}
+          {(map||preview)&&job?.active&&!live&&!skillData&&<div className="stage-message"><p className="float room-learning" role="status">
+            {status==='testing'?'Testing the route · '+job.results.length+' of 4 checks finished':
+              status==='training'&&preview?.goals&&job.frame?'Training in MuJoCo · Accelerated trial':
+              status==='training'?learning??'Learning from simulated movements':last}
+          </p></div>}
+          {sceneError && <div className="stage-message"><p className="scene-error" role="alert">{sceneError}</p></div>}
+          <div className="stage-bottom">
+            {(map||preview)&&xy&&!skillData&&<div className="float room-position" aria-label="Robot position">
+              <span>{robots[robot].name} · X {xy[0].toFixed(2)} · Y {xy[1].toFixed(2)} m</span>
+              {job?.frame&&<span> · {job.frame.destination?.startsWith('push')?'Bowl':target==='home'?'Start':target}</span>}
+            </div>}
+            <div className="float view-bottom"><span>{job?.frame?
+              `${job.frame.time.toFixed(1)} s · ${Math.round(job.frame.error*100)} cm from ${job.frame.action==='home'?'start':'target'}`:'Drag to orbit · Scroll to zoom'}</span>
+              <span> · {job?.version?'MuJoCo '+job.version:'Simulation only'}</span></div>
+          </div>
+        </div>
+        {skillData&&<div className="player skill-bar" role="group" aria-label="Recorded trajectory">
+          {verified&&<>
             <button type="button" id="skill-play" className="primary" aria-pressed={playVerified&&!skillEnded} aria-describedby="skill-phase"
               aria-label={playVerified&&!skillEnded?'Pause the recorded trajectory':skillEnded?'Replay the recorded trajectory':'Play the recorded trajectory'}
               onClick={()=>{if(skillEnded)setRestart(n=>n+1);setReplaying(skillEnded?true:!playVerified);}}>
               {playVerified&&!skillEnded?<Pause size={15}/>:<Play size={15}/>}{playVerified&&!skillEnded?'Pause':skillEnded?'Play again':'Play'}</button>
-            <progress id="skill-progress" max={skillDuration(replay!)} value={skillTime} aria-label="Trajectory time"/>
-            <span id="skill-time">{skillTime.toFixed(1)} / {skillDuration(replay!).toFixed(1)} s</span>
+            <button type="button" id="skill-replay" onClick={()=>{setRestart(n=>n+1);setReplaying(true);}}><RotateCcw size={15}/>Replay</button></>}
+          <div className="skill-phase" role="status"><strong id="skill-phase" aria-live="polite">{verified?'Verified trajectory · ':'Fitting · '}{robotMode==='proxy'?'G1-sized proxy · ':''}{skillPhaseLabel(skillPlay.phase,replay?stages[skillStep][1]:'testing grasp parameters',place)}</strong>
+            <small>Bowl {skillNow?`${skillNow.bowl[2].toFixed(2)} m high · ${Math.hypot(skillNow.bowl[0]-skillData.target[0],skillNow.bowl[1]-skillData.target[1]).toFixed(2)} m from the ${place}`:''}</small>
+            {verified&&<progress id="skill-progress" max={skillDuration(replay!)} value={skillTime} aria-label="Trajectory time"/>}</div>
+          {verified&&<>
+            <output id="skill-time">{skillTime.toFixed(1)} / {skillDuration(replay!).toFixed(1)} s</output>
             <button type="button" id="skill-bowl-view" onClick={()=>stage.current?.skillView('bowl')}>Bowl view</button>
             <button type="button" id="skill-oven-view" onClick={()=>stage.current?.skillView('oven')}>{place==='oven'?'Oven':'Landing'} view</button>
-          </div>}
+          </>}
         </div>}
-        {(map||preview)&&xy&&!skillData&&<div className="room-position" aria-label="Robot position">
-          <span>{robots[robot].name} · X {xy[0].toFixed(2)} · Y {xy[1].toFixed(2)} m</span>
-          {job?.frame&&<span>{job.frame.destination?.startsWith('push')?'Bowl':target==='home'?'Start':target}</span>}
-        </div>}
-        {sceneError && <p className="scene-error" role="alert">{sceneError}</p>}
-        <div className="view-bottom"><span>{job?.frame?
-          `${job.frame.time.toFixed(1)} s · ${Math.round(job.frame.error*100)} cm from ${job.frame.action==='home'?'start':'target'}`:'Drag to orbit · Scroll to zoom'}</span>
-          <span>{job?.version?'MuJoCo '+job.version:'Simulation only'}</span></div>
       </section>
     </div>
-    <footer>{custom?'Imported collision geometry · Coordinates relative to the robot’s start · Simulation only':<>
-      {kitchen&&<>World Labs · Rustic kitchen · Estimated dimensions · Saved scan detections and simulator pose<br/></>}Object adapted from <a href="https://huggingface.co/datasets/nvidia/simready-assets">NVIDIA SimReady Assets</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Estimated mass and friction</>}</footer>
-  </main>;
+  </Shell>;
 }

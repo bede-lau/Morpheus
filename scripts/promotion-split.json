@@ -1,0 +1,126 @@
+{
+ "id": "promotion-draft-2",
+ "status": "Draft. It is frozen, with a new id, only after the user has decided on rolling friction, and before any policy runs on it.",
+ "training": {
+  "objects": "procedural shapes in pipeline.training.train_grasp only",
+  "first": 65500000,
+  "last": 65999999
+ },
+ "development": {
+  "first": 65000000,
+  "last": 65499999,
+  "repeats": 16,
+  "families": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"]
+ },
+ "rounds": [
+  {
+   "evaluation": 100000000,
+   "confirmation": 100100000
+  },
+  {
+   "evaluation": 100200000,
+   "confirmation": 100300000
+  }
+ ],
+ "lines": {
+  "new shapes": ["comb", "triangle", "ladder", "funnel", "cradle"],
+  "shapes that resemble training shapes": ["pinwheel", "lattice", "towers"]
+ },
+ "cases": [
+  {
+   "role": "unseen",
+   "track": "given",
+   "repeats": 24,
+   "layouts": ["scatter", "huddle"],
+   "stations": ["kitchen", "workshop"],
+   "scenes": [
+    ["comb", "cup", "lemon"],
+    ["triangle", "sponge", "apple"],
+    ["ladder", "avocado", "cup"],
+    ["funnel", "lemon", "bottle"],
+    ["pinwheel", "apple", "sponge"],
+    ["towers", "cup", "avocado"],
+    ["lattice", "bottle", "lemon"],
+    ["cradle", "apple", "cup"]
+   ]
+  },
+  {
+   "role": "unseen",
+   "track": "given",
+   "repeats": 32,
+   "layouts": ["scatter", "huddle"],
+   "stations": ["kitchen", "workshop"],
+   "scenes": [
+    ["comb", "cup", "lemon"],
+    ["triangle", "sponge", "apple"],
+    ["ladder", "avocado", "cup"],
+    ["funnel", "lemon", "bottle"],
+    ["pinwheel", "apple", "sponge"],
+    ["towers", "cup", "avocado"],
+    ["lattice", "bottle", "lemon"],
+    ["cradle", "apple", "cup"]
+   ],
+   "moves": ["left", "right", "forward", "back", "right", "forward", "back", "left", "forward", "back", "left", "right", "back", "left", "right", "forward"]
+  },
+  {
+   "role": "earlier",
+   "track": "given",
+   "repeats": 16,
+   "layouts": ["tabletop", "pantry"],
+   "stations": ["kitchen", "workshop"],
+   "scenes": [
+    ["bottle", "lemon", "sponge"],
+    ["tape roll", "cup", "apple"],
+    ["lantern", "avocado", "lemon"],
+    ["water bottle", "sponge", "cup"],
+    ["avocado", "apple", "bottle"],
+    ["cup", "lemon", "tape roll"],
+    ["lemon", "bottle", "avocado"],
+    ["sponge", "cup", "tape roll"]
+   ]
+  },
+  {
+   "role": "earlier",
+   "track": "given",
+   "repeats": 16,
+   "layouts": ["tabletop", "pantry"],
+   "stations": ["kitchen", "workshop"],
+   "scenes": [
+    ["bottle", "lemon", "sponge"],
+    ["tape roll", "cup", "apple"],
+    ["lantern", "avocado", "lemon"],
+    ["water bottle", "sponge", "cup"],
+    ["avocado", "apple", "bottle"],
+    ["cup", "lemon", "tape roll"],
+    ["lemon", "bottle", "avocado"],
+    ["sponge", "cup", "tape roll"]
+   ],
+   "moves": ["left", "right", "forward", "back", "right", "forward", "back", "left", "forward", "back", "left", "right", "back", "left", "right", "forward"]
+  },
+  {
+   "role": "whole",
+   "track": "full",
+   "repeats": 6,
+   "layouts": ["tabletop", "pantry"],
+   "stations": ["kitchen"],
+   "scenes": [
+    ["avocado", "lemon", "cup"],
+    ["water bottle", "apple", "sponge"],
+    ["bottle", "lemon", "tape roll"],
+    ["lantern", "cup", "apple"]
+   ]
+  },
+  {
+   "role": "absent",
+   "track": "full",
+   "repeats": 4,
+   "layouts": ["tabletop", "pantry"],
+   "stations": ["kitchen"],
+   "scenes": [
+    ["toy car", "cup", "apple"],
+    ["stereo", "lemon", "sponge"],
+    ["chair", "avocado", "bottle"]
+   ]
+  }
+ ]
+}

@@ -27,6 +27,7 @@ from .plan import CAPABILITIES, EXAMPLES, MAX_REQUEST, verify_request
 from .trial import Trial, evaluate
 from . import compute, so101, so101_ppo
 from .discovery_service import DiscoveryJobs, register_discovery, run_busy
+from .room_service import RoomStore, register_rooms
 
 RUNS = ROOT / ".morpheus/training"
 PREFIX = "/api/training"
@@ -567,7 +568,7 @@ def app():
     creation = asyncio.Lock()
     previews = asyncio.Semaphore(2)
     jobs, tasks = {}, set()
-    discovery = DiscoveryJobs(ROOT / "output" / "skill-discovery")
+    discovery = DiscoveryJobs(ROOT / "output" / "skill-discovery",RoomStore(Path(os.getenv("MORPHEUS_ROOMS",ROOT / "output" / "rooms"))))
 
     def busy():
         return run_busy(jobs,discovery)
@@ -712,6 +713,8 @@ def app():
 
     service.router.add_get(PREFIX+"/compute",compute_info)
     service.router.add_get(PREFIX+"/{id}/policy",download_policy)
+
+    register_rooms(service,PREFIX,discovery.rooms)
     register_discovery(service,PREFIX,discovery,creation,busy)
     service.router.add_post(PREFIX+"/environment",preview_environment)
     service.router.add_get(PREFIX+"/kitchen/{robot}",kitchen)

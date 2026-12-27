@@ -10,13 +10,15 @@ import time
 
 import numpy as np
 
-from . import discovery_backdrop, semantic_grasp_transfer, semantic_model, semantic_owl, semantic_scene
+from . import discovery_backdrop, semantic_grasp_transfer, semantic_model, semantic_owl, semantic_ranking, semantic_scene
 from .discovery_physics import Cancelled, poll
 from .kitchen_manipulation import (
     MAX_SEGMENTS, MAX_STEPS, lift_replay_span, parse_task, _library, _seed,
 )
 from .kitchen_manipulation_physics import HEIGHT, HOLD, PAD_FORCE, TARGET_MEASUREMENTS, ManipulationBench
-from .semantic_grasp import antipodal_sites
+from .policy_perception import make_target
+from .policy_rig import G1
+from .semantic_grasp import antipodal_sites, beside_palm, rests_on_palm
 from .semantic_perception import LABEL, MIN_SUPPORT_SCORE, SelectionError, SemanticTracker, _supports_shallow_lock
 from .semantic_pinch import depth_pinch
 from .semantic_request import UNSUPPORTED, UnsupportedRequest, claims_functional_state, head
@@ -26,11 +28,13 @@ from .vision_verifier import CameraRun, manipulation_verdict, preview_images, ve
 
 SCHEMA = 8
 BUDGET = 48
-SEARCH_SECONDS = 14
+# CPU-time safety net; BUDGET and MAX_STEPS bound the search on any machine.
+SEARCH_SECONDS = 30
 LIBRARY_NAME = "semantic-camera-skills.json"
 PROMPT = re.compile(r"(?:pick up|lift) (?:the |an? )?(.+)")
 PROVENANCE = dict(schema=SCHEMA,mode="semantic-camera",model=semantic_model.MODEL,revision=semantic_model.REVISION,
-                  confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION)
+                  confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION,
+                  selector=semantic_ranking.digest())
 LAYOUTS = semantic_scene.LAYOUTS
 
 
@@ -114,10 +118,17 @@ def _valid_reference_evidence(query, reference, evidence):
     if (not isinstance(physical,dict) or set(physical)!=set(floors)
             or not all(finite(physical[k]) and physical[k]+1e-9>=v for k,v in floors.items())):
         return False
-    if not isinstance(selection,dict) or set(selection)!={"status","confidence","runner_up","confirmer"}:
+    if not isinstance(selection,dict):
         return False
-    owl = selection["confirmer"]
-    if (not isinstance(owl,dict) or set(owl)!={"status","confidence","margin"}
+    calibrated = set(selection)=={"status","confidence","runner_up","method"}
+    if not calibrated and set(selection)!={"status","confidence","runner_up","confirmer"}:
+        return False
+    owl = selection.get("confirmer")
+    if calibrated:
+        if (selection["method"]!="calibrated" or not finite(selection["confidence"]) or not finite(selection["runner_up"])
+                or not _supports_shallow_lock(selection)):
+            return False
+    elif (not isinstance(owl,dict) or set(owl)!={"status","confidence","margin"}
             or not all(finite(v) for v in (selection["confidence"],selection["runner_up"],
                                           owl["confidence"],owl["margin"]))
             or not _supports_shallow_lock(selection)):
@@ -140,8 +151,11 @@ def _capture_reference_evidence(query, reference, crop, result):
     for side in ("left","right"):
         physical[side+"_force"] = (forces.get(side) or {}).get("min")
     selection = {k:recognition.get(k) for k in ("status","confidence","runner_up")}
-    selection["confirmer"] = {k:(recognition.get("confirmer") or {}).get(k)
-                              for k in ("status","confidence","margin")}
+    if recognition.get("method")=="calibrated":
+        selection["method"] = "calibrated"
+    else:
+        selection["confirmer"] = {k:(recognition.get("confirmer") or {}).get(k)
+                                  for k in ("status","confidence","margin")}
     payload = dict(physical=physical,selection=selection,crop_sha256=sha256(crop.tobytes()).hexdigest())
     try:
         bound = dict(payload,sha256=_reference_digest(query,reference,payload))
@@ -314,12 +328,29 @@ def _transfer_anchor(feedback):
                  if e.label==LABEL and e.state=="tracked"),None)
 
 
+def _turned_sites(observation, estimate, cloud):
+    """Up to three turned grips. One that would put the palm on the object gives way to one that goes down beside it."""
+    sites = antipodal_sites(*cloud)
+    if not observation.commands:
+        # Before the first command there is no palm pose to refine the depth-only sites.
+        return sites
+    command = observation.commands[-1]
+    target = make_target(cloud,estimate.pos_base,observation.depth,observation.calibration,G1,command.tool,command.wrist_yaw)
+    blocked = rests_on_palm(sites,target,G1)
+    if len(sites) and not blocked.any():
+        return sites
+    better = beside_palm(target,G1)
+    if not better:
+        return sites
+    return (*better,*(s for s,b in zip(sites,blocked) if not b),*(s for s,b in zip(sites,blocked) if b))[:3]
+
+
 def _yaw_recoveries(initial, cloud):
     estimate = next((e for e in initial.observation.estimates if e.label==LABEL and e.state=="tracked"),None)
     if cloud is None or estimate is None:
         return ()
     plans = []
-    for x,y,z,yaw in antipodal_sites(*cloud):
+    for x,y,z,yaw in _turned_sites(initial.observation,estimate,cloud):
         dx,dy,dz = (float(a-b) for a,b in zip((x,y,z),estimate.pos_base))
         clearance = float(max(.065,estimate.extent[2]+.025-dz))
         plans.append([("move",LABEL,dx,dy,dz+clearance,0.,yaw,112),
@@ -529,9 +560,12 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             if grasp_failure and recovery_plan and not recovering and (
                     visits>=BUDGET or elapsed>=SEARCH_SECONDS-4):
                 return None
-            if yaw_plans and not recovering and visits>=8 and (
-                    visits>BUDGET-len(yaw_plans)-1 or elapsed>=SEARCH_SECONDS-7):
-                return None
+            if yaw_plans and not recovering and visits>=8:
+                # A turned approach has eight segments. Reserve time for each
+                # alternative, including a straight retry after a failed lift.
+                reserve_seconds = 5*len(yaw_plans) + (4 if grasp_failure and recovery_plan else 0)
+                if visits>BUDGET-len(yaw_plans)-1 or elapsed>=SEARCH_SECONDS-reserve_seconds:
+                    return None
             if not reserve(plan,trial_slot=True):
                 return None
             steps += cost

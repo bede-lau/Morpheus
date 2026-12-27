@@ -99,3 +99,9 @@ The actual reference fixture checked on 1 November 2026 compiled 111 colliders i
 ## What the consumer must still establish
 
 Before relying on the scene for training or evaluation, verify scale, gravity alignment, floor placement, openings, missing obstacles, free space beneath furniture, and collision approximations relevant to the task. Occupied-column proposals can fill open space beneath observed surfaces; unobserved space may still contain obstacles. No semantic object recognition, articulated drawers/doors, robot access, grasp quality, or policy performance is established by this export.
+
+## Measured rooms and separate sizes
+
+A room saved in the app is a `calibrated-room` record, not a `scene.json`. It names its scan, its measurements, its solid shapes and its objects, and refuses training when they do not belong together. See [measured rooms](MEASURED_ROOMS.md).
+
+`simready-replacements` stays at version 1. An object may carry `dimensions: [x, y, z]` in metres, along its own axes before it is turned, or a `scale` of three numbers. `dimensions` wins when both are there. A file with one number in `scale` means what it always did.

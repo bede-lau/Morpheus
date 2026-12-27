@@ -1,0 +1,8 @@
+{
+ "by": "the session that works on issue 35",
+ "source": "Issue 30's training run (branch commit 370f561, recipe 5360b0b3b3574ca4). Weights 2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190",
+ "training": [[61500000, 61504499], [61750000, 61754559]],
+ "tuning": [[61000000, 61299999], [65350000, 65360127]],
+ "objects": ["box", "cylinder", "ellipsoid", "dome", "stack", "ring", "handle", "cross", "neck", "cased",
+             "fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"]
+}

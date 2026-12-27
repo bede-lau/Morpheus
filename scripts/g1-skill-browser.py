@@ -181,7 +181,7 @@ def run(browser, args):
     page.on("response", response)
     try:
         page.goto(f"{args.url}/?view=train&room=kitchen&robot=g1", wait_until="domcontentloaded")
-        page.get_by_role("heading", name="Rustic kitchen", exact=True).wait_for()
+        page.get_by_role("heading", name="Walk a route", exact=True).wait_for()
         page.locator("canvas[data-kitchen=ready]").wait_for()
         train = page.get_by_role("button", name="Train and watch")
         ready = monotonic() + 60
