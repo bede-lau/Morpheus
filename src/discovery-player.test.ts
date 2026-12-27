@@ -518,6 +518,9 @@ test('a measured room suggests one request of each kind that works and gives eac
   const actions=[row('lift','Pick up the mug'),row('lift','Pick up the cup'),row('on','Put the mug on the cup','Too small.'),row('on','Put the cup on the mug','Too small.'),row('open','Open the unit door')];
   assert.deepEqual(suggestActions(actions,['Push the mug 10 cm back','Push the cup 10 cm back']),['Pick up the mug','Open the unit door','Push the mug 10 cm back']);
   assert.deepEqual(refusedActions(actions),[{reason:'Too small.',texts:['Put the mug on the cup','Put the cup on the mug']}]);
+  const untried={...row('lift','Pick up the jug'),tried:false};
+  assert.deepEqual(suggestActions([untried,...actions])[0],'Pick up the mug');
+  assert.deepEqual(refusedActions([untried]),[]);
   assert.deepEqual(suggestActions(),[]);
 });
 

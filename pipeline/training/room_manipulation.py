@@ -248,7 +248,20 @@ def _free(place, spot, radius, skip=()):
     return True
 
 
+def _tried(o):
+    """Is this like the things the hand has picked up in measured rooms: a round mug and a cup?"""
+    x, y, z = o["dimensions"]
+    return o["shape"] == "cylinder" and .065 <= min(x, y) <= .08 and max(x, y) <= .115 and .08 <= z <= .12 and .15 <= o["mass"] <= .22
+
+
+def _tried_beside(o):
+    """Is this like the things a mug or cup has been put on or beside: a flat book?"""
+    x, y, z = o["dimensions"]
+    return o["shape"] == "box" and .115 <= min(x, y) and max(x, y) <= .225 and .02 <= z <= .035
+
+
 def _actions(place):
+    """`ready` says that a request can be asked, `tried` that requests like it have passed. Only those are suggested."""
     rows = []
 
     def add(action, target, text, problem, **more):
@@ -256,13 +269,13 @@ def _actions(place):
         rows.append(dict(action=action, target=target, text=text, ready=problem is None, code=code, reason=reason, **more))
 
     for o in place.items:
-        name, held, radius = o["category"], _hold_problem(place, o), _radius(o)
-        add("lift", name, f"Pick up the {name}", held)
+        name, held, radius, tried = o["category"], _hold_problem(place, o), _radius(o), _tried(o)
+        add("lift", name, f"Pick up the {name}", held, tried=tried)
         for side, way in (("left", (0, -1)), ("right", (0, 1)), ("forward", (-1, 0)), ("back", (1, 0))):
             spot = np.add(o["xy"], np.multiply(way, ASIDE_BY))
             words = {"left": "to the left", "right": "to the right"}.get(side, side)
             blocked = None if _free(place, spot, radius, (o["ident"],)) else ("no_space", f"There is no free space for the {name} on that side.")
-            add("move", name, f"Move the {name} {words}", held or blocked, side=side)
+            add("move", name, f"Move the {name} {words}", held or blocked, side=side, tried=tried)
         for r in place.items:
             if r is o:
                 continue
@@ -275,16 +288,16 @@ def _actions(place):
                 top = "no_space", f"The {other} is too small to hold the {name}."
             elif r["dimensions"][2] + o["dimensions"][2] > TALLEST:
                 top = "out_of_reach", f"The {other} is too high to put the {name} on."
-            add("on", name, f"Put the {name} on the {other}", held or unseen or top, reference=other)
+            add("on", name, f"Put the {name} on the {other}", held or unseen or top, reference=other, tried=tried and _tried_beside(r))
             spots = [np.add(r["xy"], np.multiply((math.cos(a), math.sin(a)), _radius(r) + radius + .045)) for a in np.arange(0, 2 * math.pi, math.pi / 12)]
             room = None if any(_free(place, spot, radius, (o["ident"],)) for spot in spots) else ("no_space", f"There is no free space beside the {other}.")
-            add("beside", name, f"Put the {name} beside the {other}", held or unseen or room, reference=other)
+            add("beside", name, f"Put the {name} beside the {other}", held or unseen or room, reference=other, tried=tried and _tried_beside(r))
     for o in place.area.fixed:
         far = "out_of_reach", f"The {o.name} is out of reach of the robot."
-        add("lift", o.name, f"Pick up the {o.name}", far)
+        add("lift", o.name, f"Pick up the {o.name}", far, tried=False)
         for r in place.items:
             for action in ("on", "beside"):
-                add(action, r["category"], f"Put the {r['category']} {action} the {o.name}", _hold_problem(place, r) or far, reference=o.name)
+                add(action, r["category"], f"Put the {r['category']} {action} the {o.name}", _hold_problem(place, r) or far, reference=o.name, tried=False)
     return rows
 
 
@@ -342,7 +355,8 @@ def door_actions(record):
         except NoDoor as exc:
             problem = exc.code, str(exc)
         code, reason = problem or (None, None)
-        rows.append(dict(action="open", target=door["label"], text=f"Open the {door['label']}", ready=problem is None, code=code, reason=reason))
+        tried = .35 <= door["panel"]["size"][0] <= .49 and .99 <= door["handle"][2] <= 1.13     # the doors that have been opened
+        rows.append(dict(action="open", target=door["label"], text=f"Open the {door['label']}", tried=tried, ready=problem is None, code=code, reason=reason))
     return rows
 
 

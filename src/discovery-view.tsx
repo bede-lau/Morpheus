@@ -6,7 +6,7 @@ import { readRecent, saveRecent, type Recent } from './ui/recent';
 import { ReuiSelect } from './reui-dropdown';
 import { RoomProblems } from './room-review';
 import { listRooms, type RoomCheck, type RoomSummary } from './rooms';
-import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
+import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, triedActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
 import { isStepsTask, stopText, usePlan, type Plan } from './discovery-steps';
 import { StepsList } from './discovery-steps-list';
 import { discoveryScene } from './discovery-scene';
@@ -232,7 +232,7 @@ export default function Discovery(){
   }
 
   const refused=refusedActions(actions);
-  const allExamples=ownRoom?[...actions.filter(a=>a.ready).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
+  const allExamples=ownRoom?[...triedActions(actions).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
   // Lead with everyday requests; the full list stays one click away.
   const lead=ownRoom?suggestActions(actions,examples):[...experimental.filter(t=>/^pick up/i.test(t)).slice(0,1),...policyExamples.slice(0,1),...stepExamples.slice(0,1),...examples.slice(0,stepExamples.length?1:2)].filter(t=>allExamples.includes(t));
   const example=(text:string)=><li key={text}><button type="button" aria-pressed={text===task} disabled={live} onClick={()=>editTask(text)}>{text}{(experimental.includes(text)||stepExamples.includes(text))&&' (experimental)'}</button></li>;
