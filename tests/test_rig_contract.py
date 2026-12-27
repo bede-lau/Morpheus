@@ -8,7 +8,7 @@ import numpy as np
 from pipeline.training import robots
 from pipeline.training.grasp_policy import GraspPolicy
 from pipeline.training.kitchen_manipulation_physics import STATIONS
-from pipeline.training.policy_interface import InvalidObservation, Look, Setpoint, limit
+from pipeline.training.policy_interface import InvalidObservation, Look, Setpoint, Target, limit
 from pipeline.training.vision_hooks import CameraFault
 from tests.rig_episode import episode, variation
 
@@ -78,6 +78,43 @@ class RigContract:
                     now = limit(rig,now,goal,DT)
                 self.assertLess(math.dist(now.tool,goal.tool),.003,(row,goal))
                 self.assertLess(abs(now.yaw-goal.yaw),.02,(row,goal))
+
+    def carrier(self, plan, spot, support):
+        """A policy that has just lifted something at ``plan`` and is about to put it down at ``spot``."""
+        policy = GraspPolicy(None,place="left")
+        policy.rig,policy.plan,policy.goal_spot = self.robot.rig,plan,spot
+        policy.target = Target(np.array((plan[:3],plan[:3])),support,tuple(plan[:3]),np.empty((0,3)),np.empty((0,3)))
+        policy.clutter,policy.travel,policy.wait = policy.target.clutter,self.robot.rig.high[2]-.02,0
+        policy.shift,policy.creeping = None,False
+        return policy
+
+    def test_a_carry_and_the_way_back_reach_their_end(self):
+        rig,rng = self.robot.rig,np.random.default_rng(6)
+        rows = poses(rig,rng,60)
+        done = 0
+        for plan in rows:
+            plan = np.array((*plan[:3],rig.wind(plan)))
+            if plan[2]+rig.rise>rig.high[2]:      # stepping aside does not cap its height yet, see issue 33
+                continue
+            for other in rows:
+                spot = np.array((*other[:2],plan[2],plan[3]))
+                if (not .10<math.dist(plan[:2],spot[:2])<.30 or not rig.reaches(spot[None])[0]
+                        or abs(rig.wind(spot)-spot[3])>1e-6):
+                    continue
+                policy = self.carrier(plan,spot,plan[2]-.03)
+                now = Setpoint((*plan[:2],plan[2]+rig.rise),plan[3],rig.jaw_max)
+                for phase,end in (("carry",spot),("step_aside",plan)):
+                    policy.phase = phase
+                    for _ in range(200):
+                        action = getattr(policy,"_"+phase)(None,now)
+                        if isinstance(action,Look) or policy.phase!=phase:
+                            break
+                        now = limit(rig,now,action,DT)
+                    self.assertTrue(isinstance(action,Look) or policy.phase!=phase,(phase,plan,spot,now))
+                    self.assertLess(math.dist(now.tool[:2],end[:2]),.02)
+                done += 1
+                break
+        self.assertGreater(done,10)
 
     def test_the_simulated_hand_is_where_the_rig_says(self):
         robot = self.robot

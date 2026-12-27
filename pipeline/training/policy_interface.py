@@ -41,6 +41,7 @@ class Rig:
     mirrored = True     # both fingers move alike, so a grasp and its mirror image are the same grasp
     depth = math.inf    # how far an object may rise above the tool point before it meets the palm
     rise = .125         # how far a held object is lifted
+    turns = ()          # turns of a held object to try when no spot can be reached with the wrist as it is, rad
 
     def hand(self, tool, yaw):
         """The hand's solids at one pose, in the tool frame turned by ``yaw``. The palm comes first."""
@@ -65,6 +66,10 @@ class Rig:
     def aside(self, tool):
         """Where the hand draws back to, level, so that it hides as little as possible."""
         return self.low[0],tool[1]
+
+    def detour(self, start, goal):
+        """Meters of extra way worth taking rather than setting a held object down with the hand here."""
+        return 0.
 
     def pace(self, current, following, dt):
         """Change a limited step that the robot still could not follow."""

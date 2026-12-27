@@ -36,6 +36,7 @@ NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now se
 REST = 8                # frames for a released object to settle before the hand leaves
 GENTLE = .006           # meters per frame while a finger may meet the object
 SET_DOWN = .002         # height of the object's base above the surface when the fingers open
+TURN_STEP = .04         # rad per frame while something is held
 DIRECTIONS = {"left":(0.,1.),"right":(0.,-1.),"forward":(1.,0.),"back":(-1.,0.)}
 BACK = .032             # furthest that the back of any development object reached past its visible points
 PLACE_MIN,PLACE_GOOD,PLACE_MAX = .10,.12,.34
@@ -76,7 +77,7 @@ class GraspPolicy:
         self.unseen = 0
         self.still = 0
         self.plan = None
-        self.goal_spot = None
+        self.goal_spot = self.landing = None
         self.aside = False
         self.rested = 0
         self.creeping = False
@@ -417,6 +418,7 @@ class GraspPolicy:
         """Carry slowly: the pads hold by friction alone."""
         delta = np.subtract((x,y,z),now.tool)
         delta *= min(1.,step/max(np.linalg.norm(delta),1e-9))
+        yaw = now.yaw+min(TURN_STEP,max(-TURN_STEP,yaw-now.yaw)) if abs(yaw-now.yaw)>TURN_STEP else yaw
         return self._to(*np.add(now.tool,delta),yaw,self.rig.jaw_max,phase)
 
     def _lift(self, seen, now):
@@ -469,6 +471,7 @@ class GraspPolicy:
         self.returning = self.goal_spot is None
         if self.returning:      # straight down again, the way it came up
             self.goal_spot = self.plan.copy()
+            self.landing = np.median(self.target.points[:,:2],axis=0)
         self.shift = None
         self._enter("lower" if self.returning else "carry")
         return None
@@ -510,13 +513,26 @@ class GraspPolicy:
     # Placing ------------------------------------------------------------------
     def _spot(self, surface):
         """Nearest visible patch of surface that fits the object and the open hand."""
-        points,(dx,dy) = self.target.points,DIRECTIONS[self.place]
+        points = self.target.points
         centroid = np.median(points[:,:2],axis=0)
         radius = np.quantile(np.linalg.norm(points[:,:2]-centroid,axis=1),.97)
         reach = radius+.022
         cell = .015
         seen = {tuple(c) for c in np.floor(surface[:,:2]/cell).astype(int)}
         offsets = [(i,j) for i in range(-6,7) for j in range(-6,7) if math.hypot(i,j)*cell<=reach]
+        for turn in (0.,*self.rig.turns):
+            best = self._spot_turned(turn,centroid,radius,seen,cell,offsets)
+            if best is not None:
+                self.landing = best[2]
+                return best[1]
+        return None
+
+    def _spot_turned(self, turn, centroid, radius, seen, cell, offsets):
+        dx,dy = DIRECTIONS[self.place]
+        c,s = math.cos(turn),math.sin(turn)
+        # The hand keeps its place on the object, so it moves around the object's middle as both turn.
+        arm = self.plan[:2]-centroid
+        arm = np.array((c*arm[0]-s*arm[1],s*arm[0]+c*arm[1])) if turn else arm
         best = None
         for step in np.arange(PLACE_MIN,PLACE_MAX,.015):
             for side in np.arange(-.12,.121,.02):
@@ -528,7 +544,9 @@ class GraspPolicy:
                 base = np.floor(spot/cell).astype(int)
                 if np.mean([(base[0]+i,base[1]+j) in seen for i,j in offsets])<.85:
                     continue
-                tool = np.array((*(self.plan[:2]+move),self.plan[2],self.plan[3]))
+                tool = np.array((*(centroid+arm+move if turn else self.plan[:2]+move),self.plan[2],self.plan[3]+turn))
+                if abs(self.rig.wind(tool)-tool[3])>1e-6:       # the wrist would have to pass its end stop on the way
+                    continue
                 if not self.rig.reaches(tool[None])[0]:
                     continue
                 if not grasp_model.clear(tool[None],self.target,self.rig,margin=BACK)[0]:
@@ -536,9 +554,10 @@ class GraspPolicy:
                 if self.creeping and self._passes_over(centroid,move,radius):
                     continue
                 cost = step+.6*abs(side)+4*max(0.,PLACE_GOOD-step)     # a little further is safer than just enough
+                cost += self.rig.detour(self.plan,tool)
                 if best is None or cost<best[0]:
-                    best = cost,tool
-        return None if best is None else best[1]
+                    best = cost,tool,spot
+        return best
 
     def _passes_over(self, start, way, radius):
         """Whether an object that slipped out on the way could land on a neighbour."""
@@ -563,7 +582,7 @@ class GraspPolicy:
         height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise,self._highest_on_the_way()+hang+.045)))
         if now.tool[2]<height-.003 and np.linalg.norm(np.subtract(now.tool[:2],(x,y)))>.01:
             return self._gentle(now,now.tool[0],now.tool[1],height,yaw,"carry")
-        if not self._there(now,x,y,height):
+        if not self._there(now,x,y,height,yaw):
             return self._gentle(now,x,y,height,yaw,"carry",.014)
         self._enter("lower")
         return self._lower(seen,now)
@@ -615,8 +634,7 @@ class GraspPolicy:
         return self._look("retreat")
 
     def _after_retreat(self, seen, now):
-        moved = self.goal_spot[:2]-self.plan[:2]
-        expected = np.median(self.target.points[:,:2],axis=0)+moved
+        expected = self.landing
         self.origin = expected
         if self.returning and self.creeping:
             return Stop("The object was slipping in the fingers and the way to that side passes over something else, so it was put back. "
