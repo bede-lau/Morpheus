@@ -108,7 +108,7 @@ export default function ArmTraining(){
     transport('/compute',{cache:'no-store'}).then(async res=>{
       if(res.ok){setChoices(await res.json());setPaired(true);}
       else throw new Error();
-    }).catch(()=>setError(HOSTED?'Connection failed. Allow local network access and reopen the helper, or choose Browser CPU.':'Local worker unavailable. Run python3 scripts/train.py from the repository.'));
+    }).catch(()=>setError(HOSTED?'Connection failed. Allow local network access or restart the helper with --local-viewer.':'Local worker unavailable. Run python3 scripts/train.py from the repository.'));
   },[]);
   async function importPolicy(file:File){
     setBusy(true);setError('');setInitial(undefined);setConsent(false);
@@ -315,6 +315,7 @@ export default function ArmTraining(){
                 <h3>Connect {device==='modal'?'your Modal account':device==='cuda'?'an NVIDIA GPU':'the native trainer'}</h3>
                 <p>Download the helper. In your downloads folder, run this with Python 3.10 or newer.</p>
                 <code>{commandLine}</code>
+                {pair&&!paired&&<p>If the browser blocks the connection, stop the helper with Ctrl+C and run <code>{commandLine} --local-viewer</code> to open the trainer locally.</p>}
                 <p>First use installs PyTorch and MuJoCo. {device==='modal'?'Sign in to Modal when prompted. Charges start only when you confirm a job.':device==='cuda'?'Requires an NVIDIA driver with CUDA support.':''} Keep the terminal open. Continue in the new paired tab and allow local network access.</p>
               </section>}
               {HOSTED&&paired&&!needsConnect&&device!=='browser'&&<small role="status">Morpheus Connect · Connected</small>}
@@ -364,7 +365,7 @@ export default function ArmTraining(){
           {active&&!live&&<div className="arm-monitor" role="status">
             <div><i/>{arm?.hardware??label}<span>{point?'Update '+point.update+' / '+arm!.updates:'Connecting…'}</span></div>
             <progress max={arm?.updates??40} value={point?.update} aria-label="Live training"/>
-            <small>{point?.update===0&&runSetup.device!=='cpu'?'Preparing GPU kernels · '+elapsed+'s in view':point?point.placed+' / '+point.trials+' practice placements':job?.logs.at(-1)?.message}</small>
+            <small>{point?.update===0&&['cuda','modal'].includes(runSetup.device)?'Preparing GPU kernels · '+elapsed+'s in view':point?point.placed+' / '+point.trials+' practice placements':job?.logs.at(-1)?.message}</small>
           </div>}
           <div className="stage-bottom">
             {hasClip&&!active&&<div className="seg arm-compare" role="group" aria-label="Compare policies">
