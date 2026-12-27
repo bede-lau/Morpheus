@@ -492,15 +492,18 @@ def test_an_unsure_name_gets_a_closer_picture_without_any_motion(tmp_path, stati
     items = semantic_scene.scene(82000000,categories=("cup","sponge"))
     with mock.patch.object(grasp_model,"load",Centered):
         room = SimulatedWorld(items,station=station)
-    model = mock.Mock(spec=world_module.semantic_model.Siglip)          # the joint selector is used only with this model
+    kind = world_module.semantic_model.Siglip
+    model = kind.__new__(kind)          # the joint selector works only with this model; its weights are never asked
     with (mock.patch.object(world_module.semantic_ranking,"locate",locate),mock.patch.object(world_module.semantic_ranking,"explain",lambda *a:"Not sure."),
           mock.patch.object(world_module.semantic_model,"load",lambda:model)):
-        before = room.data.qpos.copy()
+        before,told = room.data.qpos.copy(),room.data.ctrl.copy()
         task = S.start("move the cup to the left, then move the sponge forward",room,tmp_path/"c.json")
     assert task.status=="refused" and task.record["stop"]["code"]=="unsure" and room.commands==0
     height,width = room.camera["height"],room.camera["width"]
     assert asked==[(("cup","sponge","cup"),None),(("cup","sponge","cup"),(2*height,2*width,3))]
-    assert np.allclose(before,room.data.qpos,atol=.002)
+    # The arm sinks up to 1.3 cm into its resting pose when a scene starts, whatever is asked. Nothing is told to move.
+    assert np.array_equal(told,room.data.ctrl)
+    assert np.allclose(before[:7*len(items)],room.data.qpos[:7*len(items)],atol=.002)       # the objects
 
 
 def test_a_dark_closer_picture_leaves_the_first_answer(tmp_path):
