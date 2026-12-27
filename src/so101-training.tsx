@@ -35,6 +35,10 @@ const titles:Record<string,string>={checking:'Preparing the arm',training:'Train
 
 // Only loopback addresses are accepted. Remove the capability from history immediately.
 const pair=HOSTED?pairing(location.hash):undefined;
+// The optional Connect viewer serves the UI on the helper's own loopback origin.
+// Its API only runs paired jobs. Do not mistake that server for Railway.
+const hostedCPU=HOSTED&&(!pair||new URL(pair.endpoint).origin!==location.origin);
+const cameraDevice=hostedCPU?'hosted':'cpu';
 if(pair)history.replaceState(null,'',location.pathname+location.search);
 function transport(path:string,options:RequestInit={},hosted=false){
   if(!HOSTED||hosted)return fetch('/api/training/so101'+path,options);
@@ -116,7 +120,7 @@ export default function ArmTraining(){
       if(file.size>256*1024)throw new Error();
       const policy=JSON.parse(await file.text());
       if(policy?.format!=='morpheus.so101.ppo.v1'||!['state','camera'].includes(policy.sensor)||!policy.weights)throw new Error();
-      if(device==='browser'&&policy.sensor==='camera')setDevice('hosted');
+      if(device==='browser'&&policy.sensor==='camera')setDevice(cameraDevice);
       setSensor(policy.sensor);setInitial({name:file.name,policy});
     }catch{setError('Choose a compatible SO-101 PPO JSON policy under 256 KB.');}
     finally{setBusy(false);}
@@ -161,7 +165,7 @@ export default function ArmTraining(){
   useEffect(()=>{
     try{scene.current=armScene(host.current!,setError);}catch{setError('Enable WebGL 2 to see the simulation.');}
     const saved=new URLSearchParams(location.search).get('run');
-    if(saved&&/^[0-9a-f]{24}$/.test(saved)){
+    if((!HOSTED||hostedCPU)&&saved&&/^[0-9a-f]{24}$/.test(saved)){
       setBusy(true);
       request(saved,undefined,null,HOSTED).then(j=>{setJob(j);setTask(j.request);
         if(j.arm.setup){setSensor(j.arm.setup.sensor);setDevice(j.arm.setup.device);setGpu(j.arm.setup.gpu??'L4');}}).catch(e=>setError(e.message)).finally(()=>setBusy(false));
@@ -302,7 +306,7 @@ export default function ArmTraining(){
                   <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);setError('');
                     if(e.target.value==='browser'){setSensor('state');if(sensor==='camera')setInitial(undefined);}}}>
                     {HOSTED&&<option value="browser">Browser CPU</option>}
-                    {HOSTED&&<option value="hosted">Hosted CPU</option>}
+                    {hostedCPU&&<option value="hosted">Hosted CPU</option>}
                     <option value="cpu">{HOSTED?'Native CPU':'Local CPU · Free'}</option>
                     <option value="cuda" disabled={!HOSTED&&!choices.cuda}>Local NVIDIA GPU</option>
                     <option value="modal" disabled={!HOSTED&&!choices.modal}>Modal cloud</option>
@@ -310,12 +314,12 @@ export default function ArmTraining(){
                   </ReuiSelect>
                 </div>
                 <div className="field"><label htmlFor="sensor">Observation</label>
-                  <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);if(device==='browser'&&e.target.value==='camera')setDevice('hosted');setConsent(false);}}>
+                  <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);if(device==='browser'&&e.target.value==='camera')setDevice(cameraDevice);setConsent(false);}}>
                     <option value="state">Simulator state</option><option value="camera">RGB-D camera</option>
                   </ReuiSelect>
                 </div>
               </div>
-              {device==='browser'&&<p className="hint">Free · Runs in this tab with MuJoCo WebAssembly. Keep the tab open and save your weights before leaving. RGB-D is available on Hosted CPU.</p>}
+              {device==='browser'&&<p className="hint">Free · Runs in this tab with MuJoCo WebAssembly. Keep the tab open and save your weights before leaving. RGB-D is available on {hostedCPU?'Hosted CPU':'Native CPU'}.</p>}
               {device==='hosted'&&<p className="hint">Train on Morpheus without a local setup. Reopen this run in the same browser for up to an hour. Download the policy to keep it.</p>}
               {device==='hosted'&&initial&&<label className="arm-consent">
                 <input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
