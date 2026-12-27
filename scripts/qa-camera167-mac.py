@@ -26,7 +26,7 @@ CAMERA_INPUTS = {
     "pipeline/training/kitchen_manipulation_physics.py": "4489d55d906385e652f9581362dcfafa70d971b153db56c986fc3945da8abd85",
     "pipeline/training/semantic_lift.py": "14ae27f2c22c575a5cdfb5133c3b4caedf8d85eceb41c5b0b2f84169da6ebcbb",
     "pipeline/training/sensor_integrity.py": "45f46b8bc6203447e45ba5c789cb9edb164f671c96ccdc3ec2067d2ec9556c40",
-    "pipeline/training/vision_camera.py": "93b7d0f7b972bfd988f065921fde904a155228f46c43f819e60407f9a55b05ad",
+    "pipeline/training/vision_camera.py": "1eac6fd58d3f4a65a255781d8342ab4badbd952b9ddab10ec695bd339bf67a37",
     "pipeline/training/vision_verifier.py": "402370e3aa8c1e247f856472cc6abf31743d8c59d0785418edd2ea6555185543",
 }
 MODES = ("clean","shift-right","shift-left","mid-shift","blackout","mid-blackout","gray")
