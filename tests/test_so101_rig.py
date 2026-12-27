@@ -113,5 +113,30 @@ class Grading(unittest.TestCase):
             np.testing.assert_allclose(seen.world(point),data.xpos[body],atol=1e-12)
 
 
+class Rolling(unittest.TestCase):
+    def test_a_round_object_that_is_pushed_comes_to_rest(self):
+        """A lemon and an apple are set rolling at 0.2 m/s. Without rolling friction neither ever stops."""
+        for name in ("lemon","apple"):
+            with self.subTest(name=name):
+                bench = B.So101Bench(variation(categories=(name,)))
+                model,(data,home) = bench.model,bench.reset()
+                prop = bench.props[0]
+                joint = model.body_jntadr[prop]
+                at,to = model.jnt_qposadr[joint],model.jnt_dofadr[joint]
+                data.qpos[at:at+2] = 1.10,.72
+                speeds = []
+                for i in range(900):
+                    if i==100:
+                        height = data.xipos[prop][2]-bench.place.counter
+                        data.qvel[to+1] = .2
+                        data.qvel[to+3:to+6] = data.xmat[prop].reshape(3,3).T@np.array((-.2/height,0.,0.))
+                    bench.drive(data,home)
+                    mj.mj_step(model,data)
+                    speeds.append(np.linalg.norm(data.cvel[prop][3:]))
+                self.assertGreater(max(speeds[100:]),.1)
+                self.assertLess(max(speeds[-100:]),.003)
+                self.assertGreater(data.xipos[prop][2],bench.place.counter)
+
+
 if __name__=="__main__":
     unittest.main()
