@@ -1,0 +1,65 @@
+# First release · where it stands, 27 December 2026
+
+`feat/first-release` combines the redesign and issues 29, 30, 33, 34 and 36 with current `main`. **It is work in progress: not released, and not ready to merge.** Everything runs in simulation.
+
+The goal is a mostly usable first version for man-made objects of standard sizes: cup, sponge, bottle, water bottle and tape roll. Food comes later.
+
+## Results so far
+
+All of these come from development scenes. The final check on unseen scenes has not run.
+
+| Part | Result |
+|---|---|
+| Moving objects (issue 33), target given to the robot | 50 of 60 completed, 0 unsafe; the other 10 stopped because there was no clear space |
+| Finding objects by name (issue 29), no arm motion | bottle 44 of 48, tape roll 53 of 54, box 50 of 54, cup 35 of 37, sponge 50 of 53, water bottle 49 of 51 |
+| Asking for something that is not there, unfamiliar objects | wrong motion in 609 of 26,046 requests; 562 before the last refit |
+
+- **The recognition refit is an exception, not a pass.** Its rule, set beforehand, allowed no release object to get worse. The water bottle went from 50 to 49 of 51. Revert "Exception, not a pass: use issue 29's refit…" to go back; bottle and tape roll then have to come off the list.
+- **The robot now almost never asks.** With the refit it refuses when unsure: 0 questions in 2,113 requests for objects that were there, 15 before. The question limits in the selector still need setting for the new scores.
+
+## Tests
+
+**The full Python suite has not finished on this exact code.**
+
+| Run | Result |
+|---|---|
+| Website: type check and Node tests, this code | 154 pass, 0 fail |
+| SO-101, shared rig, room pictures, training floor, this code | 82 pass, 0 fail |
+| Recognition and the Discover service, this code | 136 pass, 1 fail (below) |
+| Full suite, on an earlier version (before the SO-101 fix and the refit) | still running when this was written: 78 of 120 files run, 72 clean |
+
+- **Known failure:** `test_the_robot_asks_only_when_the_object_fits_no_other_name`. It caught the real change described above, so it stays failing.
+- **Files with a failure in the earlier full run:** `test_rig_contract` (the SO-101 crashed; fixed), `test_room_pictures` (outdated test; corrected), `test_training_floor` (passes when rerun) and `test_sensor_integrity` (pinned hashes, see Known limits).
+- **Not run:** the browser check with a live worker, the rehearsal, the several-step requests and the final check.
+
+## Before a release
+
+1. Run the full Python suite on this exact code and explain every failure.
+2. Check Discover in the browser with the worker running, including a several-step request.
+3. Rehearse `scripts/release-split.json` on development seeds, then run the 24 several-step requests.
+4. Freeze, then run the final check **once**: 120 counter requests, old code against this one, and 32 in measured rooms. It needs zero unsafe moves, zero false "done" and at least as many completed as the old code. **Keep seeds 103000000 to 103000119 and 103100000 onward unseen until then.**
+5. Publish the G1 grasp weights as `grasp-v2.pt` on release `v0.1.0`. The setup command already points there and gives a 404 until then. SHA-256: `2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190`. Without the file, learned grasping is refused with a message. Mattlo0546 has it.
+
+## Known limits
+
+- Fish, avocado, apple, lemon and flat objects are not part of the release.
+- Boxes cannot be lifted in the measured rooms. The reading room's cup needs a separate look there.
+- One water bottle move (seed 66000004) stops although nothing touched the bottle: its colour match is 0.177 and the limit is 0.20.
+- Several-step requests stay experimental until at least half of the 24 finish.
+- The SO-101 is experimental and its weights are not published. See its branch below.
+- Hosted pages still send people to a local setup for teaching.
+- `scripts/qa-camera167-mac.py` pins the hashes of files that this branch changes on purpose, so one test in `test_sensor_integrity.py` fails. The camera stop itself passed with the pin lifted. **Bede: please decide whether to update the pins.**
+
+## Work that is not in this branch
+
+| Branch | What it holds |
+|---|---|
+| `issue-31-so101` | Newest SO-101 carrying fixes. On merged code 8 of 12 lifts worked, and the healthy-lift test drops the lemon. Merging needs both sides kept in `grasp_policy.py` and `test_rig_contract.py` |
+| `issue-29-round-4` | More development scenes for the next recognition round; nothing refitted |
+| `issue-34-room-actions` | A grip for turned flat objects (fish), and a runner for typed kitchen lifts that has not been run |
+| `issue-35-promotion` | Promotion checks. A stand-in passed both stages, which shows only that the path works |
+| `issue-37-bundles` | Repair bundles, waiting for a promoted policy |
+
+Issues 29 to 31 and 33 to 37 stay open, because their full goals are not met. Pull requests 26, 32, 39 and 40 are contained here; their review comments still apply.
+
+Start with [the developer handoff](DEVELOPER_HANDOFF.md) for setup, then [the manipulation policy](MANIPULATION_POLICY.md), [recognition](RECOGNITION.md), [measured rooms](MEASURED_ROOMS.md) and [several-step requests](TASK_SEQUENCES.md).
