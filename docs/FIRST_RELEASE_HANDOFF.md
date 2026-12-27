@@ -40,7 +40,7 @@ All of these come from development scenes. The final check on unseen scenes has 
 2. Check Discover in the browser with the worker running, including a several-step request.
 3. Rehearse `scripts/release-split.json` on development seeds, then run the 24 several-step requests.
 4. Freeze, then run the final check **once**: 120 counter requests, old code against this one, and 32 in measured rooms. It needs zero unsafe moves, zero false "done" and at least as many completed as the old code. **Keep seeds 103000000 to 103000119 and 103100000 onward unseen until then.**
-5. Publish the G1 grasp weights as `grasp-v2.pt` on release `v0.1.0`. The setup command already points there and gives a 404 until then. SHA-256: `2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190`. Without the file, learned grasping is refused with a message. Mattlo0546 has it.
+5. The G1 grasp weights are already public as an early download, `grasp-v2.pt` on the [`v0.1.0` pre-release](https://github.com/bede-lau/Morpheus/releases/tag/v0.1.0). Get them with `python pipeline/training/prepare_vision.py --model manipulation`, which checks the SHA-256: `2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190`. The tag points at work in progress, so **release the finished version under a new tag** and leave this file where it is.
 
 ## Known limits
 
