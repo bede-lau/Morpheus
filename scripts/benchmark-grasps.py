@@ -353,6 +353,8 @@ def main():
         return
     if args.out is None:
         parser.error("--out is required")
+    if PLAN[args.split].get("replaced"):
+        parser.error(f"Do not run {args.split}. Replaced {PLAN[args.split]['replaced']}.")
     missing = [name for name in SCAN if not (args.root/name).is_file()]
     if missing:
         parser.error(f"{args.root} has no {' and no '.join(missing)}. The kitchen would get a stand-in background.")
