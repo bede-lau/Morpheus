@@ -1,4 +1,5 @@
 """The step runner in the real simulator with a real camera. Only the names are given, so no model weights are needed."""
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -9,6 +10,8 @@ import pytest
 
 from pipeline.training import grasp_model, semantic_scene, task_placement as places, task_sequence as S
 from pipeline.training.kitchen_manipulation_physics import BASE
+from pipeline.training import task_world as world_module
+from pipeline.training.task_push import PushPolicy
 from pipeline.training.task_world import SimulatedWorld
 from pipeline.training.vision_hooks import FAULTS
 
@@ -199,3 +202,236 @@ class TestRelations:
         assert not places.holds("direction","right",self.block(.6,.1,0),start=(.6,0,0))
         assert not places.holds("direction","left",self.block(.6,.05,0),start=(.6,0,0))
         assert not places.holds("direction","left",self.block(.6,.1,0))
+        assert not places.holds("direction","left",self.block(.6,.1,0),start=(.6,0,0),doubt=True)       # a tipped fish: 7 cm, seen as 10
+        assert places.holds("direction","left",self.block(.6,.13,0),start=(.6,0,0),doubt=True)
+
+
+@pytest.mark.parametrize("side",["left","right","forward","back"])
+def test_a_push_slides_the_object_and_never_lifts_it(tmp_path, side):
+    room = world(spots=((1.15,.86),(.98,.62),(.98,1.10)))
+    start = room.data.xpos[room.bench.props[0]].copy()
+    final = S.start(f"push the cup {side}",room,tmp_path/"c.json").go()
+    evidence = room.attempts[-1]["evidence"]
+    assert final["status"]=="done",(final["stop"],room.attempts)
+    assert evidence["pushed"] and evidence["lift_height_max"]<.01 and not evidence["touched"]
+    assert np.linalg.norm(room.data.xpos[room.bench.props[0]]-start)>=places.MOVED
+
+
+def test_a_push_and_a_placement_work_in_one_task(tmp_path):
+    room = world(spots=((1.15,.80),(.98,.62),(.98,1.10)))
+    task = S.start("push the cup to the right, then put the sponge beside it",room,tmp_path/"c.json")
+    final = task.go()
+    assert final["status"]=="done",(final["stop"],room.attempts)
+    assert all(room.grader.finished(task.plan,room.data))
+
+
+def test_a_push_without_a_clear_way_does_not_start(tmp_path):
+    room = world(spots=((1.15,.80),(1.15,.96),(1.15,1.20)))         # the sponge stands to the right of the cup
+    task = S.start("push the cup to the right",room,tmp_path/"c.json")
+    assert task.status=="refused" and task.record["stop"]["code"] in ("no_space","no_grasp") and room.commands==0
+
+
+def test_only_the_robots_own_hand_excuses_hidden_surface():
+    room = world(spots=((1.15,.86),(.98,.62),(.98,1.10)))
+    seen = room.observe(["cup"],{})
+    frame,support = seen.detail[0],room.mine["cup"][1]
+    home = world_module.Setpoint(world_module.G1.home,0.,0.)
+    hidden = world_module.behind_hand(frame.depth,room.camera,support,home)
+    assert 20<len(hidden)<900
+    away = world_module.replace(home,tool=(home.tool[0],home.tool[1]+.6,home.tool[2]))       # as if something else stood there
+    assert len(world_module.behind_hand(frame.depth,room.camera,support,away))<.1*len(hidden)
+
+
+def behind(room, side):
+    """The spot in the push's way with the most room behind the waiting hand, for something 1.4 cm high. World coordinates."""
+    seen = room.observe(["cup"],{})
+    points,support = room.mine["cup"]
+    home = world_module.Setpoint(world_module.G1.home,0.,0.)
+    grid = np.stack(np.meshgrid(np.arange(.3,.95,.005),np.arange(-.3,.35,.005)),axis=-1).reshape(-1,2)
+    inside = np.ones(len(grid),bool)
+    for height in (0.,.007,.014):
+        hidden = world_module.behind_hand(seen.detail[0].depth,room.camera,support+height,home)[:,:2]
+        inside &= np.min(np.linalg.norm(grid[:,None]-hidden[None],axis=2),axis=1)<.008
+    space = np.min(np.linalg.norm(grid[:,None]-grid[~inside][None],axis=2),axis=1)
+    middle,way = np.median(points[:,:2],axis=0),np.array(places.DIRECTIONS[side])
+    ahead,across = (grid-middle)@way,np.abs((grid-middle)@way[::-1])
+    path = (ahead>.05)&(ahead<.17)&(across<.07)
+    spot = grid[np.argmax(np.where(path,space,-1.))]
+    return BASE[0]-spot[0],BASE[1]-spot[1]
+
+
+def stops_before_touching(room, task):
+    final = task.go()
+    assert final["status"]=="stopped" and final["stop"]["code"]=="no_space", (final["stop"],room.attempts)
+    assert final["commands"]>0 and all(a["tries"]==0 for a in room.attempts)        # it drew back, but never went down
+    assert not room.attempts[-1]["evidence"]["touched"] and max(room.attempts[-1]["evidence"]["moved_m"])<.001
+
+
+@pytest.mark.parametrize("station",["kitchen","workshop"])
+@pytest.mark.parametrize("side",["left","right"])
+def test_a_second_look_finds_what_the_hand_was_hiding(tmp_path, station, side):
+    spots = ((1.15,.86),(.98,.62),(.98,1.10))
+    task = S.start(f"push the cup to the {side}",world(station,spots=spots),tmp_path/"free.json")
+    assert task.go()["status"]=="done", task.record["stop"]         # the same push works when nothing is there
+    items = semantic_scene.scene(82000000,categories=("cup","sponge","water bottle"))
+    for item,spot in zip(items,(spots[0],behind(world(station,spots=spots),side),spots[2])):
+        item["xy"] = spot
+    items[1]["scale"] = .38
+    with mock.patch.object(grasp_model,"load",Centered):
+        room = World(items,station=station)
+    task = S.start(f"push the cup to the {side}",room,tmp_path/"c.json")
+    assert task.status=="ready" and room.commands==0, task.record["stop"]           # nothing in the first picture shows it
+    stops_before_touching(room,task)
+
+
+@pytest.mark.parametrize("station",["kitchen","workshop"])
+def test_a_second_look_that_misses_part_of_the_way_is_a_no(tmp_path, station):
+    room = world(station,spots=((1.15,.86),(.98,.62),(.98,1.10)))
+    room.observe(["cup"],{})
+    points,support = room.mine["cup"]
+    spot = np.array((*(np.median(points[:,:2],axis=0)+(0.,.09)),support))
+    def patch(frame):
+        if not room.commands:
+            return frame
+        c,(h,w) = room.camera,frame.depth.shape
+        t = np.asarray(c["T_mount_camera"]).reshape(4,4)
+        x,y,z = (spot-t[:3,3])@t[:3,:3]
+        k = h/480.
+        u,v = (int(k*(c["fx"]*x/z+c["cx"])),int(k*(c["fy"]*y/z+c["cy"])))
+        depth,r = frame.depth.copy(),int(18*k)
+        depth[v-r:v+r,u-r:u+r] = 0.
+        return replace(frame,depth=depth)
+    task = S.start("push the cup to the left",room,tmp_path/"c.json")
+    assert task.status=="ready" and room.commands==0, task.record["stop"]
+    room.hook = patch
+    stops_before_touching(room,task)
+
+
+def test_every_unseen_spot_on_the_way_counts():
+    grid = np.stack(np.meshgrid(np.arange(.2,.95,.006),np.arange(-.4,.4,.006)),axis=-1).reshape(-1,2)
+    surface = np.column_stack((grid,np.zeros(len(grid))))
+    cube = np.stack(np.meshgrid(*[np.arange(-.02,.021,.004)]*2,np.arange(.01,.05,.004)),axis=-1).reshape(-1,3)+(.6,0.,0.)
+    def ask(surface, only=None):
+        policy = PushPolicy(None,"left")
+        policy.reset(world_module.Target(cube,0.,(.6,0.,.03),np.empty((0,3)),surface),replace(world_module.G1,low=(.14,-.41,-.1)))
+        if only is not None:
+            policy._rows = lambda:only[None].copy()
+        return policy._replan(),policy
+    stop,free = ask(surface)
+    assert stop is None
+    row = free.plan
+    along = np.array((np.cos(row[3]),np.sin(row[3])))
+    palm = row[:2]+world_module.G1.boxes[0][0][0]*along+(0.,.08)     # passed by the palm only, half way
+    for spot in ((.6,.06),(.6,.13),palm):
+        stop,_ = ask(surface[np.linalg.norm(surface[:,:2]-spot,axis=1)>.022],row)
+        assert stop is not None and stop.code=="no_space" and "see" in stop.reason, spot
+
+
+def test_a_refused_push_offers_a_lift_only_when_that_would_work(tmp_path):
+    task = S.start("push the water bottle forward",world(spots=((.98,.62),(.98,1.10),(1.15,.86))),tmp_path/"c.json")
+    assert task.status=="refused" and "move the water bottle forward" in task.record["stop"]["reason"], task.record["stop"]
+    never = type("NeverLifts",(World,),{"_could_lift":lambda *_:False})
+    task = S.start("push the water bottle forward",world(spots=((.98,.62),(.98,1.10),(1.15,.86)),cls=never),tmp_path/"d.json")
+    assert task.status=="refused" and "lift" not in task.record["stop"]["reason"]
+
+
+def test_what_counts_as_seen_is_too_small_to_hide_a_catalogue_object():
+    from pipeline.training import task_push
+    narrowest = min(np.ptp(np.concatenate([np.array(p["xyz"])[:2]+k*np.array((p["size"][0],p["size"][0] if p["shape"]=="cylinder" else p["size"][1]))
+                                           for p in item["parts"] for k in (-1,1)]).reshape(-1,2),axis=0).min()
+                    for name in semantic_scene._props() for item in [semantic_scene.scene(1,categories=(name,))[0]])
+    from pipeline.training.semantic_assets import visual
+    for name,(asset,_,_) in semantic_scene.ASSETS.items():
+        item = semantic_scene.scene(1,categories=(name,))[0]
+        narrowest = min(narrowest,min(np.array(visual(asset)[3])[:2])*item["asset_scale"])
+    assert task_push.SEEN < .91*narrowest/2          # .91 is the smallest scale that a scene draws
+
+
+def test_a_move_is_a_lift_unless_only_a_push_is_possible(tmp_path):
+    spots = ((1.15,.86),(.98,.62),(.98,1.10))
+    room = world(spots=spots)
+    task = S.start("move the cup to the left",room,tmp_path/"lift.json")
+    assert task.status=="ready" and not room.pushes and task.record["steps"][0]["how"] is None
+    with mock.patch.object(places.PlacePolicy,"_replan",lambda self:world_module.Stop("No safe grasp.","no_grasp")):
+        room = world(spots=spots)
+        task = S.start("move the cup to the left",room,tmp_path/"push.json")
+        assert task.status=="ready" and task.record["steps"][0]["how"]=="pushed"        # said before anything moves
+        final = task.go()
+    assert final["status"]=="done", final["stop"]
+    assert room.attempts[-1]["how"]=="pushed" and room.attempts[-1]["evidence"]["lift_height_max"]<.04
+
+
+@pytest.mark.parametrize("station",["kitchen","workshop"])
+@pytest.mark.parametrize("told",["the grader speaks","only the camera"])
+def test_a_fish_that_tips_over_never_ends_as_done(tmp_path, station, told):
+    """It lies down on its side while the hand leaves, wherever the push has brought it by then."""
+    import mujoco as mj
+    items = semantic_scene.scene(66410048,categories=("fish",))
+    up = []
+    def tip(bench, data, phase):
+        body = bench.props[0]
+        upright = data.xmat[body].reshape(3,3)[2,2]
+        up.append(upright)
+        data.xfrc_applied[body] = 0.
+        if phase in ("retreat","leave","wait","park") and room.commands>0 and min(up)>.5:
+            along = data.xmat[body].reshape(3,3)[:,int(np.argmax(np.ptp(shape,axis=0)[:2]))]
+            data.xfrc_applied[body,3:] = .06*along
+    with mock.patch.object(grasp_model,"load",Centered):
+        room = World(items,station=station,disturb=tip)
+    from pipeline.training.semantic_assets import visual
+    shape = np.asarray(visual(items[0]["asset"])[0]).reshape(-1,3)
+    if told=="only the camera":
+        graded = room.grader.grade
+        room.grader.grade = lambda step,data:(True,None,graded(step,data)[2])
+    task = S.start("push the fish to the left",room,tmp_path/"c.json")
+    assert task.status=="ready", task.record["stop"]
+    final = task.go()
+    assert min(up)<.5, "the fish did not tip, so this shows nothing"
+    assert final["status"]!="done" and final["steps"][0]["state"]!="verified", room.attempts
+    print(station,told,final["stop"]["code"],room.attempts[-1]["evidence"]["moved_m"],"upright",round(min(up),2))
+
+
+def test_shape_tells_a_moved_object_from_a_tipped_one():
+    """The hand waits above the counter and hides much of the object on both sides."""
+    import mujoco as mj
+    moved,tipped = [],[]
+    for kind in ("cup","sponge","water bottle","avocado","fish","apple","lemon"):
+        first = None
+        for lie,(x,y,turn) in ((False,(1.15,.86,0.)),(False,(1.15,.74,.2)),(False,(1.15,.98,-.2)),(False,(1.04,.86,.1)),
+                               (True,(1.04,.86,.1)),(True,(1.15,.74,0.))):
+            if lie and kind in ("avocado","apple","lemon"):         # these roll on, and have no side to lie on
+                continue
+            items = semantic_scene.scene(82000000,categories=(kind,))
+            items[0].update(xy=(x,y),yaw=items[0]["yaw"]+turn)
+            with mock.patch.object(grasp_model,"load",Centered):
+                room = World(items)
+            m,d,body = room.bench.model,room.data,room.bench.props[0]
+            at = m.jnt_qposadr[m.body_jntadr[body]]
+            if lie:
+                quarter,q = np.zeros(4),np.zeros(4)
+                mj.mju_axisAngle2Quat(quarter,np.array((0.,1.,0.)) if kind!="fish" else np.array((1.,0.,0.)),math.pi/2)
+                mj.mju_mulQuat(q,quarter,d.qpos[at+3:at+7])
+                d.qpos[at+3:at+7] = q
+                d.qpos[at+2] += .06
+                for _ in range(round(1.5/room.bench.dt)):
+                    mj.mj_step(m,d)
+                if abs(d.xmat[body].reshape(3,3)[2,2])>.7:
+                    continue
+            try:
+                seen = room.observe([kind],{})
+            except S.Fault:
+                continue
+            if seen.objects[kind]["status"]!="seen":
+                continue
+            points,support = room.mine[kind]
+            now = points-(0.,0.,support)
+            if first is None:
+                first = now
+                continue
+            (tipped if lie else moved).append((kind,places.changed_shape(first,now)))
+    print("moved, called changed",[k for k,c in moved if c],"of",len(moved),"| tipped, not noticed",[k for k,c in tipped if not c],"of",len(tipped))
+    assert len(moved)>=18 and len(tipped)>=4
+    assert all(c for _,c in tipped)                         # the one that matters: none may pass
+    # A fish moved to one side is called changed although it still stands, probably because the hand hides its top.
+    # That ends as "not confirmed", never as a wrong "done", so the limits stay as they are.
+    assert {k for k,c in moved if c}<={"fish"}

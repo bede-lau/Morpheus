@@ -23,7 +23,7 @@ POLICY_KEYS = {"policy","grasp_model"}      # what may differ when an operator l
 # A failure that a fresh plan may fix, once a new look shows the target alone, at rest and out of the hand.
 RETRY = {"slipped","missed","loose","slip","lift_short","grasp_miss","destination_moved","target_moved","placement_unverified","not_complete"}
 # Nothing the robot saw can be trusted, or it touched what it should not have.
-NEVER_RESUMED = {"blind","stale_observation","invalid_observation","distractor_contact","fixture_contact","distractor_motion","unverified_target",
+NEVER_RESUMED = {"not_confirmed","blind","stale_observation","invalid_observation","distractor_contact","fixture_contact","distractor_motion","unverified_target",
                  "neighbour_moved","unstable","wrong_identity","grader_disagrees",
                  "carry_lost","carry_unseen","carry_slipping","identity_conflict"}
 REASONS = {
@@ -44,6 +44,7 @@ REASONS = {
     "timeout":"It took too long.",
     "cancelled":"Stopped by you.",
     **dict.fromkeys(NEVER_RESUMED,"I stopped for safety."),
+    "not_confirmed":"It may have tipped over or stopped short, so the camera cannot confirm the move. Check it, then ask again.",
 }
 STOPS = set(REASONS)|RETRY
 
@@ -177,6 +178,10 @@ class Run:
         steps[i].update(changes)
         return steps
 
+    def _how(self, step):
+        """Says so when a move is carried out as a push, because no lift was possible."""
+        return dict(how="pushed") if step.id in getattr(self.world,"pushes",()) else dict(how=None)
+
     def _stop(self, code, reason=None, status="stopped", i=None, state=None):
         steps = self._step(i,state=state) if state else self.record["steps"]
         self._write(status=status,steps=steps,stop=dict(code=code,reason=reason or REASONS.get(code,"I stopped."),
@@ -214,8 +219,24 @@ class Run:
             problem = self.world.preflight(self.plan,self.seen,done)
         return problem
 
-    def _holds(self, i):
-        return self.world.holds(self.plan.steps[i],self.seen,self.record["steps"][i]["start"])
+    def _holds(self, i, doubt=False):
+        """``doubt`` asks for a clearer picture of a move to one side, because the try before it failed or was cut short.
+        An object that tipped over shows another face, and the middle of what shows then lies elsewhere."""
+        step = self.plan.steps[i]
+        more = dict(doubt=True) if doubt and step.to is not None and step.to.relation=="direction" else {}
+        return self.world.holds(step,self.seen,self.record["steps"][i]["start"],**more)
+
+    def _changed(self, i):
+        """Whether a move to one side cannot be measured, because the object now shows another height or outline."""
+        step = self.plan.steps[i]
+        if step.to is None or step.to.relation!="direction" or self.seen.objects[step.target]["status"]!="seen":
+            return False
+        return self.world.changed(step,self.seen,self.record["steps"][i].get("shape"))
+
+    def _shape(self, step):
+        """What the object looks like from its own base before its first try."""
+        item = self.seen.objects[step.target]
+        return [[round(x,4),round(y,4),round(z-item["support"],4)] for x,y,z in item["points"]]
 
     def _undone(self, before):
         """The first finished step that no longer holds. Its object may since have been moved by a later step."""
@@ -254,7 +275,7 @@ class Run:
 
     def _do(self, i, step, check):
         """One step until the camera shows it done. Returns the final record if the task ended."""
-        failure = None
+        failure,clean = None,False
         while True:
             if check is not None and not check():
                 self._write(status="interrupted")
@@ -266,6 +287,11 @@ class Run:
                 return self._stop("completed_step_undone",f"Step {undone+1} no longer holds. "+REASONS["completed_step_undone"],i=i)
             state = self.record["steps"][i]
             holds = self._holds(i)
+            # A try that failed, or that nobody saw the end of, needs a clearer picture. A changed shape always counts.
+            unsure = state["tries"]>0 and (self._changed(i) or holds is True and not clean and self._holds(i,doubt=True) is not True)
+            if unsure and (holds is True or failure is None or failure.code in RETRY):
+                # It may be there, or it may only have tipped over. Neither call it done nor move it a second time.
+                return self._stop("not_confirmed",i=i,state="failed")
             if holds is True:
                 self._write(steps=self._step(i,state="verified",verified_t=self.seen.t))
                 return None
@@ -291,11 +317,12 @@ class Run:
                     return self._stop("replan_limit",f"{REASONS['replan_limit']} The last problem: {last.code}.",i=i,state="failed")
                 replans += 1
             # On disk before the first command, so that a crash leaves a known question and not a forgotten move.
-            self._write(replans=replans,steps=self._step(i,state="running",tries=state["tries"]+1,
+            self._write(replans=replans,steps=self._step(i,state="running",tries=state["tries"]+1,**self._how(step),
                                                          start=list(self.seen.objects[step.target]["position"])
-                                                         if state["start"] is None else state["start"]))
+                                                         if state["start"] is None else state["start"],
+                                                         shape=self._shape(step) if state["start"] is None else state.get("shape")))
             out = self.world.act(step,self.seen)
-            failure = None if out.ok else out
+            failure,clean = None if out.ok else out,out.ok
             self.seen = None
             state = self.record["steps"][i]
             codes = state["failures"] if out.ok else [*state["failures"],out.code]
@@ -334,7 +361,7 @@ def start(text, world, path, *, plan=None):
     except Fault as fault:
         problem = fault.code,str(fault)
     if problem is None:
-        run._write()
+        run._write(steps=[dict(s,**run._how(step)) for s,step in zip(record["steps"],parsed.steps)])
     else:
         run._stop(*problem,status="refused")
     return run

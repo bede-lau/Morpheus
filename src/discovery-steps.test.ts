@@ -7,10 +7,12 @@ const step=(state:Step['state'],tries=1):Step=>({text:'Move the cup back',state,
 
 test('requests with several steps or a named place use the step planner',()=>{
   for(const text of ['Put the avocado beside the water bottle, then move the water bottle back','put the cup on the book',
-    'Move the cup to the left. Then move the lemon forward','pick up the cup and put it on the book','place the lemon next to the cup'])
+    'Move the cup to the left. Then move the lemon forward','pick up the cup and put it on the book','place the lemon next to the cup',
+    'Push the cup to the left','push the cup forward, then put the lemon on the book'])
     assert.equal(isStepsTask(text),true,text);
   for(const text of ['','Pick up the avocado','Move the avocado to the left','Push the red block to (0.95, -0.34) and push the blue block to (1, 0)',
-    'Put the red block left of the blue block by 0.1 m','Open the cupboard to 55 degrees and pick up the object inside','Pick up the cup on the counter'])
+    'Put the red block left of the blue block by 0.1 m','Push the puck into the bin past the rail','Push the cylinder into the marked zone and put the box right of the cylinder by 0.12 m','Push the red block to the left',
+    'Open the cupboard to 55 degrees and pick up the object inside','Pick up the cup on the counter'])
     assert.equal(isStepsTask(text),false,text);
 });
 
@@ -18,6 +20,8 @@ test('each step says its state in words',()=>{
   assert.equal(stepStatus(step('verified'),true),'Done and checked by the camera');
   assert.match(stepStatus(step('verified',0),true),/already so/);
   assert.match(stepStatus(step('verified',2),true),/took 2 tries/);
+  assert.match(stepStatus({...step('running'),how:'pushed'},false),/by pushing, because no lift was possible/);
+  assert.doesNotMatch(stepStatus(step('running'),false),/pushing/);
   assert.equal(stepStatus(step('running'),false),'Doing this now');
   assert.equal(stepStatus(step('running'),true),'Not confirmed');
   assert.equal(stepStatus(step('failed',2),true),'Stopped here · try 2');

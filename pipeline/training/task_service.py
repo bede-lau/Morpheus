@@ -39,7 +39,7 @@ def new_run(text, *, seed, layout, props, prop_revision, station):
 
 def _public(record):
     texts = [task_plan.describe(s) for s in task_plan.validate(record["plan"],record["text"]).steps]
-    return [dict(text=text,state=s["state"],tries=s["tries"]) for text,s in zip(texts,record["steps"])]
+    return [dict(text=text,state=s["state"],tries=s["tries"],**({"how":s["how"]} if s.get("how") else {})) for text,s in zip(texts,record["steps"])]
 
 
 def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place=None, library=None, stale=lambda:False):
