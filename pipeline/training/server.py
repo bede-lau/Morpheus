@@ -89,7 +89,7 @@ def archived(ident):
     public = {k:saved.get(k) for k in ("id","robot","request","logs","results","frame","contract","calls","example","version","status",
                                       "skill")}
     if saved["robot"]=="so101":
-        public["arm"]=saved.get("arm")
+        public["arm"]=dict(saved.get("arm") or {}, policyAvailable=(folder / "policy.json").is_file())
     return dict(public, active=False, qualified=False, archived=True, room=saved.get("room","lab"),
                 environment=saved.get("environment"), physics=saved.get("physics"))
 
@@ -208,7 +208,10 @@ class Job:
             self.log(str(exc))
             self.status = "refine"
         except Cancelled:
-            self.log("Cancelled. No further training or trials will run.")
+            if getattr(self, "setup", {}).get("device") in (None, "cpu", "cuda"):
+                self.log("Cancelled. No further training or trials will run.")
+            else:
+                self.log("Stopped locally. Check your provider to confirm remote training has stopped.")
             self.status = "cancelled"
         except Exception as exc:
             self.log(str(exc)[:240] if isinstance(exc, (ValueError, FileNotFoundError)) else
@@ -484,7 +487,7 @@ class ArmJob(Job):
 
     def snapshot(self):
         with self.lock:
-            return dict(super().snapshot(), arm=self.arm)
+            return dict(super().snapshot(), arm=dict(self.arm, policyAvailable=(self.folder / "policy.json").is_file()))
 
     def train(self):
         if not so101.accepts(self.request):

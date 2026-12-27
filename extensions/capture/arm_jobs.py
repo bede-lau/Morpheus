@@ -103,6 +103,10 @@ class ArmJobs:
                                          return_when=asyncio.FIRST_COMPLETED)
             if output not in done:
                 await shutdown(process, output, cancel)
+                # Publication may have completed between Stop and process exit.
+                final = db.read(folder / "arm.json")
+                if process.returncode == 0 and final.get("job") == job and final.get("status") == "complete":
+                    return
                 if not done:
                     raise TimeoutError("Training timed out.")
                 raise InterruptedError("Training stopped.")

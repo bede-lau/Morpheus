@@ -121,3 +121,29 @@ signal.pause()
         assert not list(store.directory(desk["id"]).glob("initial-*"))
 
     asyncio.run(run())
+
+
+def test_late_stop_preserves_completed_worker(monkeypatch, tmp_path):
+    class Worker:
+        returncode = None
+
+        async def communicate(self):
+            await asyncio.sleep(.03)
+            store.save(tmp_path / "arm.json", {"job": "test", "status": "complete"})
+            self.returncode = 0
+            return None, b""
+
+    async def spawn(*args, **kwargs):
+        return Worker()
+
+    async def run():
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        jobs = arm_jobs.ArmJobs()
+        jobs.active = ("scan", "test")
+        jobs.stopping = asyncio.Event()
+        jobs.stopping.set()
+        await jobs.monitor(tmp_path, 2)
+        assert jobs.active is None
+        assert store.read(tmp_path / "arm.json")["status"] == "complete"
+
+    asyncio.run(run())

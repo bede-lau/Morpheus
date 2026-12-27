@@ -25,7 +25,7 @@ type Job={
   id:string;request:string;robot:string;active:boolean;status:string;qualified:boolean;archived?:boolean;
   liveId:string|null;frame:(Trial & {state:number[]})|null;results:Trial[];
   logs:{message:string}[];version:string;
-  arm:{setup?:Setup;hardware?:string;workerSeconds?:number;imported?:boolean;history:Point[];updates:number;batch:number;initial?:Clip;preview?:Clip;best?:number};
+  arm:{policyAvailable?:boolean;setup?:Setup;hardware?:string;workerSeconds?:number;imported?:boolean;history:Point[];updates:number;batch:number;initial?:Clip;preview?:Clip;best?:number};
 };
 const titles:Record<string,string>={checking:'Preparing the arm',training:'Training in MuJoCo',testing:'Testing new starts',
   ready:'Training complete',starting:'Starting trial',running:'Live trial',passed:'Cube placed',failed:'Trial failed',
@@ -94,13 +94,14 @@ export default function ArmTraining(){
     }).catch(()=>setError('Local worker unavailable. Run python3 scripts/train.py from the repository.'));
   },[]);
   async function importPolicy(file:File){
-    setError('');setInitial(undefined);setConsent(false);
+    setBusy(true);setError('');setInitial(undefined);setConsent(false);
     try{
       if(file.size>256*1024)throw new Error();
       const policy=JSON.parse(await file.text());
       if(policy?.format!=='morpheus.so101.ppo.v1'||!['state','camera'].includes(policy.sensor)||!policy.weights)throw new Error();
       setSensor(policy.sensor);setInitial({name:file.name,policy});
     }catch{setError('Choose a compatible SO-101 PPO JSON policy under 256 KB.');}
+    finally{setBusy(false);}
   }
   const [job,setJob]=useState<Job|null>(null);
   const [busy,setBusy]=useState(false);
@@ -124,7 +125,7 @@ export default function ArmTraining(){
   const [shown,setShown]=useState<Clip>();
   const phase=view.stage==='Reach'?0:['Close','Lift'].includes(view.stage)?1:2;
   const sample=shown?.camera?.snapshots?.[phase];
-  const seen=shown?.camera?.readings[phase];
+  const seen=shown?.camera?.readings?.[phase];
   const [elapsed,setElapsed]=useState(0);
   useEffect(()=>{
     if(!active||live)return;
@@ -220,7 +221,7 @@ export default function ArmTraining(){
               <p>{point.episodes.toLocaleString()} / {(arm.batch*arm.updates).toLocaleString()} episodes · Update {point.update} / {arm.updates}</p>
               <progress max={arm.updates} value={point.update} aria-label="Training progress"/>
               {job.results.length>0&&<p className="arm-verdict"><strong>{score} / {job.results.length} held-out placements</strong><br/><small>Selected update {arm.best} · Eight practice starts guided selection.</small></p>}
-              {!active&&arm.best!==undefined&&<a className="arm-download" href={'/api/training/so101/'+id+'/policy'} download>
+              {!active&&arm.policyAvailable&&arm.best!==undefined&&<a className="arm-download" href={'/api/training/so101/'+id+'/policy'} download>
                 <Download size={15}/>Download PPO weights</a>}
               {point.solverLimitedWorlds!==undefined&&point.update>0&&<p className="hint">Solver iteration limit reached in {point.solverLimitedWorlds} of {arm.batch} worlds in the last batch. Placements are checked locally.</p>}
               <Scores points={arm.history} total={arm.updates}/>

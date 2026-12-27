@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -142,7 +143,8 @@ def run_worker(payload, emit):
 def stream(command, payload, check):
     """Bound output, poll cancellation even during cloud startup and close on early exit."""
     encoded = json.dumps(payload, allow_nan=False).encode()+b"\n"
-    pipe = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    pipe = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            start_new_session=os.name == "posix")
     messages = queue.Queue(maxsize=8)
     stop = threading.Event()
     def read():
@@ -188,21 +190,43 @@ def stream(command, payload, check):
             raise ValueError("Worker exited unsuccessfully. Check authentication and the worker console.")
     finally:
         stop.set()
-        if pipe.poll() is None:
+        # A wrapper can exit while its children still hold both pipe ends.
+        # Ask the whole group to exit, allowing Modal to cancel its remote call.
+        if os.name == "posix":
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pipe.pid, signal.SIGTERM)
+        elif pipe.poll() is None:
             pipe.terminate()
-            try:
-                pipe.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                pipe.kill()
-                pipe.wait()
-        pipe.stdout.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            pipe.wait(timeout=4)
+        if os.name == "posix":
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pipe.pid, signal.SIGKILL)
+        elif pipe.poll() is None:
+            pipe.kill()
+        pipe.wait(timeout=2)
         writer.join(timeout=1)
         reader.join(timeout=1)
+        # A detached process can hold the buffered reader lock past the join.
+        if not reader.is_alive():
+            pipe.stdout.close()
 
 
 def validate_preview(point, clip, step):
     if not isinstance(clip, dict) or not isinstance(point, dict):
         raise ValueError("Training previews must be JSON objects.")
+    if "camera" in clip:
+        camera = clip["camera"]
+        if not isinstance(camera, dict):
+            raise ValueError("Invalid camera preview.")
+        readings, snapshots = camera.get("readings"), camera.get("snapshots", [])
+        if (not isinstance(readings, list) or len(readings) > 3
+                or not isinstance(snapshots, list) or len(snapshots) > 3
+                or any(not isinstance(s, str) or len(s) > 32768 for s in snapshots)
+                or any(not isinstance(r, dict) or any(
+                    type(r.get(k)) is not int or r[k] < 0 for k in ("pickupPixels", "rimPixels")
+                ) for r in readings)):
+            raise ValueError("Invalid camera preview.")
     frames = np.asarray(clip.get("frames"))
     if (frames.ndim != 2 or frames.shape[1] != 14 or not 1 <= len(frames) <= 186 or frames.dtype.kind not in "iuf"
             or not np.isfinite(frames).all() or not np.isin(frames[:,0], np.arange(6)).all()

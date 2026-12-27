@@ -1,6 +1,7 @@
 """Local protocol, policy and HTTP checks. Never submit a paid job."""
 import asyncio
 import json
+import os
 import sys
 import time
 
@@ -130,6 +131,11 @@ def test_http_axis_and_policy(tmp_path, monkeypatch):
             policy=await client.get(path+"/policy")
             assert policy.status==200 and "attachment" in policy.headers["Content-Disposition"]
             assert compute.weights(await policy.json(),"state")
+            assert j["arm"]["policyAvailable"] and server.archived(j["id"])["arm"]["policyAvailable"]
+            (tmp_path / j["id"] / "policy.json").unlink()
+            assert not server.archived(j["id"])["arm"]["policyAvailable"]
+            assert not (await (await client.get(path)).json())["arm"]["policyAvailable"]
+            assert (await client.get(path + "/policy")).status == 404
     asyncio.run(test())
 
 
@@ -144,3 +150,36 @@ def test_remote_asset_manifest_is_bound_to_original_xml(tmp_path):
     fake.write_bytes(xml.read_bytes()+b" ")
     with pytest.raises(ValueError,match="checksum"):
         arm_dependencies(fake)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX worker process group")
+def test_cancelling_wrapper_disposes_child_with_inherited_output(tmp_path):
+    ready = tmp_path / "ready"
+    child = """import signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path(sys.argv[1]).touch()
+time.sleep(12)
+"""
+    wrapper = """import subprocess, sys, time
+subprocess.Popen([sys.executable, '-c', *sys.argv[1:]])
+time.sleep(12)
+"""
+    def check():
+        if ready.exists():
+            raise server.Cancelled()
+    start = time.monotonic()
+    with pytest.raises(server.Cancelled):
+        list(compute.stream([sys.executable, "-c", wrapper, child, str(ready)], {}, check))
+    assert time.monotonic() - start < 8
+
+
+@pytest.mark.parametrize("camera", [None, {}, {"readings": [{}]},
+                                   {"readings": [], "snapshots": [{}]},
+                                   {"readings": [{"pickupPixels": {}, "rimPixels": 1}]}])
+def test_reject_malformed_camera_before_forwarding(camera):
+    point = dict(update=0, episodes=0, placed=0, lifted=0, trials=len(ppo.PROBES))
+    clip = dict(update=0, frames=[[0]*14], bowl=[0, 0], placed=False)
+    compute.validate_preview(point, {**clip, "camera": {"readings": [], "snapshots": []}}, 0)
+    with pytest.raises(ValueError, match="camera"):
+        compute.validate_preview(point, {**clip, "camera": camera}, 0)

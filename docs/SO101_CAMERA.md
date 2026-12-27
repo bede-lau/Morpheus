@@ -41,8 +41,10 @@ Each episode's `camera` record contains `failure`, `gripScale` and per-phase `re
 
 This experiment assumes calibrated, color-marked simulated objects. A scan supplies the desk layout and collision shapes. Its original surface textures do not drive the policy. The setup does not establish performance with arbitrary real-world colors, camera calibrations or physical hardware.
 
+Complete the [Capture setup](../extensions/capture/README.md) first. In a second terminal at the repository root, run the tests with Capture’s Python environment.
+
 ```sh
-python -m pytest -q tests/test_so101_camera.py tests/test_so101.py extensions/capture/test_arm.py extensions/capture/test_arm_compute.py
+.morpheus/capture-env/bin/python -m pytest -q tests/test_so101_camera.py tests/test_so101.py extensions/capture/test_arm.py extensions/capture/test_arm_compute.py
 ```
 
 The checks cover noisy pose estimates, corrupt simulator observations, missing depth and masks, open jaws, obstacle collisions, repeated seeds and learning on held-out starts.
