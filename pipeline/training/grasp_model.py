@@ -319,7 +319,8 @@ class GraspModel:
 
 
 # The weights that were tested. The app accepts no other file unless MORPHEUS_GRASP_MODEL names one.
-TESTED = {"g1-supported-hand":"2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190"}
+TESTED = {"g1-supported-hand":json.loads(Path(__file__).with_name("vision_assets.json").read_text())["manipulation/grasp-v2.pt"]}
+FETCH = "python pipeline/training/prepare_vision.py --model manipulation"
 
 
 class ModelMissing(RuntimeError):
@@ -345,8 +346,8 @@ def _load(filename, stamp, rig, expected):
 
 def _refusal(what, rig):
     """One sentence for the page. The weights load before anything moves."""
-    return ModelMissing(f"The robot did not move, because its grasp weights ({path(rig).name}) {what}. "
-                        "See “Grasp weights” in docs/MANIPULATION_POLICY.md.")
+    help = f"run {FETCH}" if rig.name in TESTED else "the documentation of this robot says how to make them"
+    return ModelMissing(f"The robot did not move, because its grasp weights ({path(rig).name}) {what}: {help}.")
 
 
 def load(file=None, rig=None):

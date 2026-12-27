@@ -354,11 +354,14 @@ The other results on this page belong to the first scorer.
 
 ## Grasp weights
 
-The G1 needs `grasp-v2.pt` for every lift, move and placement. It is not in Git. Put the tested file here:
+The G1 needs `grasp-v2.pt` for every lift, move and placement. It is not in Git. This command fetches it, checks its
+SHA-256 against `pipeline/training/vision_assets.json` and puts it in `.morpheus/assets/manipulation`:
 
-    .morpheus/assets/manipulation/grasp-v2.pt
+```bash
+python pipeline/training/prepare_vision.py --model manipulation
+```
 
-Its SHA-256 is `2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190`. If the file is missing, damaged or a
+The file is not published yet, so for now the command only says where to put it. If the file is missing, damaged or a
 different one, the request is refused before the arm moves, and the page says why.
 
 `python -m pipeline.training.train_grasp` makes new weights. They are not the tested ones, so the app refuses them until

@@ -1,6 +1,7 @@
 """Properties of the grasp trainer that need no trained weights."""
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+import hashlib
 import importlib.util
 import io
 import json
@@ -73,6 +74,35 @@ class RobotTests(unittest.TestCase):
     def test_weights_are_kept_apart_by_hand(self):
         self.assertEqual(grasp_model.path(G1),grasp_model.path())
         self.assertNotEqual(grasp_model.path(replace(G1,name="other")),grasp_model.path(G1))
+
+
+class FetchTest(unittest.TestCase):
+    """The checked download of the tested weights, from a local address instead of the network."""
+    def test_only_the_tested_file_is_installed_and_another_is_kept_aside(self):
+        from pipeline.training import prepare_vision as P
+        with tempfile.TemporaryDirectory() as folder:
+            source,root = Path(folder)/"published",Path(folder)/"assets"
+            source.mkdir()
+            (source/"grasp-v2.pt").write_bytes(b"tested")
+            target = root/"manipulation/grasp-v2.pt"
+            listed = json.dumps({"manipulation/grasp-v2.pt":hashlib.sha256(b"tested").hexdigest()})
+            def fetch(address):
+                with mock.patch.object(P,"ROOT",root), mock.patch.object(P,"WEIGHTS",address), \
+                        mock.patch.object(P.Path,"read_text",return_value=listed), mock.patch("sys.argv",["x","--model","manipulation"]):
+                    P.main()
+            with self.assertRaisesRegex(SystemExit,"not published yet"):
+                fetch(None)
+            self.assertFalse(target.exists())
+            fetch(source.as_uri()+"/")
+            self.assertEqual(target.read_bytes(),b"tested")
+            target.write_bytes(b"cut off")
+            fetch(source.as_uri()+"/")
+            self.assertEqual((target.read_bytes(),target.with_suffix(".replaced").read_bytes()),(b"tested",b"cut off"))
+            target.write_bytes(b"own")
+            (source/"grasp-v2.pt").write_bytes(b"something else")
+            with self.assertRaisesRegex(ValueError,"Checksum mismatch"):
+                fetch(source.as_uri()+"/")
+            self.assertEqual(target.read_bytes(),b"own")
 
 
 def surface(width, length, height, yaw=0.):

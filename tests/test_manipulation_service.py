@@ -183,7 +183,8 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(words=words,task=task):
                         job = await self.job(task)
                         self.assertEqual(job["status"],"failed")
-                        self.assertIn("The robot did not move, because its grasp weights (grasp-v2.pt) "+words,job["error"])
+                        self.assertEqual(job["error"],"The robot did not move, because its grasp weights (grasp-v2.pt) "+words+
+                                         ": run python pipeline/training/prepare_vision.py --model manipulation.")
                         self.assertFalse(job.get("commanded_control_steps"))
                         self.assertFalse(job["frames"])
             motion.assert_not_called()
