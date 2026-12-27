@@ -38,8 +38,20 @@ def quick(monkeypatch):
 
 
 def registry(root, **changes):
-    options = dict(split=SPLIT,revisions=REVISIONS,rule=RULE,robot="g1",rig="test-hand")
+    options = dict(split=SPLIT,revisions=REVISIONS,rule=RULE,robot="g1",rig="test-hand",numbers=numbers)
     return P.Registry(root,**{**options,**changes})
+
+
+def numbers(file):
+    """In these tests a weights file is its numbers, then perhaps a note after #."""
+    return P.digest(Path(file).read_bytes().split(b"#")[0])
+
+
+ORIGIN = dict(by="a person",source="another project",training=[[61_000_000,61_004_499]],tuning=[[62_000_000,62_000_099]],objects=["box","ring"])
+
+
+def entered(r, tmp_path, name="out", number=1, file=None, **origin):
+    return r.enter(name,file or weights(tmp_path/"in",name),round=number,target="unseen",origin={**ORIGIN,**origin},why="made elsewhere")
 
 
 def weights(folder, name):
@@ -374,6 +386,116 @@ def test_rollback_restores_the_exact_previous_policy(tmp_path):
     assert any("version 2" in p for p in r.audit()["problems"])
 
 
+# ---- where candidates come from
+
+def test_the_same_weights_are_no_new_candidate_under_another_name_or_in_another_file(tmp_path):
+    r = installed(tmp_path)
+    candidate(r,tmp_path,"r1")
+    assert not stage(r,"r1","evaluation","unsafe")["passed"]
+    noted = tmp_path/"noted.pt"
+    for name in ("first","r1"):
+        same = weights(tmp_path/"in",name)
+        noted.write_bytes(same.read_bytes()+b"#saved again")
+        assert P.file_digest(noted)!=P.file_digest(same)
+        for file in (same,noted):
+            refused("same_weights",entered,r,tmp_path,"again",2,file)
+    r.propose("r2",round=2,target="unseen",training=TRAINING,why="")
+    refused("same_weights",r.trained,"r2",noted,dict(seconds=1.,examples=1))
+    assert r.status()["candidates"]["r2"]["state"]=="proposed" and "again" not in r.status()["candidates"]
+    r.trained("r2",weights(tmp_path/"in","r2"),dict(seconds=1.,examples=1))
+
+
+def test_weights_in_a_log_from_before_the_numbers_were_kept_are_recognized_too(tmp_path, monkeypatch):
+    r = registry(tmp_path/"registry")
+    append = r._append
+    monkeypatch.setattr(r,"_append",lambda event,**f:append(event,**{k:v for k,v in f.items() if k!="numbers"}))
+    r.install(weights(tmp_path/"in","first"))
+    noted = tmp_path/"noted.pt"
+    noted.write_bytes(b"first"*50+b"#saved again")
+    refused("same_weights",entered,registry(tmp_path/"registry"),tmp_path,"again",1,noted)
+
+
+def test_outside_weights_say_where_they_come_from_and_pass_the_same_gate(tmp_path):
+    r = installed(tmp_path)
+    entered(r,tmp_path)
+    line = r.entries()[-1]
+    assert line["event"]=="entered" and line["origin"]==dict(ORIGIN,outside=True)
+    assert r.status()["candidates"]["out"]["origin"]["by"]=="a person"
+    assert r.active()["version"]==1
+    refused("wrong_state",r.promote,"out")
+    refused("wrong_state",r.trained,"out",weights(tmp_path/"in","x"),dict(seconds=1.,examples=1))
+    tried = r.brief()["tried"][0]
+    assert tried["outside"] and tried["training"] is None and "a person" not in json.dumps(r.brief())
+    assert stage(r,"out","evaluation")["passed"] and stage(r,"out","confirmation")["passed"]
+    r.promote("out")
+    assert r.active()["candidate"]=="out" and r.audit()["problems"]==[]
+    P.check_record(r.record(),r.weights(),RULE)
+
+
+HIDDEN = [(s[0]["seed"],s[-1]["seed"]) for number in (1,2) for which in P.STAGES for s in [P.cases(SPLIT,number,which)]]
+
+
+@pytest.mark.parametrize("key",["training","tuning"])
+@pytest.mark.parametrize("first,last",HIDDEN)
+def test_outside_weights_that_met_a_hidden_start_are_refused(tmp_path, key, first, last):
+    r = installed(tmp_path)
+    for seeds in ([first,first],[last,last],[first-5,first],[last,last+5],[first-5,last+5]):
+        refused("hidden_starts_seen",entered,r,tmp_path,**{key:[[61_000_000,61_000_001],seeds]})
+    entered(r,tmp_path,**{key:[[first-5,first-1],[last+1,last+5]]})
+
+
+@pytest.mark.parametrize("change,code",[
+    (dict(by=" "),"bad_record"),(dict(source=""),"bad_record"),(dict(training=[]),"bad_record"),(dict(training=[[5,4]]),"bad_record"),
+    (dict(training=[[1.,2]]),"bad_record"),(dict(tuning=None),"bad_record"),(dict(objects=[]),"bad_record"),(dict(notes="x"),"unknown_field"),
+    (dict(objects=["box","Prism"]),"hidden_starts_seen")])
+def test_an_origin_with_gaps_or_hidden_families_is_refused(tmp_path, change, code):
+    r = installed(tmp_path)
+    refused(code,entered,r,tmp_path,**change)
+    assert not r.status()["candidates"] and len(r.entries())==1
+
+
+def test_round_two_may_build_on_a_rejected_candidate_that_itself_never_becomes_active(tmp_path):
+    r = installed(tmp_path)
+    entered(r,tmp_path,"r1")
+    parent = r.status()["candidates"]["r1"]["weights"]
+    build = lambda name,number: r.propose(name,round=number,target="unseen",training={**TRAINING,"start":parent},why="")
+    refused("incompatible_start",build,"r2",2)      # not decided yet
+    assert not stage(r,"r1","evaluation","unsafe")["passed"]
+    refused("incompatible_start",build,"r2",1)      # the round that rejected it
+    build("r2",2)
+    assert r.entries()[-1]["parent"]==dict(candidate="r1",version=None,result="rejected")
+    folder = r.job("r2")
+    assert sorted(p.name for p in folder.iterdir())==["job.json","start.pt"] and (folder/"start.pt").read_bytes()==b"r1"*50
+    assert set(json.loads((folder/"job.json").read_text()))=={"robot","training"}
+    refused("same_weights",r.trained,"r2",folder/"start.pt",dict(seconds=1.,examples=1))        # trained nothing: still the parent
+    r.trained("r2",weights(tmp_path/"in","r2"),dict(seconds=1.,examples=1))
+    seeds = [{c["seed"] for c in r.begin("r2","evaluation")["cases"]},{c["seed"] for c in r.manifest("r1","evaluation")["cases"]}]
+    assert not seeds[0]&seeds[1]
+    assert stage(r,"r2","evaluation")["passed"] and stage(r,"r2","confirmation")["passed"]
+    refused("wrong_state",r.promote,"r1")
+    r.promote("r2")
+    assert r.active()["weights"]!=parent and all(v["weights"]!=parent for v in r.status()["versions"]) and r.audit()["problems"]==[]
+
+
+def test_whoever_builds_on_a_rejected_candidate_learns_only_that_word(tmp_path):
+    briefs = [two_rounds(tmp_path/str(n),n).brief() for n in (0,1,2,3)]
+    assert all(b==briefs[0] for b in briefs)
+    assert set(briefs[0]["tried"][0])=={"candidate","round","training","why","result","outside","weights"} and briefs[0]["tried"][0]["result"]=="rejected"
+
+
+def test_a_part_of_the_target_can_be_shown_apart_without_changing_the_decision(tmp_path):
+    names = [MARK+"-bowl","prism"]
+    split = dict(SPLIT,lines={"new":names[:1],"alike":names[1:]})
+    r = installed(tmp_path,split=split)
+    candidate(r,tmp_path,"r1")
+    shown = stage(r,"r1","evaluation")
+    plain = P.decide({k:v for k,v in r.manifest("r1","evaluation").items() if k!="lines"},list(rows(r,"r1","evaluation")),RULE)
+    assert {k:v["n"] for k,v in shown["lines"].items()}=={"new":10,"alike":10}
+    assert {k:v for k,v in shown.items() if k!="lines"}==plain
+    for bad in ({"new":names[:1]},{"new":names,"alike":names[1:]},{"new":[*names,"cup"]}):
+        refused("bad_split",P.check_split,dict(SPLIT,lines=bad))
+
+
 # ---- the audit trail
 
 def test_any_change_to_the_log_or_the_rows_is_found(tmp_path):
@@ -446,6 +568,9 @@ def operations(folder):
             f"propose {name}":lambda r,name=name,number=number:r.propose(name,round=number,target="unseen",training=TRAINING,why=""),
             f"train {name}":lambda r,name=name:r.trained(name,weights(folder,name),dict(seconds=1.,examples=1)),
             f"promote {name}":lambda r,name=name:r.promote(name)})
+        if name=="b":
+            steps["enter b"] = lambda r:entered(r,Path(folder).parent,"b",2)
+            steps["propose b from a"] = lambda r:r.propose("b",round=2,target="unseen",why="",training=dict(TRAINING,start=numbers(weights(folder,"a"))))
         for which in P.STAGES:
             steps[f"begin {name} {which}"] = lambda r,name=name,which=which:r.begin(name,which)
             for kind in ("better","unsafe"):
@@ -471,6 +596,7 @@ def look(root):
     assert held==expected*50        # whole and the right one
     status = r.status()
     assert sum(v["active"] for v in status["versions"])==1
+    assert active["candidate"] is None or status["candidates"][active["candidate"]]["state"]=="promoted"        # never a rejected parent
     assert r.audit()["problems"]==[]
     return active["candidate"],tuple(sorted((k,v["state"],v["incumbent"]) for k,v in status["candidates"].items())),tuple(v["candidate"] for v in status["versions"])
 

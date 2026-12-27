@@ -36,6 +36,7 @@ ROW = {"case","side","weights","start","budget","verified","refused","unsafe","f
        "neighbour_contact","neighbour_motion_m","object_lost","carry_stop","fell_after","struck","settle_seconds"}
 NEIGHBOUR_MOTION = .015     # meters: the verifier's limit, see test_the_gate_uses_the_verifiers_limits
 TRAINING = {"start","first_seed","scenes","mined","epochs","seconds"}
+ORIGIN = {"by","source","training","tuning","objects"}      # who enters outside weights, where they were made, seeds as [first, last], object names
 EPISODE = {"schema","id","rig","rig_sha256","scene","request","family","policy","code","verified","refused","failure","stop",
            "attempts","recoveries","interventions","budget","used"}
 HARM = ("unsafe","lost_noticed","lost_not_noticed","stopped_in_hand","fell_after","struck")      # shown for both sides in every verdict
@@ -185,6 +186,9 @@ def check_split(split):
         if known & hidden:
             no(f"Unseen families keep others company: {', '.join(sorted(known & hidden))}.")
         developed = set(split["development"]["families"]) & hidden
+        shown = [f for members in split.get("lines",{}).values() for f in members]
+        if shown and (len(shown)!=len(set(shown)) or set(shown)!=hidden):
+            no("The lines must show every unseen family exactly once.")
         canonical(split["id"])
     except (KeyError,TypeError,IndexError,AttributeError) as exc:
         raise Refused("bad_split",f"The split is incomplete: {exc!r}.") from exc
@@ -195,6 +199,30 @@ def check_split(split):
         if start<=end:
             no(f"The seeds of {a} and {b} overlap.")
     return size
+
+
+def check_origin(origin, split):
+    """Refuse outside weights whose training or tuning met a hidden start or a hidden family, or whose record leaves that open."""
+    if not isinstance(origin,dict) or set(origin)!=ORIGIN:
+        raise Refused("unknown_field",f"The origin takes exactly {', '.join(sorted(ORIGIN))}.")
+    if not all(isinstance(origin[k],str) and origin[k].strip() for k in ("by","source")):
+        raise Refused("bad_record","Say who enters these weights and where they come from.")
+    if not isinstance(origin["objects"],list) or not origin["objects"] or not all(isinstance(o,str) and o for o in origin["objects"]):
+        raise Refused("bad_record","Name the objects of the training and the tuning.")
+    if not origin["training"]:
+        raise Refused("bad_record","Give the training seeds.")
+    for key in ("training","tuning"):
+        if not isinstance(origin[key],list) or not all(isinstance(r,(list,tuple)) and len(r)==2 and all(type(s) is int for s in r) and 0<=r[0]<=r[1] for r in origin[key]):
+            raise Refused("bad_record",f"Give the {key} seeds as pairs of first and last.")
+        for first,last in origin[key]:
+            for number in range(1,len(split["rounds"])+1):
+                for stage in STAGES:
+                    hidden = [c["seed"] for c in cases(split,number,stage)]
+                    if first<=hidden[-1] and hidden[0]<=last:
+                        raise Refused("hidden_starts_seen",f"The {key} seeds {first} to {last} meet the hidden starts of round {number}, {stage}.")
+    met = {o.lower() for o in origin["objects"]} & {f.lower() for f in hidden_families(split)}
+    if met:
+        raise Refused("hidden_starts_seen",f"Trained or tuned on hidden families: {', '.join(sorted(met))}.")
 
 
 # ---- the verdict
@@ -304,7 +332,12 @@ def decide(manifest, rows, rule=RULE):
     if worse:
         reasons.append("earlier_family_worse")
     total = {side:_side([p[i] for p in pairs.values()]) for i,side in enumerate(SIDES)}
-    return dict(passed=not reasons,reasons=reasons,harm={key:{side:total[side][key] for side in SIDES} for key in HARM},target=aim,earlier=past,worse_families=worse,
+    # Parts of the target that are shown apart. They decide nothing: the rule looks at the whole target.
+    lines = {}
+    for name,members in manifest.get("lines",{}).items():
+        part = [pairs[n] for n,c in known.items() if c["role"]==manifest["target"] and c["family"] in members]
+        lines[name] = dict(_compare(part),**{side+"_side":_side([p[i] for p in part]) for i,side in enumerate(SIDES)})
+    return dict({"lines":lines} if lines else {},passed=not reasons,reasons=reasons,harm={key:{side:total[side][key] for side in SIDES} for key in HARM},target=aim,earlier=past,worse_families=worse,
                 unsafe=len(unsafe),unsafe_cases=unsafe,unsafe_rate_below=round(stats.none_in(len(pairs)),4) if not unsafe else None,
                 all=dict(_compare(list(pairs.values())),**total),
                 families=families)
@@ -321,15 +354,17 @@ def _fold(entries):
         if kind=="installed":
             want(not state["versions"])
             state["versions"].append(dict(version=1,weights=e["weights"],candidate=None,previous=None,how="installed",n=e["n"],
-                                          features=e["revisions"].get("features")))
+                                          numbers=e.get("numbers"),                                          features=e["revisions"].get("features")))
             state["active"] = 1
-        elif kind=="proposed":
+        elif kind in ("proposed","entered"):
             want(c is None and state["active"])
-            state["candidates"][e["candidate"]] = dict({k:e[k] for k in ("round","target","training","split_sha256","rule_sha256")},
-                                                       why=e["why"],state="proposed",incumbent=None)
+            state["candidates"][e["candidate"]] = c = dict({k:e[k] for k in ("round","target","split_sha256","rule_sha256")},why=e["why"],incumbent=None,
+                                                           state="proposed",training=e.get("training"),parent=e.get("parent"),origin=e.get("origin"))
+            if kind=="entered":
+                c.update(state="trained",weights=e["weights"],numbers=e["numbers"],features=e["features"])
         elif kind=="trained":
             want(c and c["state"]=="proposed")
-            c.update(state="trained",weights=e["weights"])
+            c.update(state="trained",weights=e["weights"],numbers=e.get("numbers"),features=e.get("features"))
         elif kind=="began":
             want(c and c["state"]==dict(evaluation="trained",confirmation="passed")[e["stage"]])
             c.update(state=e["stage"],incumbent=e["incumbent"])
@@ -340,10 +375,11 @@ def _fold(entries):
             c.update(state=dict(evaluation="passed",confirmation="confirmed")[e["stage"]] if e["passed"] else "rejected")
             c[e["stage"]].update(rows=e["rows"],verdict=e["verdict"])
         elif kind=="promoted":
-            want(c and c["state"]=="confirmed" and e["previous"]==state["active"] and e["version"]==len(state["versions"])+1)
+            want(c and c["state"]=="confirmed" and e["previous"]==state["active"] and e["version"]==len(state["versions"])+1
+                 and e["weights"]==c["weights"])
             c.update(state="promoted")
             state["versions"].append(dict(version=e["version"],weights=e["weights"],candidate=e["candidate"],previous=e["previous"],
-                                          how="promoted",n=e["n"],features=e["features"]))
+                                          how="promoted",n=e["n"],numbers=c.get("numbers"),features=e["features"]))
             state["active"] = e["version"]
         elif kind=="rolled_back":
             want(any(v["version"]==e["version"] for v in state["versions"]))
@@ -354,9 +390,12 @@ def _fold(entries):
 
 
 class Registry:
-    """All versions of one robot's policy. ``revisions`` holds digests of the code, rig and scenes in use now."""
-    def __init__(self, root, *, split, revisions, robot, rig, rule=RULE):
+    """All versions of one robot's policy. ``revisions`` holds digests of the code, rig and scenes in use now.
+
+    ``numbers`` gives the digest of what decides the choices of a weights file, so that a copy in a new file is recognized."""
+    def __init__(self, root, *, split, revisions, robot, rig, numbers, rule=RULE):
         check_split(split)
+        self.numbers = numbers
         self.root,self.split,self.revisions,self.robot,self.rig,self.rule = Path(root).resolve(),split,revisions,robot,rig,rule
         self.pins = dict(split_sha256=digest(split),rule_sha256=digest(asdict(rule)))
 
@@ -456,7 +495,7 @@ class Registry:
         with self._alone():
             if self._state()["versions"]:
                 raise Refused("already_installed","A policy is already installed. Propose a candidate instead.")
-            return self._append("installed",robot=self.robot,rig=self.rig,weights=self._store(file),revisions=self.revisions)
+            return self._append("installed",robot=self.robot,rig=self.rig,weights=self._store(file),revisions=self.revisions,numbers=self.numbers(file))
 
     def rollback(self, reason):
         with self._alone():
@@ -470,24 +509,59 @@ class Registry:
     def status(self):
         state = self._state()
         return dict(versions=[dict(v,active=v["version"]==state["active"]) for v in state["versions"]],
-                    candidates={k:{f:v.get(f) for f in ("state","round","target","training","incumbent","weights")}
+                    candidates={k:{f:v.get(f) for f in ("state","round","target","training","parent","origin","incumbent","weights")}
                                 for k,v in state["candidates"].items()})
 
     # -- one candidate
 
+    def _declare(self, name, round, target):
+        state = self._state()
+        self._version(state)
+        if not isinstance(name,str) or not NAME.fullmatch(name):
+            raise Refused("bad_record","Name a candidate with lower-case letters, digits and dashes.")
+        if name in state["candidates"]:
+            raise Refused("wrong_state",f"{name} was already proposed.")
+        if type(round) is not int or not 1<=round<=len(self.split["rounds"]):
+            raise Refused("bad_split",f"The split has {len(self.split['rounds'])} rounds.")
+        if target not in {g["role"] for g in self.split["cases"]}-KNOWN:
+            raise Refused("bad_split","The target must be a role of the split that can improve.")
+        return state
+
+    def _new(self, state, file):
+        """The digest of what decides these weights' choices. Weights that this registry has held before are no new candidate."""
+        sha,numbers = file_digest(file),self.numbers(file)
+        for name,old in (*((f"version {v['version']}",v) for v in state["versions"]),*state["candidates"].items()):
+            if old.get("weights") and (old["weights"]==sha or (old.get("numbers") or self.numbers(self._intact(old["weights"])))==numbers):
+                raise Refused("same_weights",f"These weights were already here as {name}. A new name or a new file does not make them a new candidate.")
+        return numbers
+
+    def _parent(self, state, start, round):
+        """What training may start from: a version, or a candidate that an earlier round rejected. The log names it either way."""
+        for v in reversed(state["versions"]):
+            if v["weights"]==start:
+                return dict(candidate=v["candidate"],version=v["version"],result=v["how"]),v.get("features")
+        for name,c in state["candidates"].items():
+            if c.get("weights")==start:
+                if c["state"]!="rejected":
+                    raise Refused("incompatible_start",f"{name} has not been decided yet.")
+                if c["round"]>=round:
+                    raise Refused("incompatible_start",f"{name} belongs to round {c['round']}. Only a later round, with its own hidden starts, may build on it.")
+                return dict(candidate=name,version=None,result="rejected"),c.get("features")
+        raise Refused("incompatible_start","Training may only start from a version in this registry or from a candidate it rejected in an earlier round.")
+
+    def enter(self, name, file, *, round, target, origin, why):
+        """A candidate that was trained elsewhere. It says who entered it and what it was trained and tuned on, and passes the same gate."""
+        with self._alone():
+            state = self._declare(name,round,target)
+            check_origin(origin,self.split)
+            numbers = self._new(state,file)
+            return self._append("entered",candidate=name,round=round,target=target,origin=dict(origin,outside=True),why=str(why),weights=self._store(file),
+                                numbers=numbers,features=self.revisions.get("features"),**self.pins,development=digest(self.development()))
+
     def propose(self, name, *, round, target, training, why):
         """Declare the target and the training budget before anything is trained."""
         with self._alone():
-            state = self._state()
-            self._version(state)
-            if not isinstance(name,str) or not NAME.fullmatch(name):
-                raise Refused("bad_record","Name a candidate with lower-case letters, digits and dashes.")
-            if name in state["candidates"]:
-                raise Refused("wrong_state",f"{name} was already proposed.")
-            if type(round) is not int or not 1<=round<=len(self.split["rounds"]):
-                raise Refused("bad_split",f"The split has {len(self.split['rounds'])} rounds.")
-            if target not in {g["role"] for g in self.split["cases"]}-KNOWN:
-                raise Refused("bad_split","The target must be a role of the split that can improve.")
+            state,parent = self._declare(name,round,target),None
             if set(training)!=TRAINING:
                 raise Refused("unknown_field",f"Training takes exactly {', '.join(sorted(TRAINING))}.")
             if not all(type(training[k]) is int and training[k]>=(k in ("scenes","epochs","seconds")) for k in TRAINING-{"start"}):
@@ -496,12 +570,10 @@ class Registry:
             if not allowed["first"]<=training["first_seed"]<=last<=allowed["last"]:
                 raise Refused("outside_training_range",f"Training seeds must lie in {allowed['first']} to {allowed['last']}.")
             if training["start"] is not None:
-                saved = [v for v in state["versions"] if v["weights"]==training["start"]]
-                if not saved:
-                    raise Refused("incompatible_start","Training may only start from a version in this registry.")
-                if saved[0]["features"]!=self.revisions.get("features"):
-                    raise Refused("incompatible_start","That version reads its inputs in another way than the current code.")
-            return self._append("proposed",candidate=name,round=round,target=target,training=training,why=str(why),**self.pins,
+                parent,features = self._parent(state,training["start"],round)
+                if features!=self.revisions.get("features"):
+                    raise Refused("incompatible_start","Those weights read their inputs in another way than the current code.")
+            return self._append("proposed",candidate=name,round=round,target=target,training=training,parent=parent,why=str(why),**self.pins,
                                 development=digest(self.development()))
 
     def job(self, name):
@@ -518,12 +590,13 @@ class Registry:
 
     def trained(self, name, file, cost):
         with self._alone():
-            found,_ = self._candidate(name,"proposed")
+            found,state = self._candidate(name,"proposed")
             if not _number(cost.get("seconds")) or not _number(cost.get("examples")):
                 raise Refused("bad_record","Report the seconds and examples that training used.")
             if cost["seconds"]>found["training"]["seconds"]:
                 raise Refused("over_budget",f"Training took {cost['seconds']:.0f} s of {found['training']['seconds']}.")
-            return self._append("trained",candidate=name,weights=self._store(file),cost=cost)
+            numbers = self._new(state,file)
+            return self._append("trained",candidate=name,weights=self._store(file),numbers=numbers,features=self.revisions.get("features"),cost=cost)
 
     def _evidence(self, name, stage):
         return self.root/"hidden"/f"{name}-{stage}.json",self.root/"hidden"/f"{name}-{stage}.jsonl"
@@ -553,6 +626,8 @@ class Registry:
                             incumbent=now["weights"],incumbent_version=now["version"],weights=found["weights"],
                             split=dict(id=self.split["id"],sha256=self.pins["split_sha256"]),rule=asdict(self.rule),
                             rule_sha256=self.pins["rule_sha256"],revisions=self.revisions,budget=BUDGET,target=found["target"],cases=todo)
+            if "lines" in self.split:
+                manifest["lines"] = self.split["lines"]
             file,sheet = self._evidence(name,stage)
             _put(file,canonical(manifest))
             sheet.unlink(missing_ok=True)       # nothing recorded before this event counts
@@ -561,9 +636,9 @@ class Registry:
 
     def _same(self, manifest, active):
         if manifest["revisions"]!=self.revisions:
-            raise Refused("code_changed","The code, rig or scenes changed since the evaluation. Evaluate again.")
+            raise Refused("code_changed","The code, rig or scenes changed since the evaluation, so it no longer counts.")
         if (manifest["incumbent_version"],manifest["incumbent"])!=(active["version"],active["weights"]):
-            raise Refused("stale_incumbent","Another version became active since the evaluation. Evaluate again.")
+            raise Refused("stale_incumbent","Another version became active since the evaluation, so it no longer counts.")
 
     def manifest(self, name, stage):
         found = self._state()["candidates"].get(name) or {}
@@ -704,7 +779,8 @@ class Registry:
         result = lambda c: c["state"] if c["state"] in ("promoted","rejected") else "open"
         return dict(robot=self.robot,incumbent=self._version(state)["weights"],rounds=len(self.split["rounds"]),
                     targets=sorted({g["role"] for g in self.split["cases"]}-KNOWN),training_seeds=self.split["training"],
-                    development=families,tried=[dict(candidate=k,round=c["round"],training=c["training"],why=c["why"],result=result(c))
+                    development=families,tried=[dict(candidate=k,round=c["round"],training=c["training"],why=c["why"],result=result(c),outside=bool(c["origin"]),
+                                                     weights=c.get("weights"))
                                                 for k,c in state["candidates"].items()])
 
 

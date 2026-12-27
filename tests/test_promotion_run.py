@@ -186,7 +186,7 @@ def test_a_real_training_run_works_inside_its_restricted_process(tmp_path):
     from pipeline.training.policy_rig import G1
     split_file = tmp_path/"split.json"
     split_file.write_text(json.dumps(SPLIT))
-    registry = P.Registry(tmp_path/"registry",split=SPLIT,revisions=R.revisions(),robot="g1",rig=G1.name)
+    registry = P.Registry(tmp_path/"registry",split=SPLIT,revisions=R.revisions(),robot="g1",rig=G1.name,numbers=R.numbers)
     registry.install(saved(tmp_path/"first.pt"))
     registry.propose("r1",round=1,target="unseen",why="test",
                      training=dict(start=registry.active()["weights"],first_seed=65_500_000,scenes=24,mined=0,epochs=1,seconds=600))
@@ -360,3 +360,55 @@ def test_the_split_moves_every_hidden_object_each_way_from_each_layout_and_stati
         moved = Counter((c["family"],V.parse(c["request"])[1],c["layout"],c["station"]) for c in mine if c["request"].startswith("Move"))
         assert len(set(moved.values()))==1 and len(moved)==16*len({c["family"] for c in mine})
         assert {c["family"] for c in mine if c["request"].startswith("Pick up")}=={k[0] for k in moved}
+
+
+def test_the_numbers_of_a_weights_file_decide_whether_it_is_the_same_policy(tmp_path):
+    """Checked against the choices themselves: what counts as the same scores the same, and one changed number does not count as the same."""
+    import copy
+    import torch
+    from pipeline.training import grasp_model
+    from pipeline.training.policy_rig import G1
+    torch.manual_seed(5)
+    grasp_model.save([grasp_model.network().state_dict() for _ in range(3)],{},tmp_path/"a.pt",G1)
+    content = torch.load(tmp_path/"a.pt",weights_only=True)
+    def other(change):
+        new = copy.deepcopy(content)
+        change(new)
+        torch.save(new,tmp_path/"b.pt")
+        return tmp_path/"b.pt"
+    a = tmp_path/"a.pt"
+    def nudge(c):
+        next(v for v in c["members"][0].values() if v.is_floating_point()).view(-1)[0] += 1e-3
+    same = [lambda c:c.update(note="new file"),lambda c:c["members"].reverse(),lambda c:c.update(members=c["members"]*2),
+            lambda c:c.update(members=[{k:v.double() if v.is_floating_point() else v for k,v in m.items()} for m in c["members"]])]
+    for change in same:
+        b = other(change)
+        assert P.file_digest(b)!=P.file_digest(a) and R.numbers(b)==R.numbers(a)
+        nets = [[n.eval() for n in grasp_model.load(f,rig=G1).members] for f in (a,b)]
+        x = torch.rand(4,*grasp_model.SHAPE),torch.rand(4,grasp_model.SCALARS)
+        p = [torch.stack([torch.sigmoid(n(*x)).mean(1) for n in m]) for m in nets]
+        assert torch.allclose(p[0].mean(0),p[1].mean(0),atol=1e-6) and torch.allclose(p[0].std(0,unbiased=False),p[1].std(0,unbiased=False),atol=1e-6)
+    for change in (nudge,lambda c:c["members"].pop(),lambda c:c["members"].append(c["members"][0])):
+        assert R.numbers(other(change))!=R.numbers(a)
+
+
+def test_the_suggested_training_reuses_what_can_be_trained_further():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("promote_policy",Path(__file__).resolve().parents[1]/"scripts/promote-policy.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    tried = lambda result,number=1: dict(candidate="r1",round=number,training=None,why="",result=result,outside=True,weights="parent")
+    brief = lambda *t: dict(incumbent="old kind",tried=list(t),training_seeds=dict(first=5,last=9),development={})
+    start = lambda b,number=2,usable=lambda s:s!="old kind": script.suggest(b,number,usable)[0]["start"]
+    assert start(brief(tried("rejected")))=="parent"
+    assert start(brief(tried("open"))) is start(brief(tried("rejected",2))) is start(brief(tried("rejected")),1) is None
+    assert start(brief(tried("rejected")),usable=lambda s:True)=="old kind"      # the policy in use comes first
+
+
+def test_new_shapes_do_not_change_the_development_scenes(monkeypatch):
+    """The baseline of 27 December is compared with later ones scene by scene."""
+    c = R.development_cases(SPLIT)[0]
+    first = R.start_digest(c,R.start(c))
+    assert first=="25b781501019561a00e816842813ff489cf396b32acc5a43ccc9fc880e9360e7"
+    monkeypatch.setattr(R,"families",lambda rng:{"blob":[R._can(float(rng.uniform(.02,.03)),.01,.01)]})
+    assert R.start_digest(c,R.start(c))==first

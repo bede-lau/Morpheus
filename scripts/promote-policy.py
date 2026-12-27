@@ -41,22 +41,26 @@ def plan(split, rule):
     print(f"  no unsafe episode in {total} starts still allows a true rate up to {S.none_in(total):.1%}")
 
 
-def suggest(brief):
-    """A fixed rule in place of a language model: adapt the active version, or start afresh after a rejection."""
-    used = [t["training"]["first_seed"]+t["training"]["scenes"]+t["training"]["mined"] for t in brief["tried"]]
+def suggest(brief, number=1, usable=lambda sha:True):
+    """A fixed rule in place of a language model: adapt the active version, else the last candidate that an earlier round rejected,
+    else start afresh."""
+    used = [t["training"]["first_seed"]+t["training"]["scenes"]+t["training"]["mined"] for t in brief["tried"] if t["training"]]
+    saved = [brief["incumbent"],*(t["weights"] for t in reversed(brief["tried"]) if t["result"]=="rejected" and t["round"]<number)]
+    start = next((s for s in saved if usable(s)),None)
     first = max(used,default=brief["training_seeds"]["first"])
     weak = sorted(brief["development"],key=lambda k:brief["development"][k]["verified"]/brief["development"][k]["episodes"])[:3]
-    return dict(start=brief["incumbent"],first_seed=first,scenes=2000,mined=2000,epochs=10,seconds=14400),"Weakest in development: "+(", ".join(weak) or "nothing recorded")
+    return dict(start=start,first_seed=first,scenes=2000,mined=2000,epochs=10,seconds=14400),"Weakest in development: "+(", ".join(weak) or "nothing recorded")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step",choices=("install","develop","brief","propose","train","evaluate","confirm","promote","rollback","status","audit","record","plan"))
+    parser.add_argument("step",choices=("install","develop","brief","enter","propose","train","evaluate","confirm","promote","rollback","status","audit","record","plan"))
     parser.add_argument("name",nargs="?",help="Candidate name, or the reason for a rollback")
     parser.add_argument("--robot",default="g1")
     parser.add_argument("--split",type=Path,default=HERE/"promotion-split.json")
     parser.add_argument("--root",type=Path,help="Registry folder, by default .morpheus/training/promotion/ROBOT")
-    parser.add_argument("--weights",type=Path,help="Weights to install, by default the ones in use")
+    parser.add_argument("--weights",type=Path,help="Weights to install, by default the ones in use, or to enter")
+    parser.add_argument("--origin",type=Path,help="For enter: JSON file with by, source, training and tuning seeds, and objects")
     parser.add_argument("--round",type=int,default=1)
     parser.add_argument("--target",default="unseen")
     parser.add_argument("--training",type=json.loads,default={},help="JSON that changes parts of the suggested training run")
@@ -71,7 +75,7 @@ def main():
     from pipeline.training import grasp_model, robots
     rig = robots.get(args.robot).rig
     registry = P.Registry(args.root or HERE.parent/".morpheus/training/promotion"/args.robot,split=split,revisions=R.revisions(args.robot),
-                          robot=args.robot,rig=rig.name)
+                          robot=args.robot,rig=rig.name,numbers=R.numbers)
     show = lambda value: print(json.dumps(value,indent=1))
     if args.step=="install":
         file = args.weights or grasp_model.path(rig)
@@ -81,12 +85,20 @@ def main():
         R.develop(registry,R.development_cases(split)[:args.limit],workers=args.workers)
     elif args.step=="brief":
         print(P.prompt(registry.brief()))
+    elif args.step=="enter":
+        if not args.weights or not args.origin:
+            parser.error("enter needs --weights and --origin")
+        R.compatible(args.weights,args.robot)
+        show(registry.enter(args.name,args.weights,round=args.round,target=args.target,origin=json.loads(args.origin.read_text()),
+                            why=args.why or "Trained outside this registry"))
     elif args.step=="propose":
-        training,why = suggest(registry.brief())
-        try:
-            R.compatible(registry.weights(),args.robot,adapt=True)
-        except P.Refused as exc:
-            training,why = dict(training,start=None),f"{why}. Trained from nothing: {exc}"
+        def usable(sha):
+            try:
+                R.compatible(registry._intact(sha),args.robot,adapt=True)
+                return True
+            except P.Refused:
+                return False
+        training,why = suggest(registry.brief(),args.round,usable)
         show(registry.propose(args.name,round=args.round,target=args.target,training={**training,**args.training},why=args.why or why))
     elif args.step=="train":
         show(R.train(registry,args.name,split_file=args.split.resolve(),workers=args.workers))

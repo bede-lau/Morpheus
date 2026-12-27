@@ -92,7 +92,8 @@ def start(case):
     names = [n for n in case["categories"] if case["role"]!="absent" or n!=case["family"]]
     for attempt in range(60):
         rng = np.random.default_rng((case["seed"],attempt))
-        extra = {k:tuple(v) for k,v in families(rng).items()}
+        extra = {k:tuple(v) for k,v in families(np.random.default_rng((case["seed"],attempt,1))).items()}
+        rng.random(10)      # the first set of shapes drew ten numbers here. Without this every scene would change, also in development
         S._props = lambda: {**S._plain_props(),**extra}
         try:
             items = S._plain(int(rng.integers(2**31)),categories=names,layout=case["layout"] if case["layout"] in S.LAYOUTS else "tabletop")
@@ -420,6 +421,23 @@ def compatible(file, robot="g1", *, adapt=False):
         raise
     except Exception as exc:
         raise Refused("incompatible_start",f"These weights cannot be used here: {exc}.") from exc
+
+
+def numbers(file):
+    """Digest of what decides the choices of a weights file. Notes, number formats, the order of the members and whole repeats of them do not."""
+    from collections import Counter
+    from . import grasp_model
+    import torch
+    saved = torch.load(file,map_location="cpu",weights_only=True)
+    count = Counter()
+    for state in saved["members"]:
+        found = sha256()
+        for key in sorted(k for k,v in state.items() if v.is_floating_point()):     # the others count training steps
+            value = state[key].float().contiguous()+0.      # one kind of zero
+            found.update(f"{key} {tuple(value.shape)}".encode()+value.numpy().tobytes())
+        count[found.hexdigest()] += 1
+    whole = math.gcd(*count.values())
+    return promotion.digest([saved.get("version"),round(float(saved.get("unit",1.)),6),sorted([k,n//whole] for k,n in count.items())])
 
 
 # ---- running a stage

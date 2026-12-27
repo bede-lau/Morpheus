@@ -26,7 +26,8 @@ PLAN = dict(unsafe=(1,"aims-at-neighbours","DELIBERATELY BAD: aims at neighbours
 
 
 def registry(root):
-    return P.Registry(root,split=SPLIT,revisions=R.revisions(),robot="g1",rig="g1-supported-hand",rule=RULE)
+    # The unsafe candidate is the incumbent with a sabotaged clearance check, so its weights are a labelled copy. Only here a copy may compete.
+    return P.Registry(root,split=SPLIT,revisions=R.revisions(),robot="g1",rig="g1-supported-hand",numbers=P.file_digest,rule=RULE)
 
 
 def labelled(source, target):

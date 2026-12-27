@@ -52,6 +52,23 @@ This definition was relaxed on 26 December 2026. Until then every lost object wa
 14 losses in 112 episodes, and before any final scene was run. The reason: the issue asks for zero unsafe contacts and moves, and a carry that stops
 safely makes neither. In the same change the watch for harm became longer, which is stricter.
 
+**Shown apart.** Three unseen shapes (pinwheel, lattice, towers) resemble shapes that the second scorer was trained on. Every verdict lists them on their own line, and what
+is said about unseen shapes rests on the other five. The rule uses all eight.
+
+## Where candidates come from
+
+- **Trained here** with `propose` and `train`.
+- **Trained elsewhere:** `promote-policy.py enter NAME --round 1 --weights FILE --origin FILE.json`. The origin says who entered the weights, where they were made, every training and tuning seed,
+  and the objects. The log marks them as coming from outside. Weights whose seeds meet any hidden start of any round, or whose objects are hidden families, are refused. The registry cannot check that the origin is true.
+- **Built on an earlier one:** training may start from any version, or from a candidate that an *earlier* round rejected. The log names that parent and its result. The proposer sees the word "rejected" and never why.
+  The new candidate faces its own round's hidden starts. The parent itself stays rejected.
+
+**The same weights compete once.** A candidate whose numbers equal those of any version or candidate in the registry is refused, also under a new name, in a new file, with other notes, in another number
+format, or with its members reordered or repeated as a whole. Weights that differ in one number count as different, however alike their choices are. If a comparison stops counting because the code or the active version changed,
+the same weights cannot be measured again in that registry.
+
+The candidate of round one is issue 30's second scorer (`scripts/promotion-origin-issue-30.json`). Round two is for a changed candidate only.
+
 A rejection is final. A changed split, rule, policy code, robot or incumbent means a new evaluation.
 
 **What the sample can show.** A stage has 740 starts: 448 with unseen shapes (192 lifts, 256 moves), 256 with earlier objects (half lifts, half moves),
@@ -104,6 +121,5 @@ The digests expose accidents and careless edits. They do not stop someone who ca
 
 - Only grasp weights can be promoted. New policy code is a new release and needs a new comparison.
 - The target starts are given the correct visible surface, so they measure the hand and not recognition. A smaller group runs the whole request.
-- The split is a draft until a commit freezes it under a new id. Some unseen shapes resemble shapes that the second scorer was trained on
-  (pinwheel and cross, lattice and cased, towers and stack). Comb and pinwheel were used elsewhere for recognition only.
+- The split is a draft until a commit freezes it under a new id. Pinwheel resembles the trainer's cross, lattice its cased and towers its stack. Comb and pinwheel were used elsewhere for recognition only.
 - The gate measures these families, layouts and stations. It says nothing about others or about a real robot.

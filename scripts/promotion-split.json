@@ -22,6 +22,10 @@
    "confirmation": 100300000
   }
  ],
+ "lines": {
+  "new shapes": ["comb", "triangle", "ladder", "funnel", "cradle"],
+  "shapes that resemble training shapes": ["pinwheel", "lattice", "towers"]
+ },
  "cases": [
   {
    "role": "unseen",
