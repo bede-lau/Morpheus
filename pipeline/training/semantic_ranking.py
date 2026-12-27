@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import room_pictures
 from .semantic_request import parts
 
 CALIBRATION = Path(__file__).with_name("semantic_ranking.npz")
@@ -129,12 +130,12 @@ def copies(best, scores, likeness, pixels, confidence):
     return np.flatnonzero(found)
 
 
-def remembered(similarity):
+def remembered(similarity, limit=REMEMBERED[0]):
     """The proposal a saved picture clearly matches, or None."""
     best = int(np.argmax(similarity))
     rest = np.delete(similarity,best)
     lead = similarity[best]-rest.max() if len(rest) else np.inf
-    return best if similarity[best]>=REMEMBERED[0] and lead>=REMEMBERED[1] else None
+    return best if similarity[best]>=limit and lead>=REMEMBERED[1] else None
 
 
 def decide(query, request, context, alone, pixels, fitted, *, modifier=None, memory=None):
@@ -188,8 +189,12 @@ def _embed(model, crops):
     return np.concatenate([model.embed(crops[i:i+BATCH]) for i in range(0,len(crops),BATCH)])
 
 
-def select(candidates, query, rgb, depth, camera, model, *, reference=None):
-    """The chosen proposal and its evidence, or None and the reason. Reads only the camera frame and the request."""
+def select(candidates, query, rgb, depth, camera, model, *, reference=None, album=None):
+    """The chosen proposal and its evidence, or None and the reason. Reads only the camera frame and the request.
+
+    ``album`` (``room_pictures.Album``) holds pictures of the model that a person chose for this name. They count only when the
+    name alone finds nothing, and the evidence then says ``matched_by="picture"``.
+    """
     fitted = calibration()
     base = dict(query=query,method="calibrated",branch="calibrated",candidates=len(candidates),
                 calibration=digest())
@@ -203,9 +208,19 @@ def select(candidates, query, rgb, depth, camera, model, *, reference=None):
     pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
     modifier = parts(query)[1]
     alike = None if reference is None else _embed(model,[c.crop for c in visible])@np.asarray(reference,dtype=float)
-    index,status,evidence = decide(query,model.describe(query,TEMPLATES),embedded[:,0],embedded[:,1],pixels,fitted,
-                                   modifier=model.describe(modifier,TEMPLATES) if modifier else None,
-                                   memory=None if alike is None else remembered(alike))
+    def ask(memory):
+        return decide(query,model.describe(query,TEMPLATES),embedded[:,0],embedded[:,1],pixels,fitted,
+                      modifier=model.describe(modifier,TEMPLATES) if modifier else None,memory=memory)
+
+    index,status,evidence = ask(None if alike is None else remembered(alike))
+    if album is not None and status=="absent":
+        looks = album.alike([c.crop if c.foreground is None else c.foreground for c in visible],model)
+        found = remembered(looks,room_pictures.ALIKE)
+        if found is not None:
+            index,status,evidence = ask(found)
+        evidence["picture"] = dict(similarity=float(looks.max()),limit=room_pictures.ALIKE)
+    if index is not None:
+        evidence["matched_by"] = "picture" if evidence.get("branch")=="saved-picture" else "name"
     if alike is not None and index is not None:
         rest = np.delete(alike,index)
         rival = float(rest.max()) if len(rest) else -1.

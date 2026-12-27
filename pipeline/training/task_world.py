@@ -102,6 +102,7 @@ class SimulatedWorld:
         self.last = None            # time of the last detailed frame
         self.mine = {}              # surfaces that this process has watched without a break
         self.expected = {}          # where the arm just put something
+        self.matched = {}           # name -> whether the name or a picture of its model found it
         self.learned = {}           # grasps that worked, for a saved task
         self.attempts = []
         self.holding = None         # the step whose object is meant to stay in the hand
@@ -206,11 +207,13 @@ class SimulatedWorld:
         supports = lambda views,query,bare: semantic_lift._supports_description(
             views,query,bare,model=model,confirmer=semantic_owl.load())
         tracker = SemanticTracker(self.camera,name,model.score,{},None,model.embed,
-                                  (self.memory.get(name) or {}).get("view"),supports)
+                                  (self.memory.get(name) or {}).get("view"),supports,
+                                  album=self.measured["room"].album(name) if self.measured else None)
         tracker.recognize(frame.rgb,frame.depth,frame.t,self.camera)
         if tracker.error is not None:
             status = tracker.error.evidence.get("status","absent")
             return None,status if status in REASONS else "absent",str(tracker.error)
+        self.matched[name] = tracker.selection.get("matched_by")
         return tracker.grasp_cloud,"seen",None
 
     def observe(self, names, known):
@@ -231,7 +234,7 @@ class SimulatedWorld:
             self.mine[name] = points,support
             objects[name] = dict(status="seen",position=[float(v) for v in np.median(points,axis=0)],support=support,
                                  size=len(points),points=np.round(points[::max(1,len(points)//KEEP_POINTS)],4).tolist(),
-                                 view=self._view(points,frame.rgb))
+                                 view=self._view(points,frame.rgb),matched_by=self.matched.get(name))
         self.expected.clear()
         return Seen(float(frame.t),objects,(frame,found))
 

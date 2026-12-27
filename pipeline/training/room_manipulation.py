@@ -17,7 +17,7 @@ from xml.etree import ElementTree as ET
 import numpy as np
 
 from .. import calibrated_room as rooms, room_physics
-from . import scan_room
+from . import room_pictures, scan_room
 from .kitchen_manipulation_physics import BASE, COUNTER
 from .vision_camera import calibration
 
@@ -167,6 +167,11 @@ class Place:
     def actions(self):
         """What can be asked here, and why the rest cannot. Doors are included. The robot is put in front of each one; it does not walk there."""
         return [*_actions(self), *door_actions(self.record)]
+
+    def album(self, name):
+        """Pictures of the model that a person chose for this label. None for other words: a picture cannot confirm “the blue mug”."""
+        item = next((o for o in self.items if o["category"] == name and o["pictured"]), None)
+        return None if item is None else room_pictures.Album(item)
 
     @property
     def geoms(self):

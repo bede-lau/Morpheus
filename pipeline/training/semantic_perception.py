@@ -1015,7 +1015,7 @@ class SemanticTracker:
     labels = (LABEL,)
 
     def __init__(self, camera, query, score, cache, confirm, embed, reference, supports_clause=None,
-                 primary_evidence=None, skill_references=None, verified_reference=False):
+                 primary_evidence=None, skill_references=None, verified_reference=False, album=None):
         self.camera,self.query,self.score,self.cache = camera,query,score,cache
         self.confirm = confirm
         self.embed,self.reference = embed,reference
@@ -1025,6 +1025,7 @@ class SemanticTracker:
         self.competition = model if isinstance(model,semantic_competition.semantic_model.Siglip) else None
         self.skill_references = skill_references
         self.verified_reference = verified_reference
+        self.album = album              # pictures of the model of a room's object (room_pictures)
         self.selected_views = ()
         self.grasp_cloud = None
         self.projected_surface = None
@@ -1125,7 +1126,7 @@ class SemanticTracker:
 
     def _select_calibrated(self, candidates, rgb, depth, camera):
         selected,evidence = semantic_ranking.select(candidates,self.query,rgb,depth,camera,self.competition,
-                                                    reference=self.reference)
+                                                    reference=self.reference,album=self.album)
         if selected is None:
             raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
         memory = evidence.get("memory")

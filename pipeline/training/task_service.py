@@ -71,6 +71,7 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
 
     room,saved,first,success = attempt(items,"first",None,shown=True)
     backdrop = room.backdrop()
+    result["matched_by"] = dict(room.matched)          # name -> "name" or "picture"
     result.update(steps=_public(first),stop=first["stop"],frames=room.frames if first["commands"] else [],source="vision_policy" if saved is None else "saved_policy",
                   commanded_control_steps=first["commands"],replans=first["replans"],camera_backdrop=backdrop,
                   failure_code=(first["stop"] or {}).get("code"))
