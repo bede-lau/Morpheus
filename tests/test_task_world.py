@@ -202,8 +202,8 @@ class TestRelations:
         assert not places.holds("direction","right",self.block(.6,.1,0),start=(.6,0,0))
         assert not places.holds("direction","left",self.block(.6,.05,0),start=(.6,0,0))
         assert not places.holds("direction","left",self.block(.6,.1,0))
-        assert not places.holds("direction","left",self.block(.6,.1,0),start=(.6,0,0),doubt=True)       # a tipped fish: 7 cm, seen as 10
-        assert places.holds("direction","left",self.block(.6,.13,0),start=(.6,0,0),doubt=True)
+        assert not places.holds("direction","left",self.block(.6,.1,0),start=(.6,0,0),doubt=.04)       # a tipped fish: 7 cm, seen as 10
+        assert places.holds("direction","left",self.block(.6,.13,0),start=(.6,0,0),doubt=.04)
 
 
 @pytest.mark.parametrize("side",["left","right","forward","back"])
@@ -389,6 +389,51 @@ def test_a_fish_that_tips_over_never_ends_as_done(tmp_path, station, told):
     assert min(up)<.5, "the fish did not tip, so this shows nothing"
     assert final["status"]!="done" and final["steps"][0]["state"]!="verified", room.attempts
     print(station,told,final["stop"]["code"],room.attempts[-1]["evidence"]["moved_m"],"upright",round(min(up),2))
+
+
+def test_no_object_that_fell_over_can_look_as_if_it_had_moved():
+    """Common kinds fall from many poses. What the camera then misjudges stays below the extra distance it asks for.
+    The camera never found the avocado again afterwards, so nothing is measured for it."""
+    import mujoco as mj
+    rng,rows = np.random.default_rng(3601),[]
+    for kind in ("cup","sponge","water bottle","avocado","fish","apple","lemon"):
+        items = semantic_scene.scene(82000000,categories=(kind,))
+        items[0].update(xy=(1.15,.86))
+        with mock.patch.object(grasp_model,"load",Centered):
+            room = World(items)
+        m,d,body = room.bench.model,room.data,room.bench.props[0]
+        at = m.jnt_qposadr[m.body_jntadr[body]]
+        first = room.observe([kind],{}).objects[kind]
+        points,support = room.mine[kind]
+        shape,start,stood,home = points-(0.,0.,support),first["position"][:2],d.xpos[body].copy(),d.qpos.copy()
+        margin = places.tipping_shift(shape)
+        for turn in range(12):
+            d.qpos[:],d.qvel[:] = home,0.
+            axis,quarter,q = rng.normal(size=3),np.zeros(4),np.zeros(4)
+            mj.mju_axisAngle2Quat(quarter,axis/np.linalg.norm(axis),rng.uniform(.5,math.pi))
+            mj.mju_mulQuat(q,quarter,home[at+3:at+7])
+            d.qpos[at+3:at+7] = q
+            d.qpos[at+2] += .07
+            for _ in range(round(2./room.bench.dt)):
+                mj.mj_step(m,d)
+            room.mine.clear(),room.expected.clear()
+            try:
+                seen = room.observe([kind],{}).objects[kind]
+            except S.Fault:
+                continue
+            if seen["status"]!="seen":
+                continue
+            now = room.mine[kind][0]
+            true = world_module.to_base(d.xpos[body])[:2]-np.array(world_module.to_base(stood)[:2])
+            looks = np.median(now[:,:2],axis=0)-np.asarray(start)
+            rows.append((kind,float(np.linalg.norm(looks-true)),margin,bool(places.changed_shape(shape,now-(0.,0.,room.mine[kind][1])))))
+            for side,way in places.DIRECTIONS.items():
+                if places.holds("direction",side,now,start=start,doubt=margin):
+                    assert true@np.asarray(way)>=places.MOVED-.001, (kind,turn,side,looks,true)
+    for kind in dict.fromkeys(r[0] for r in rows):
+        part = [r for r in rows if r[0]==kind]
+        print(kind,len(part),"misjudged by up to",round(max(r[1] for r in part),3),"asks for",round(part[0][2],3),"called changed",sum(r[3] for r in part))
+    assert len(rows)>=50 and all(off<=margin+.001 for _,off,margin,_ in rows)
 
 
 def test_shape_tells_a_moved_object_from_a_tipped_one():

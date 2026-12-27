@@ -95,7 +95,7 @@ def main():
                 except (subprocess.SubprocessError,OSError) as exc:
                     row = dict(status="error",code=type(exc).__name__,truth=[],commands=0,attempts=[],steps=[],replans=0)
                 row = dict(room=name,request=n,start=start,seed=job["seed"],names=args.names,text=text,**row)
-                row["wrong_move"] = any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in row["attempts"])
+                row["wrong_move_in_tries"] = any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in row["attempts"])
                 done[name,n,start] = row
                 rows.append(row)
                 with args.out.open("a") as stream:
@@ -105,7 +105,7 @@ def main():
         for n in args.requests:
             part = {s:done[name,n,s] for s in STARTS}
             print(name,n,"unseen starts whole:",sum(whole(part[s]) for s in STARTS[1:4]),"of 3, replay:",whole(part["replay"]),
-                  "wrong moves:",sum(r["wrong_move"] for r in part.values()))
+                  "wrong moves in the tries only, not on the way back:",sum(r["wrong_move_in_tries"] for r in part.values()))
 
 
 if __name__=="__main__":

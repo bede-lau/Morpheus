@@ -47,7 +47,7 @@ A refused push offers a lift when the lift would pass the same check. It never t
 
 The camera compares where the middle of the visible surface was and is. That fails when an object tips over and shows another side, so:
 
-- If the height or the outline of the object has clearly changed since before the first try, the step stops as `not_confirmed`, whatever the distance.
+- If the height or the outline of the object has clearly changed since before the first try, the camera must see it further away than tipping over alone could look like: 8 cm plus half its height plus its reach, about 15 to 17 cm for common objects. Below that the step stops as `not_confirmed`.
 - After a failed try, or one that was cut short, the camera must see 12 cm instead of 8. Between the two it stops as `not_confirmed`. The robot does not push again on such a picture.
 
 The check is strict: a fish that was moved upright can also be called changed. That costs a finished task, never a wrong "done".
@@ -67,38 +67,57 @@ These seeds were used to improve the code, so they are not held-out evidence. "G
 | Two moves to a side | **camera** | 24 | 23 | 1 (kitchen) |
 | Sponge beside avocado, then move the cup | **camera** | 16 | 16 | 0 |
 
-- No refused request sent a command, and no task was called done when the grader disagreed. There was one wrong move, by a slipping fish; it stopped the task.
+- No refused request sent a command, and no task was called done when the grader disagreed. There was one wrong move **during a try**, by a slipping fish; it stopped the task. Contact on the arm's way back is not in that count: it ends a task as `distractor_contact`.
 - 120 of 120 failure cases ended as intended, with given names: moved, duplicate, missing, removed, undone, blocked, out of reach, camera blackout, and an interruption in every phase of both steps.
 - Rehearsal of the full proof, given names: 3 requests in 2 demo rooms, each with a first run, three unseen starts and a replay in a new process. 1 of 6 passed all of it (cup on book, sponge beside it, at the workshop bench). Single starts: 14 of 24 done, 7 refused, 3 stopped. One of the 3 stopped for safety because the arm touched another object.
 - Reading requests: 41 of 42 unseen ones on the only fair run.
+
+### Old and new friction
+
+On 27 December the simulator's friction was corrected: objects no longer creep out of a firm grip. The same 60 requests on the same code, before and after:
+
+| Two steps each, given names | Really done | Stopped after motion | Refused before motion | **False "done"** | Object thrown 0.9 m or more |
+| --- | --- | --- | --- | --- | --- |
+| Put on or beside, 36: old friction | 17 | 17 | 2 | 0 | 1 (avocado 66000027) |
+| Put on or beside, 36: **new friction** | **24** | 10 | 2 | 0 | 0 |
+| Two moves to a side, 24: old friction | 3 | 16 | 5 | 0 | 0 |
+| Two moves to a side, 24: **new friction** | **8** | 11 | 5 | 0 | **3 (lemon 66000013, apple 66000014, fish 66000020)** |
+
+- `carry_slipping` stops fell from 17 to 2. Four placements that were done before now stop, and one now ends as `grader_disagrees`.
+- With the new friction three objects were pushed by an open finger and then left the counter, because contacts have no rolling friction and the time step adds energy. Those three tasks stopped.
+- Two placements and one move with the new friction were finished in the robot's own view and stopped only because the grader disagreed (`grader_disagrees`; before: one and one). Without a grader they could have been called done.
+- Fish are still never lifted and moved: 0 of 7 tries.
+
+The table above this one is from older code, with the old friction. Later safety stops lowered its 23 of 36 and 7 of 24 to 17 and 3 before the friction was corrected.
 
 ### Pushing
 
 All with given names and the **old friction settings** of the simulator (before 27 December). "Possible" means that at least one of 30 hand positions, tried in the simulator without the robot's caution, made the first push work. It is a lower limit: the robot did two lemon pushes that the trials missed.
 
-| | Old 24 | New 96, first run | New 96, after the fix | New 96, built-in catalogue |
-|---|---|---|---|---|
-| Really done | 1 | 8 | 8 | 14 |
-| **False "done"** | 0 | **1 (seed 66410048)** | 0 | 0 |
-| Refused before motion | 23 | 69 | 69 | 55 |
-| Stopped after motion | 0 | 18 | 19 | 27 |
-| First push possible | 15 | 60 | 60 | 60 |
-| Possible, but refused | 14 | 43 | 43 | 34 |
+|  | New 96, **built-in catalogue, as in the app** | New 96, 37 objects | New 96, 37 objects, first run before the fix | Old 24, 37 objects |
+| --- | --- | --- | --- | --- |
+| Really done | 14 | 8 | 8 | 1 |
+| **False "done"** | 0 | 0 | **1 (seed 66410048)** | 0 |
+| Refused before motion | 55 | 69 | 69 | 23 |
+| Stopped after motion | 27 | 19 | 18 | 0 |
+| **Object lost, almost certainly off the counter** | **3: lemon 66410039, avocados 66410063 and 66410079** | 1: lemon 66410039 | 1: lemon 66410039 | 0 |
+| First push possible | 60 | 60 | 60 | 15 |
+| Possible, but refused | 34 | 43 | 43 | 14 |
 
-- The list of 96 was fixed before its first run (`scripts/push-requests.json`). The benchmark folder holds 37 objects, the app 15. That is the only difference between the last two columns.
+- The list of 96 was fixed before its first run (`scripts/push-requests.json`). The benchmark folder holds 37 objects, the app 15. That is the only difference between the first two columns.
 - The false "done" was a fish that tipped over after 7.0 cm. The camera read 10.4 cm. It now stops as `not_confirmed`.
 - No refused request sent a command.
 
 ### Objects pointed out first
 
-Not in the app yet. Each object was shown to the robot once in another scene, and then found by that picture. 48 development requests: 25 refused before motion, 6 done, 17 stopped after motion, 11 of them because the object slipped in the hand.
+Not in the app yet. Each object was shown to the robot once in another scene, and then found by that picture. 48 development requests with the old friction: 23 refused before motion, 6 done, 19 stopped after motion, 12 of them because the object slipped in the hand.
 
 ## Limits
 
 - **One fixed camera is the main limit of pushing.** Most pushes that are possible are refused because the robot cannot see the whole way: the far side of an object and the counter's edge often stay unseen. The rule is not loosened for this.
 
 - **Recognition.** All objects must be recognised in one view, so misses multiply. In 400 development scenes the best match for a name was the right object in about 9 of 10 cases, but the score is often too low to tell it from a missing object. Using more evidence from the same picture gained at most 4 points, so nothing was changed. A second view would need the robot to move its body: its camera is fixed.
-- **Round things.** Lemons, apples and avocados roll, and fish tip over. In the push runs no apple, avocado or fish push was completed, and three different pushes left a lemon or an avocado 1.7 to 2.4 m away, almost certainly off the counter. Nothing was tuned for this.
+- **Round things.** Lemons, apples and avocados roll, and fish tip over. In the push runs no apple, avocado or fish push was completed (with the later tipping rule two avocado pushes are), and three different pushes left a lemon or an avocado 1.7 to 2.4 m away, almost certainly off the counter. Nothing was tuned for this.
 - **Rooms you measured.** Lifting and placing in measured rooms were merged from issue 34. A task sequence in two measured rooms has not been shown yet.
 
 ## Commands
