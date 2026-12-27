@@ -4,13 +4,14 @@ import { Shell } from './ui/shell';
 import { readRecent } from './ui/recent';
 import { discoveryUrl } from './discovery-player';
 import { HOSTED } from './hosted';
+import { acceptsTask } from './web-arm/session';
 import g1 from './catalog/unitree-g1-g1.webp';
 import go2 from './catalog/unitree-go2-go2.webp';
 import stretch from './catalog/hello-robot-stretch-3-stretch.webp';
 import './home.css';
 
-const ideas = ['Pick up the cup', 'Move the sponge to the left', 'Open the cupboard'];
-const teach = (task: string) => '/?' + new URLSearchParams({ view: 'discover', room: 'kitchen', ...(task.trim() ? { task: task.trim() } : {}) });
+const ideas = [HOSTED?'Pick up a cube and place it in a bowl':'Pick up the cup', 'Move the sponge to the left', 'Open the cupboard'];
+const teach = (task: string) => acceptsTask(task) ? '/?' + new URLSearchParams({view:'train',robot:'so101',task}) : '/?' + new URLSearchParams({ view: 'discover', room: 'kitchen', ...(task.trim() ? { task: task.trim() } : {}) });
 
 export default function Home() {
   const [task, setTask] = useState(''), [recent] = useState(readRecent);
@@ -19,12 +20,12 @@ export default function Home() {
       <div className="home-start">
         <h1>Teach a household robot in a simulated kitchen</h1>
         <p>Say what you want done. Morpheus works out the movement, tests it from starts it has not seen, and shows you whether it held up.</p>
-        <form onSubmit={e => { e.preventDefault(); location.assign(teach(task)); }}>
+        <form onSubmit={e => { e.preventDefault(); location.assign(teach(task || (HOSTED ? ideas[0] : ""))); }}>
           <label htmlFor="home-task">What should the robot do?</label>
           <div className="home-ask"><input id="home-task" value={task} maxLength={500} placeholder={ideas[0]} onChange={e => setTask(e.currentTarget.value)}/>
             <button className="primary big">Set it up<ArrowRight size={18} aria-hidden="true"/></button></div>
         </form>
-        {HOSTED&&<p className="hint">Teaching runs on your own computer; you will get a setup guide. The <a href="/?view=demo">tour</a> and the <a href="/?view=workspace">robot comparison</a> work right here.</p>}
+        {HOSTED&&<p className="hint"><a href="/?view=train&robot=so101">Train the SO-101 arm in this browser</a> or try the <a href="/?view=demo">tour</a> and <a href="/?view=workspace">robot comparison</a>. Other training tasks need a local worker.</p>}
         <ul className="chips" aria-label="Task ideas">{ideas.map(text => <li key={text}><a className="btn" href={teach(text)}>{text}</a></li>)}</ul>
       </div>
       <figure className="stage home-picture">

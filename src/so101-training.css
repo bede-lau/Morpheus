@@ -25,3 +25,8 @@
 .arm-depth figcaption{font:11px/1.25 ui-monospace,monospace;padding:6px 3px 2px}
 @media(max-width:1120px){.arm-depth{top:auto;bottom:53px;right:10px}.arm-depth canvas{width:90px}.arm-monitor{max-width:calc(100% - 145px)}}
 @media(max-width:850px){.arm-depth{bottom:auto;top:65px}.arm-monitor{max-width:none}.arm-depth canvas{width:76px}.arm-depth figcaption{font-size:9px}}
+.connect-guide{display:grid;gap:var(--s2);border:1px solid var(--line);padding:var(--s3);border-radius:var(--r);background:var(--paper)}
+.connect-guide p{font-size:var(--t-small);margin:0}
+.connect-guide code{font:12px/1.5 var(--mono);overflow-wrap:anywhere;user-select:all}
+.arm-training .arm-setup{grid-template-columns:minmax(0,1.08fr) minmax(0,1fr)}
+@media(max-width:500px){.arm-training .arm-setup{grid-template-columns:1fr}}

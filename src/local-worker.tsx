@@ -11,10 +11,10 @@ export function WorkerHandoff({ kind }: { kind: LocalView }) {
       <span className="badge" data-tone="warn">Runs on your computer</span>
       <h1>{view.title}</h1>
       <p>{view.blurb}</p>
-      <p className="worker-note">To run it: clone the repository, install the Python training environment and start the worker described in the setup guide, then open this page on <code>127.0.0.1</code>.</p>
+      <p className="worker-note">To run this workflow, clone the repository, install the Python training environment and start the worker described in the setup guide, then open this page on <code>127.0.0.1</code>.</p>
       <div className="worker-actions">
         <a className="btn primary" href={view.guide} target="_blank" rel="noreferrer">Local setup guide <ArrowUpRight size={15} aria-hidden="true"/></a>
-        <a className="btn" href="/?view=demo">Take the tour</a>
+        <a className="btn" href="/?view=train&robot=so101">Train SO-101 in this tab</a>
         <a className="btn" href="/?view=workspace">Compare robots</a>
         <a className="btn" href="/?view=robots">Robot library</a>
       </div>

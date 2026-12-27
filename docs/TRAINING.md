@@ -6,7 +6,9 @@ In **Teach → Walk a route**, choose **Rustic kitchen** for the [mapped kitchen
 
 ## SO-101 tabletop
 
-**Quick start** — run `python3 scripts/train.py` with Node 22.12+ installed. This sets up a Python 3.12 environment, downloads the arm and starts the two local services. See [compute choices and costs](PORTABLE_TRAINING.md), [camera observations](SO101_CAMERA.md) and [training other variants](EMBODIMENTS.md). The manual instructions below still work.
+**From the website** — [open the tabletop trainer](https://morpheus-swart.vercel.app/?view=train&robot=so101) and press **Train and watch** for free in-tab PPO. [Choose compute](PORTABLE_TRAINING.md#train-from-the-website) for native CPU, local NVIDIA or Modal. This route supports the cube and bowl simulation only.
+
+**From a checkout** — run `python3 scripts/train.py` with Node 22.12+ installed. This sets up a Python 3.12 environment, downloads the arm and starts the two local services. See [compute choices and costs](PORTABLE_TRAINING.md), [camera observations](SO101_CAMERA.md) and [training other variants](EMBODIMENTS.md). The manual instructions below still work.
 
 Open [Train SO-101](http://127.0.0.1:5197/?view=train&robot=so101) or select **SO-101 · Tabletop** under **Teach → Tabletop arm**. Enter “Pick up a cube and place it in a bowl” and choose **Train and watch**. This local task runs on CPU without an API key. The prompt parser accepts variations of that single task and requests clarification for unsupported steps.
 

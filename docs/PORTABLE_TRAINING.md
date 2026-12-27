@@ -1,6 +1,19 @@
 # Run SO-101 training on your own compute
 
-## First run
+## Train from the website
+
+Open [Teach → Tabletop arm](https://morpheus-swart.vercel.app/?view=train&robot=so101). Keep the cube and bowl task. No Git checkout is needed.
+
+1. **Browser CPU** runs entirely in the tab. Press **Train and watch**. Keep the page open until the held-out score appears. Use **Try a fresh start** after 20/24 placements, or compare the starting and selected policies. Download weights before leaving. Reloading stops training and clears browser results.
+2. For **Local NVIDIA GPU**, **Modal cloud** or **Native CPU**, download **Morpheus Connect** from the trainer. In the download folder run the command displayed on the page, for example `python3 morpheus-connect.py --modal`. Use `--cuda` for a CUDA-capable NVIDIA computer or `--cpu` for native CPU. Windows can use `py` instead of `python3`. Start with Python 3.10+ and internet access. The helper installs uv if needed, an isolated Python 3.12 environment, PyTorch, MuJoCo and the pinned arm under `~/.morpheus/connect`. First setup may download several GB.
+3. Keep the terminal open, allow local network access if prompted and continue in the new paired tab. Select the sensor and any starting weights there. Simulated RGB-D requires native compute. Modal uses your own CLI login and credits. Choose the GPU and confirm charges for each job. Check your provider after a disconnect before submitting again. Ctrl+C closes the helper. To pair again, rerun the command.
+4. The helper binds only to 127.0.0.1. A random session key travels in a private URL fragment that the page removes. Never share the pairing link. Only the paired origin can use the restricted tabletop API with that key. The website receives no Modal credentials. Cloud runs send the simulated task inputs, arm assets, trainer code and optional starting weights to your account. Cloud results are checked locally.
+
+The free path uses MuJoCo 4.1 WebAssembly in a dedicated worker. TypeScript implements clipped PPO with a 9–48–48–3 actor and critic, 40 updates of 48 episodes, eight fixed practice starts and 24 separate checks. PPO adjusts reach, grip and release within a fixed motion sequence. The viewer plays complete measured probe clips while the optimizer progresses. Browser trials use the same simulator as training. Native runs use PyTorch and verify in native CPU MuJoCo even for GPU jobs. Random streams differ across implementations. Scores describe this simulation only.
+
+The browser collision model derives from [MuJoCo Menagerie SO-101](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101) under [Apache 2.0](../src/web-arm/LICENSE.txt). After preparing the arm, regenerate with `python -m scripts.export_web_arm`. The generator removes visual geometry and adds the native tabletop. Three.js draws the arm separately.
+
+## From a checkout
 
 Install Node 22.12+ with npm and Python 3.10+ or a current Python 3 with uv. Run this in the repository root.
 
@@ -25,7 +38,7 @@ The launcher bootstraps uv in an isolated environment if missing, installs the P
 | Your Modal account | `python3 scripts/train.py --modal` after authentication | Ephemeral cloud worker and streamed previews |
 | Other hardware or cloud | Set `MORPHEUS_WORKERS` before starting | A named command you install and trust |
 
-The browser connects to a loopback service. The hosted public demo cannot use your machine's credentials. The compute selector applies to SO-101 PPO. A CPU-only Mac can submit cloud jobs. GPU choices include L4, L40S, A10, two A100 sizes, H100 and RTX PRO 6000. Availability and model support depend on the host. A GPU run never silently switches to CPU.
+The native trainer connects through a loopback service. Credentials remain on your machine. The compute selector applies to SO-101 PPO. A CPU-only Mac can submit cloud jobs. GPU choices include L4, L40S, A10, two A100 sizes, H100 and RTX PRO 6000. Availability and model support depend on the host. A GPU run never silently switches to CPU.
 
 For first-time Modal setup, run `python3 scripts/train.py --install-only --modal`, then `.venv-training/bin/modal setup` and follow [Modal authentication](https://modal.com/docs/cli/latest/setup). Run `python3 scripts/train.py --modal`. For Capture, install the Modal client in that worker's environment and start it with `MORPHEUS_MODAL=1`. Each remote submission needs explicit confirmation. Only use accounts and images you trust.
 

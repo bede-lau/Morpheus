@@ -17,7 +17,7 @@ test('hostedBuild marks only explicit hosted builds', () => {
 });
 
 test('every local-only view has a handoff with a verified setup guide', () => {
-  const kinds: LocalView[] = ['train', 'so101', 'discover', 'vision', 'crossing'];
+  const kinds: LocalView[] = ['train', 'discover', 'vision', 'crossing'];
   for (const kind of kinds) {
     const info = LOCAL_VIEW_INFO[kind];
     assert.ok(info.title && info.blurb, kind);
@@ -25,6 +25,6 @@ test('every local-only view has a handoff with a verified setup guide', () => {
     assert.ok(match, `${kind} guide must link a repo doc: ${info.guide}`);
     assert.ok(existsSync(join(root, match![1])), `${kind} guide target missing: ${match![1]}`);
   }
-  assert.equal(LOCAL_VIEW_INFO.train.guide, LOCAL_VIEW_INFO.so101.guide);
+  assert.equal('so101' in LOCAL_VIEW_INFO, false);
   assert.equal(LOCAL_VIEW_INFO.vision.guide, LOCAL_VIEW_INFO.crossing.guide);
 });
