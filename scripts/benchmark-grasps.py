@@ -20,6 +20,8 @@ os.environ.setdefault("OMP_NUM_THREADS","1")
 HERE = Path(__file__).resolve().parent
 PLAN = json.loads((HERE/"grasp-split.json").read_text())
 PLAN.update(adoption_moves=PLAN["adoption"]["moves"],adoption_lifts=PLAN["adoption"]["lifts"])
+# Without these the kitchen is drawn with a stand-in background, and nothing says so.
+SCAN = ("output/kitchen/mesh-grid.npz","public/samples/rustic-kitchen-500k.spz")
 CARRY_LOST = ("carry_lost","carry_unseen","carry_slipping")
 NEIGHBOURS = ("red thing","blue thing","green thing","grey thing")
 MOVED = .015
@@ -351,6 +353,9 @@ def main():
         return
     if args.out is None:
         parser.error("--out is required")
+    missing = [name for name in SCAN if not (args.root/name).is_file()]
+    if missing:
+        parser.error(f"{args.root} has no {' and no '.join(missing)}. The kitchen would get a stand-in background.")
     rows = _read(args.out)
     done = {r["seed"] for r in rows}
     todo = [j for j in jobs(args.split,args.limit,args.place) if j["seed"] not in done]

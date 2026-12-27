@@ -1,5 +1,5 @@
 """Properties of the grasp trainer that need no trained weights."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 import importlib.util
 import io
@@ -196,7 +196,7 @@ class HoldTests(unittest.TestCase):
 
         robot = T.g1()
         a,b,h = size
-        item = dict(category="shape",kind="box",xy=(1.15,.86),yaw=0.,scale=1.,mass=mass,friction=.1,rgba=(.5,.5,.5,1.),
+        item = dict(category="shape",kind="box",xy=(1.15,.86),yaw=0.,scale=1.,mass=mass,friction=min(.1,friction),rgba=(.5,.5,.5,1.),
                     parts=[_piece("box",(a,b,h),(0,0,h))])
         bench = robot.bench([item])
         bench.model.geom_friction[list(bench.jaws),0] = friction
@@ -207,8 +207,9 @@ class HoldTests(unittest.TestCase):
         # Sound grips count whatever the weight of the object, though all of them sink a little in the simulator.
         for size,mass in (((.03,.03,.04),.06),((.03,.03,.04),.2),((.02,.02,.05),.15)):
             self.assertEqual(self.outcome(size,mass=mass),(True,True,False))
-        # The same grasp on slippery pads does not last through the pushes.
-        weak = [self.outcome((.03,.03,.04),friction=f) for f in (.05,.08,.12)]
+        # Surfaces too slippery to carry the weight at this grip force, about .03, do not hold it.
+        # The contact uses the larger friction of the two, so the object has to be slippery as well.
+        weak = [self.outcome((.03,.03,.04),friction=f) for f in (.01,.02,.025)]
         self.assertFalse(any(lasting for lasting,_,_ in weak))
 
 
@@ -341,6 +342,18 @@ class AdoptionTests(unittest.TestCase):
             verdict = self.judge(**change)
             self.assertFalse(verdict["adopt"])
             self.assertEqual([k for k,met in verdict["met"].items() if not met],[broken])
+
+    def test_nothing_runs_without_the_kitchen_scan(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder,out = Path(folder),Path(folder)/"rows.jsonl"
+            for name in self.bench.SCAN[1:]:
+                (folder/name).parent.mkdir(parents=True)
+                (folder/name).touch()
+            errors = io.StringIO()
+            with mock.patch("sys.argv",["benchmark","--root",str(folder),"--out",str(out)]), redirect_stderr(errors), self.assertRaises(SystemExit):
+                self.bench.main()
+            self.assertIn("mesh-grid.npz",errors.getvalue())
+            self.assertFalse(out.exists())
 
     def test_a_missing_or_repeated_scene_is_not_judged(self):
         good = self.rows("moves"),self.rows("moves"),self.rows("lifts")
