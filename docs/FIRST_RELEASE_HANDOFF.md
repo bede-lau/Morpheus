@@ -1,4 +1,38 @@
-# First release · where it stands, 27 December 2026
+# First release qualification
+
+The original handoff below records the development results before integration. PRs [#43](https://github.com/bede-lau/Morpheus/pull/43) and [#44](https://github.com/bede-lau/Morpheus/pull/44) have since merged. A green deployment does not certify the manipulation policy. [The release split](../scripts/release-split.json) defines the paired comparison and the one-time safety check.
+
+## Reproduce the development rehearsal
+
+Use the [simulation environment](DEVELOPER_HANDOFF.md) with the G1 assets, kitchen backdrop and vision models available in both checkouts. Keep each checkout clean. Install the release model with `python pipeline/training/prepare_vision.py --model manipulation`. The old checkout needs the original `grasp-v1.pt` under `.morpheus/assets/manipulation/`. Its recorded SHA-256 starts with `f8991a70af16092d`. A freshly trained scorer qualifies as that baseline only if its digest matches. Do not set a shared `MORPHEUS_GRASP_MODEL` override.
+
+To reconstruct the baseline in a disposable clone, check out `85ab628`, then cherry-pick `dc75770`, `8c51ddc` and `32f4903` in order. The preflight checks the resulting Git tree, so the committer and date can differ. Preflight does not generate any requests.
+
+```sh
+# OLD points to the prepared baseline checkout.
+python scripts/benchmark-release.py preflight --root "$OLD"
+```
+
+For a rehearsal, use a fresh output directory outside Git. These commands use only development seeds. Use fewer workers if necessary to avoid slowing the simulator or triggering wall-clock limits. Separate processes share no simulator state.
+
+```sh
+out="$(mktemp -d)"
+export MORPHEUS_LOCAL_PROPS="$out/empty"
+mkdir -p "$MORPHEUS_LOCAL_PROPS"
+python scripts/benchmark-release.py compare --root "$OLD" --workers 2 --out "$out/old.jsonl"
+python scripts/benchmark-release.py compare --workers 2 --out "$out/new.jsonl"
+python scripts/benchmark-release.py rooms --workers 2 --out "$out/rooms.jsonl"
+python scripts/benchmark-release.py judge --rows "$out/old.jsonl" "$out/new.jsonl" "$out/rooms.jsonl"
+python scripts/benchmark-task-sequence.py --set release --names camera --first 66720000 --count 24 --built-in --workers 2 --out "$out/tasks.jsonl"
+```
+
+The rehearsal compares 20 counter requests and adds eight measured-room requests. Its outcome is diagnostic. The separate 24 two-step requests stay experimental below 12 completions. Report every refusal, false completion and unsafe action. The judge exits unsuccessfully if the rule fails. Restarting with an existing JSONL file requires the same requests, commit and weights. Save each run under its own name and keep its reports outside Git.
+
+## Before opening the final set
+
+Resolve the recognition choice, complete the full test suite on the release candidate, verify the live worker in a measured room and run the rehearsal before freezing the object list and candidate. Only after those checks, run the three benchmark stages and the judge once with `--seeds final` on a fresh output directory. Retain the reports, including all failures, for independent review. Never use the final requests for tuning.
+
+## Original handoff · 27 December 2026
 
 `feat/first-release` combines the redesign and issues 29, 30, 33, 34 and 36 with current `main`. **It is work in progress: not released, and not ready to merge.** Everything runs in simulation.
 
