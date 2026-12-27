@@ -72,20 +72,39 @@ These seeds were used to improve the code, so they are not held-out evidence. "G
 - Rehearsal of the full proof, given names: 3 requests in 2 demo rooms, each with a first run, three unseen starts and a replay in a new process. 1 of 6 passed all of it (cup on book, sponge beside it, at the workshop bench). Single starts: 14 of 24 done, 7 refused, 3 stopped. One of the 3 stopped for safety because the arm touched another object.
 - Reading requests: 41 of 42 unseen ones on the only fair run.
 
+### Old and new friction
+
+On 27 December the simulator's friction was corrected: objects no longer creep out of a firm grip. The same 60 requests on the same code, before and after:
+
+| Two steps each, given names | Really done | Stopped after motion | Refused before motion | **False "done"** | Object thrown 0.9 m or more |
+| --- | --- | --- | --- | --- | --- |
+| Put on or beside, 36: old friction | 17 | 17 | 2 | 0 | 1 (avocado 66000027) |
+| Put on or beside, 36: **new friction** | **24** | 10 | 2 | 0 | 0 |
+| Two moves to a side, 24: old friction | 3 | 16 | 5 | 0 | 0 |
+| Two moves to a side, 24: **new friction** | **8** | 11 | 5 | 0 | **3 (lemon 66000013, apple 66000014, fish 66000020)** |
+
+- `carry_slipping` stops fell from 17 to 2. Four placements that were done before now stop, and one now ends as `grader_disagrees`.
+- With the new friction some small or round objects shoot out of the fingers instead of sliding out. Those three tasks stopped.
+- Two placements and one move with the new friction were finished in the robot's own view and stopped only because the grader disagreed (`grader_disagrees`; before: one and one). Without a grader they could have been called done.
+- Fish are still never lifted and moved: 0 of 7 tries.
+
+The table above this one is from older code, with the old friction. Later safety stops lowered its 23 of 36 and 7 of 24 to 17 and 3 before the friction was corrected.
+
 ### Pushing
 
 All with given names and the **old friction settings** of the simulator (before 27 December). "Possible" means that at least one of 30 hand positions, tried in the simulator without the robot's caution, made the first push work. It is a lower limit: the robot did two lemon pushes that the trials missed.
 
-| | Old 24 | New 96, first run | New 96, after the fix | New 96, built-in catalogue |
-|---|---|---|---|---|
-| Really done | 1 | 8 | 8 | 14 |
-| **False "done"** | 0 | **1 (seed 66410048)** | 0 | 0 |
-| Refused before motion | 23 | 69 | 69 | 55 |
-| Stopped after motion | 0 | 18 | 19 | 27 |
-| First push possible | 15 | 60 | 60 | 60 |
-| Possible, but refused | 14 | 43 | 43 | 34 |
+|  | New 96, **built-in catalogue, as in the app** | New 96, 37 objects | New 96, 37 objects, first run before the fix | Old 24, 37 objects |
+| --- | --- | --- | --- | --- |
+| Really done | 14 | 8 | 8 | 1 |
+| **False "done"** | 0 | 0 | **1 (seed 66410048)** | 0 |
+| Refused before motion | 55 | 69 | 69 | 23 |
+| Stopped after motion | 27 | 19 | 18 | 0 |
+| **Object lost, almost certainly off the counter** | **3: lemon 66410039, avocados 66410063 and 66410079** | 1: lemon 66410039 | 1: lemon 66410039 | 0 |
+| First push possible | 60 | 60 | 60 | 15 |
+| Possible, but refused | 34 | 43 | 43 | 14 |
 
-- The list of 96 was fixed before its first run (`scripts/push-requests.json`). The benchmark folder holds 37 objects, the app 15. That is the only difference between the last two columns.
+- The list of 96 was fixed before its first run (`scripts/push-requests.json`). The benchmark folder holds 37 objects, the app 15. That is the only difference between the first two columns.
 - The false "done" was a fish that tipped over after 7.0 cm. The camera read 10.4 cm. It now stops as `not_confirmed`.
 - No refused request sent a command.
 
