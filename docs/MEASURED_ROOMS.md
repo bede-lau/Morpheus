@@ -44,6 +44,8 @@ A door is added to the record with `POST /api/training/rooms/{id}` and `doors`: 
 
 Drawn, solid and saved sizes must agree within 1 mm on every axis.
 
+When the robot lifts or places a round object with a handle, such as a mug, its solid shape follows its model in 10 mm slices. Pushes, room checks and "Show what is solid" still use one oval around the body and the handle.
+
 ## The record
 
 `pipeline/calibrated_room.py` defines it, `pipeline/room_physics.py` checks it in MuJoCo, and `pipeline/training/room_service.py` keeps it in `output/rooms` (set `MORPHEUS_ROOMS` to change that). Every save is a new file named by the SHA-256 of its content, so a run always says which version it used. A run on an old version is refused with status 409, and a result is dropped if the room changes while it runs. A learned skill is reused only in the version it was learned in.
