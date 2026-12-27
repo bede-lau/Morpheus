@@ -57,6 +57,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlparse(self.path).path
         try:
+            if path == "/api/office" or path.startswith("/api/office/"):
+                from .office import read
+                office = read(path)
+                if office is None:
+                    return self._json(404, {"error": "Unknown office task or robot"})
+                return self._json(200, office)
             result = self.environment_store.read(path)
             if result is None:
                 result = self.task_store.read(path)

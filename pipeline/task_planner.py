@@ -80,8 +80,9 @@ def wrap(a):
 
 # ---------------------------------------------------------------- geometry
 class World:
-    def __init__(self, scene=None):
-        info = compute_landmarks(scene)
+    def __init__(self, scene=None, *, info=None):
+        if info is None:
+            info = compute_landmarks(scene)
         self.info = info
         self.landmarks = info["landmarks"]
         self.by_id = {lm["id"]: lm for lm in self.landmarks}
@@ -609,7 +610,7 @@ def simulate(world, robot, task, steps):
     if steps and steps[0]["target"] in world.by_id:  # face the first target
         yaw0 = yaw_towards(*(np.array(world.by_id[steps[0]["target"]]["position"][:2]) - world.spawn))
     tl = Timeline(world.spawn, yaw0)
-    tl.event("Spawned at the kitchen entrance" if world.mesh is not None else "Spawned at the kitchen door")
+    tl.event(world.info.get("spawnLabel") or ("Spawned at the kitchen entrance" if world.mesh is not None else "Spawned at the kitchen door"))
     tl.wipes = []
     tl.transfers = []
     tl.contact = None
@@ -890,7 +891,7 @@ def plan_task(task, robot, world=None, revision=None, use_openai=True, steps_inf
     if model:
         verdict["model"] = model
     envelope = {
-        "environmentId": "kitchen", "environmentRevision": revision, "task": task, "taskSlug": slugify(task),
+        "environmentId": world.info.get("environmentId", "kitchen"), "environmentRevision": revision, "task": task, "taskSlug": slugify(task),
         "replay": {"version": 1, "source": "backend", "robot": robot, "duration": duration, "frames": tl.frames,
                    "task": task, "events": tl.events, "verdict": verdict, "landmarks": world.landmarks,
                    "plannerNotes": world.info["notes"]},
@@ -906,7 +907,7 @@ def plan_task(task, robot, world=None, revision=None, use_openai=True, steps_inf
     if getattr(tl, "carried", None):
         envelope["replay"]["carried"] = tl.carried
     validate_carried(envelope["replay"])
-    validate_replay(envelope, robot, revision)
+    validate_replay(envelope, robot, revision, environment_id=world.info.get("environmentId", "kitchen"))
     return envelope
 
 

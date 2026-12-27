@@ -34,8 +34,8 @@ def finite_number(value):
     return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def validate_replay(value, robot, revision):
-    if not isinstance(value, dict) or value.get("environmentId") != "kitchen" or value.get("environmentRevision") != revision:
+def validate_replay(value, robot, revision, *, environment_id="kitchen"):
+    if not isinstance(value, dict) or value.get("environmentId") != environment_id or value.get("environmentRevision") != revision:
         raise ValueError("Replay does not match this environment revision")
     replay = value.get("replay")
     if not isinstance(replay, dict) or replay.get("version") != 1 or replay.get("source") != "backend" or replay.get("robot") != robot:

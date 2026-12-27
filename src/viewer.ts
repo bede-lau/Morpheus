@@ -93,6 +93,7 @@ export class RoomViewer {
   private cropBounds(){const b=roomFootprintBounds(this.points,this.mesh?.008:.02);return roomCropBounds(b,this.cropFloor)}
   private updateCrop(){if(this.crop&&this.points.length){const b=this.cropBounds();this.crop.setBounds(b.min,b.max)}}
   setCrop(enabled:boolean){this.cropEnabled=enabled;this.crop?.setEnabled(enabled)}
+  setCutawayHeight(height:number){this.cutaway?.setHeight(height)}
   setCutaway(enabled:boolean){this.cutaway?.setEnabled(enabled);this.mesh?.traverse(o=>{if(o instanceof THREE.Mesh){const materials=Array.isArray(o.material)?o.material:[o.material];for(const material of materials){material.clippingPlanes=enabled&&this.cutaway?this.cutaway.planes:[];material.needsUpdate=true;}}})}
   getTransform(){this.sourceRoot.updateMatrixWorld(true);return {matrix:this.sourceRoot.matrixWorld.toArray(),matrixOrder:'column-major',unitsPerSourceUnit:this.scale}}
   /** Raw scan to a level room with the floor at zero, still in scan units. */
