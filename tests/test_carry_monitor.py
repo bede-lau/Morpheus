@@ -238,6 +238,23 @@ class MonitorTests(unittest.TestCase):
             points,_ = C.in_hand(rgb,depth,CAMERA,commands,SUPPORT,rig)
             self.assertEqual(len(points)>0,shows)
 
+    def test_a_part_of_the_hand_in_another_color_is_not_the_object(self):
+        """The SO-101 is yellow with black motors, which once made a lemon between its fingers look 10 cm too tall."""
+        def painted(tool, **scene):
+            rgb,depth = draw(tool,0.,**scene)
+            at = C.in_tool_frame(C.point_image(depth,CAMERA).reshape(-1,3),tool,0.).reshape(*depth.shape,3)
+            rgb[(at[...,0]<-.05)&(np.abs(at[...,1])<.012)&np.all(rgb==HAND,axis=2)] = (26,26,26)     # a motor in the palm
+            return rgb,depth
+
+        up = (.6,0.,.1)
+        rgb,depth = painted(up)
+        skin = C.hand_color(SimpleNamespace(rgb=rgb,depth=depth,calibration=CAMERA,commands=(Setpoint(up,0.,0.),)*2),G1,SUPPORT)
+        self.assertEqual(sorted(map(tuple,np.atleast_2d(skin))),[(26,26,26),HAND])
+        rgb,depth = painted(Bench.start,others=[(Bench.start,Bench.block,RED)])
+        points,colors = C.in_hand(rgb,depth,CAMERA,(Setpoint(tuple(Bench.start),0.,0.),)*2,SUPPORT,G1,skin)
+        self.assertGreater(len(points),60)
+        self.assertEqual({tuple(c) for c in colors},{RED})
+
 
 class Stubborn(GraspPolicy):
     """Notices nothing by itself: it carries on whatever the camera shows."""

@@ -14,7 +14,8 @@ from .policy_perception import seen_past, visibility
 from .semantic_perception import point_image
 
 SKIN = .007             # meters around the hand's solids that count as the hand
-SKIN_COLOR = .025       # further out, only pixels of the hand's own color do
+SKIN_COLOR = .025       # further out, only pixels of the hand's main color do
+PART = .03              # share of the visible hand that makes a color one of its own
 RAISED = .012           # height above the support that belongs to an object and not to the surface
 ARM = .02               # rise of the closed hand that starts a carry
 LEFT = .30              # share of the first in-hand picture; a loss leaves less than this
@@ -71,8 +72,8 @@ def in_hand(rgb, depth, calibration, commands, support, rig, skin=None, others=N
     own = rig.on_hand(points,tool,yaw,jaw,SKIN)
     if skin is not None:
         # The object holds the fingers further apart than they were told, so their outline alone would cover part of it.
-        unlike = np.abs(colors-skin).max(axis=1)
-        own = own&(unlike<40)|rig.on_hand(points,tool,yaw,jaw,SKIN_COLOR)&(unlike<14)
+        unlike = np.abs(colors[:,None]-skin[None]).max(axis=2)
+        own = own&(unlike<40).any(axis=1)|rig.on_hand(points,tool,yaw,jaw,SKIN_COLOR)&(unlike[:,0]<14)
     keep = near&~own
     points,colors = points[keep],colors[keep]
     if others is None or not len(others) or not len(points):
@@ -87,16 +88,21 @@ def in_hand(rgb, depth, calibration, commands, support, rig, skin=None, others=N
 
 
 def hand_color(seen, rig, support):
-    """The hand's own color, from a frame that shows it open and away from everything, else None."""
+    """The hand's own colors, the most common one first, from a frame that shows it open and away from everything, else None.
+    A hand can have several: motors that are not the color of the fingers must not count as something it holds."""
     if seen.commands[-1].tool[2]<support+.12:
         return None
     tool,yaw,jaw = hand_pose(seen.commands,rig)
     points = in_tool_frame(point_image(seen.depth,seen.calibration)[seen.depth>0],tool,yaw)
-    colors = seen.rgb[seen.depth>0][rig.on_hand(points,tool,yaw,jaw,SKIN)].astype(int)
+    colors = rest = seen.rgb[seen.depth>0][rig.on_hand(points,tool,yaw,jaw,SKIN)].astype(int)
     if len(colors)<40:
         return None
-    middle = np.median(colors,axis=0)
-    return middle if np.mean(np.abs(colors-middle).max(axis=1)<14)>.8 else None
+    found = []
+    while len(found)<4 and len(rest)>=max(FEW,PART*len(colors)):
+        found.append(np.median(rest,axis=0))
+        rest = rest[np.abs(rest-found[-1]).max(axis=1)>=40]
+    found = np.array(found)
+    return found if np.mean(np.abs(colors[:,None]-found[None]).max(axis=2).min(axis=1)<14)>.8 else None
 
 
 def palette(colors):
