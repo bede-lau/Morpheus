@@ -44,7 +44,7 @@ A door is added to the record with `POST /api/training/rooms/{id}` and `doors`: 
 
 Drawn, solid and saved sizes must agree within 1 mm on every axis.
 
-When the robot lifts or places a round object with a handle, such as a mug, its solid shape follows its model in 10 mm slices. Pushes, room checks and "Show what is solid" still use one oval around the body and the handle.
+A round object with a handle, such as a mug, is solid where its model is, in 10 mm slices. Lifts, pushes, doors, room checks and "Show what is solid" all use this shape. The hole in the handle counts as solid. If the model file is missing on this computer, the object stays one oval around the body and the handle.
 
 ## The record
 

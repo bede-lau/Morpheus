@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import mujoco as mj
+import mujoco
 import numpy as np
 import pytest
 
@@ -259,7 +260,7 @@ def test_discover_refuses_what_the_room_cannot_do_before_anything_starts(tmp_pat
 
 
 def test_the_camera_sees_the_room_in_front_of_a_door():
-    """An oval thing on the counter is a mesh in the physics, which the camera draws from its own triangles."""
+    """An oval thing or a mug on the counter is a mesh in the physics, which the camera draws from its own triangles."""
     from pipeline.training.vision_camera import HeadCamera
     record = furnished()
     door, task = room_manipulation.named_door(record, "open the fridge door")
@@ -268,8 +269,16 @@ def test_the_camera_sees_the_room_in_front_of_a_door():
     drawn = place.visuals(b.model)
     assert len(drawn) == 1 and b.model.geom("env_object_mug").rgba[3] == 0
     HeadCamera(b.model, visuals=drawn)
-    centre = (drawn[0][1].min((0, 1)) + drawn[0][1].max((0, 1))) / 2
-    assert np.allclose(centre, b.model.geom("env_object_mug").pos, atol=1e-6)
+    data = mujoco.MjData(b.model)
+    mujoco.mj_forward(b.model, data)
+    placed = []                                     # every shape of the mug, where the simulator itself puts it
+    for g in range(b.model.ngeom):
+        if b.model.geom(g).name.split("/")[0] == "env_object_mug":
+            mesh = b.model.mesh(int(b.model.geom_dataid[g]))
+            points = b.model.mesh_vert[mesh.vertadr[0]:][:mesh.vertnum[0]]
+            placed.append(points @ data.geom_xmat[g].reshape(3, 3).T + data.geom_xpos[g])
+    placed = np.concatenate(placed)
+    assert np.allclose(drawn[0][1].min((0, 1)), placed.min(0), atol=1e-6) and np.allclose(drawn[0][1].max((0, 1)), placed.max(0), atol=1e-6)
 
 
 def test_a_printed_picture_survives_long_triangles():
