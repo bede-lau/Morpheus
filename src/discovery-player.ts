@@ -16,10 +16,12 @@ export function discoveryPose(p:Pose):[number,number,number,number]{
   return [p.quat[1],p.quat[2],p.quat[3],p.quat[0]];
 }
 /** What can be asked in a measured room. `reason` says why it cannot. */
-export type RoomAction={action:'lift'|'move'|'on'|'beside'|'open';target:string;text:string;ready:boolean;code:string|null;reason:string|null;reference?:string;side?:string};
+export type RoomAction={action:'lift'|'move'|'on'|'beside'|'open';target:string;text:string;ready:boolean;code:string|null;reason:string|null;reference?:string;side?:string;tried?:boolean};
+/** Requests like ones that have passed. The rest can still be typed. */
+export const triedActions=(actions:RoomAction[]=[])=>actions.filter(a=>a.ready&&a.tried!==false);
 /** One request of each kind that works, so the suggestions show everything the robot can do here. */
 export function suggestActions(actions:RoomAction[]=[],pushes:string[]=[]){
-  const kinds=(['lift','move','on','beside','open'] as const).flatMap(kind=>actions.filter(a=>a.ready&&a.action===kind).slice(0,1).map(a=>a.text));
+  const kinds=(['lift','move','on','beside','open'] as const).flatMap(kind=>triedActions(actions).filter(a=>a.action===kind).slice(0,1).map(a=>a.text));
   return [...kinds,...pushes.slice(0,1)];
 }
 /** Every reason once, with the kinds of request it stops. */

@@ -430,7 +430,8 @@ def examples(room, limit=4, distances=(.10, .08), every=False):
     found = []
     for o in room.objects:
         options = []
-        if 2 * o.half_height < FLAT:
+        # Suggested only for sizes and weights that have been pushed: tin, tea box, candle, notebook and mug.
+        if 2 * o.half_height < FLAT or 2 * o.half_height > .105 or not .045 <= 2 * o.radius <= .155 or not .10 <= o.mass <= .22:
             continue
         for direction, step in DIRECTIONS.items():
             for metres in distances:       # on development seeds the learner managed these and often missed longer pushes

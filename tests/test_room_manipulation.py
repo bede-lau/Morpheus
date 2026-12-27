@@ -441,3 +441,19 @@ def test_a_push_is_suggested_only_where_its_tool_has_room_and_can_hold_the_thing
     from dataclasses import replace
     clear = replace(room, obstacles=())
     assert any("mug" in text and "back" in text for text in scan_room.examples(clear, limit=None, every=True))
+
+
+def test_only_things_like_those_that_were_handled_are_suggested():
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    import measured_room_actions
+    from pipeline.training import scan_room
+    for name, thing in (("galley", "mug"), ("reading-room", "cup")):
+        store, record = measured_room_actions.store_with(name)
+        scan = store.scan(record["source"]["sha256"])
+        ready = [r for r in room_manipulation.workplace(record, scan).actions() if r["ready"]]
+        assert {"lift", "move", "on", "beside"} <= {r["action"] for r in ready} and all(r["tried"] for r in ready)
+        tall = dict(record, objects=[dict(o, dimensions=[*o["dimensions"][:2], .15]) if o["label"] == thing else o for o in record["objects"]])
+        rows = [r for r in room_manipulation.workplace(tall, scan).actions() if r["target"] == thing and r["action"] == "lift"]
+        assert [r["tried"] for r in rows] == [False]
+        assert not any("cup" in text for text in scan_room.examples(store.cell(record), limit=None))      # taller than anything pushed so far
