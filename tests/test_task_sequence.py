@@ -70,7 +70,7 @@ class Room:
             return self.held==step.target
         return kind=="left" if to.relation=="direction" else (kind,where)==(to.relation,to.reference)
 
-    def holds(self, step, seen, start, doubt=False):
+    def holds(self, step, seen, start, doubt=0.):
         self.doubts = getattr(self,"doubts",[])+[(step.id,doubt)]
         if step.target not in self.at and self.held!=step.target:
             return None
@@ -79,7 +79,7 @@ class Room:
     def changed(self, step, seen, shape):
         return self.tipped
 
-    tipped = False
+    tipped = 0.
 
     def act(self, step, seen):
         n = len(self.log)
@@ -470,7 +470,7 @@ def test_a_doubtful_move_after_a_failure_is_neither_done_nor_repeated(tmp_path):
             acted(step,seen)
             return S.Outcome(False,"loose","It turned.",10)
         room.act = act
-        room.holds = lambda step,seen,start,doubt=False:looked(step,seen,start,doubt) and (clear or not doubt)
+        room.holds = lambda step,seen,start,doubt=0.:looked(step,seen,start,doubt) and (clear or not doubt)
         final = S.start("push the cup to the left",room,path).go()
         assert final["status"]==ending and len(room.log)==1, final["stop"]
         if not clear:
@@ -480,15 +480,33 @@ def test_a_doubtful_move_after_a_failure_is_neither_done_nor_repeated(tmp_path):
             assert caught.value.code=="checkpoint_final"
 
 
-def test_a_changed_shape_is_never_done_however_far_it_moved(tmp_path):
+@pytest.mark.parametrize("arm",["reports success","reports a failure"])
+def test_a_changed_shape_is_done_only_beyond_what_tipping_can_look_like(tmp_path, arm):
+    for far,ending in ((.11,"stopped"),(.19,"done")):       # .08 is a move, and tipping over could look like .10 more
+        room = Room()
+        act,looked = room.act,room.holds
+        def tip(step, seen):
+            room.tipped = .10
+            out = act(step,seen)
+            return out if arm=="reports success" else S.Outcome(False,"placement_unverified","It rocked.",10)
+        room.act = tip
+        room.holds = lambda step,seen,start,doubt=0.:looked(step,seen,start,doubt) and far>=.08+doubt
+        final = S.start("push the cup to the left",room,tmp_path/f"{far}.json").go()
+        assert final["status"]==ending and len(room.log)==1, final["stop"]
+        assert ending=="done" or final["stop"]["code"]=="not_confirmed"
+
+
+def test_a_changed_object_that_did_not_arrive_is_not_moved_again(tmp_path):
     room = Room()
     act = room.act
     def tip(step, seen):
-        room.tipped = True
-        return act(step,seen)           # the arm reports success, and the place looks right
+        act(step,seen)
+        room.at[step.target] = ("counter",0)
+        room.tipped = .10
+        return S.Outcome(False,"loose","It turned.",10)
     room.act = tip
     final = S.start("push the cup to the left",room,tmp_path/"c.json").go()
-    assert final["status"]=="stopped" and final["stop"]["code"]=="not_confirmed" and len(room.log)==1
+    assert final["stop"]["code"]=="not_confirmed" and len(room.log)==1
 
 
 def test_a_push_cut_short_counts_as_a_failed_try(tmp_path):
@@ -501,6 +519,6 @@ def test_a_push_cut_short_counts_as_a_failed_try(tmp_path):
             S.start("push the cup to the left",room,path).go()
         assert S.load(path)["steps"][0]["failures"]==[]
         room.kill = None
-        room.holds = lambda step,seen,start,doubt=False:looked(step,seen,start,doubt) and (clear or not doubt)
+        room.holds = lambda step,seen,start,doubt=0.:looked(step,seen,start,doubt) and (clear or not doubt)
         final = S.resume(path,room).go()
         assert final["status"]==ending and len(room.log)==1, final["stop"]

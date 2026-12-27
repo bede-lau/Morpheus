@@ -15,7 +15,7 @@ from .semantic_perception import point_image
 
 BESIDE = .10            # m of clear space between two things that are still beside each other
 MOVED = .08             # m that a move to one side must cover
-TIPPED = .04            # m that the visible middle of an object can shift when it only tips over
+TIPPED = .04            # m that the visible middle of an object can shift at least when it only tips over
 TALLER,FITS = .005,.80  # m of height, and share of what shows. Upright objects gave .000 and .99, tipped ones .011 and .63
 LAYER = .008            # m around a height that count as that level
 RISEN = .005            # m above a top that belong to what stands on it
@@ -63,12 +63,12 @@ def _on_side(target, reference, side):
     return along>0 and along>=.7*np.linalg.norm(across)
 
 
-def holds(relation, side, target, reference=None, *, start=None, support=None, reference_support=None, doubt=False):
+def holds(relation, side, target, reference=None, *, start=None, support=None, reference_support=None, doubt=0.):
     """Whether visible surfaces show the relation. ``start`` is the target's position before a move to one side.
-    ``doubt``: the try before this look failed, so the object may have tipped and show another side."""
+    ``doubt``: metres that what shows may have shifted without the object going anywhere, because it tipped or turned over."""
     middle = np.median(target[:,:2],axis=0)
     if relation=="direction":
-        return start is not None and float((middle-np.asarray(start)[:2])@DIRECTIONS[side])>=MOVED+(TIPPED if doubt else 0.)
+        return start is not None and float((middle-np.asarray(start)[:2])@DIRECTIONS[side])>=MOVED+doubt
     if relation=="on":
         top = top_of(reference)
         return bool(np.quantile(target[:,2],.05)>top-LAYER and np.quantile(target[:,2],.05)<top+.035
@@ -106,6 +106,14 @@ def _part_fits(before, after):
         if best>.97:
             break
     return best
+
+
+def tipping_shift(before):
+    """How far the visible middle of an object can shift when it tips over where it stands: half its height and its reach.
+
+    ``before`` is what showed before the first try, measured from the support."""
+    flat = before[:,:2]-np.median(before[:,:2],axis=0)
+    return max(TIPPED,.5*float(before[:,2].max())+float(np.linalg.norm(flat,axis=1).max()))
 
 
 def changed_shape(before, after):

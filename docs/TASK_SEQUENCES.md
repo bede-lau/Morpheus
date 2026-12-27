@@ -47,7 +47,7 @@ A refused push offers a lift when the lift would pass the same check. It never t
 
 The camera compares where the middle of the visible surface was and is. That fails when an object tips over and shows another side, so:
 
-- If the height or the outline of the object has clearly changed since before the first try, the step stops as `not_confirmed`, whatever the distance.
+- If the height or the outline of the object has clearly changed since before the first try, the camera must see it further away than tipping over alone could look like: 8 cm plus half its height plus its reach, about 15 to 17 cm for common objects. Below that the step stops as `not_confirmed`.
 - After a failed try, or one that was cut short, the camera must see 12 cm instead of 8. Between the two it stops as `not_confirmed`. The robot does not push again on such a picture.
 
 The check is strict: a fish that was moved upright can also be called changed. That costs a finished task, never a wrong "done".
@@ -84,7 +84,7 @@ On 27 December the simulator's friction was corrected: objects no longer creep o
 | Two moves to a side, 24: **new friction** | **8** | 11 | 5 | 0 | **3 (lemon 66000013, apple 66000014, fish 66000020)** |
 
 - `carry_slipping` stops fell from 17 to 2. Four placements that were done before now stop, and one now ends as `grader_disagrees`.
-- With the new friction some small or round objects shoot out of the fingers instead of sliding out. Those three tasks stopped.
+- With the new friction three objects were pushed by an open finger and then left the counter, because contacts have no rolling friction and the time step adds energy. Those three tasks stopped.
 - Two placements and one move with the new friction were finished in the robot's own view and stopped only because the grader disagreed (`grader_disagrees`; before: one and one). Without a grader they could have been called done.
 - Fish are still never lifted and moved: 0 of 7 tries.
 
@@ -117,7 +117,7 @@ Not in the app yet. Each object was shown to the robot once in another scene, an
 - **One fixed camera is the main limit of pushing.** Most pushes that are possible are refused because the robot cannot see the whole way: the far side of an object and the counter's edge often stay unseen. The rule is not loosened for this.
 
 - **Recognition.** All objects must be recognised in one view, so misses multiply. In 400 development scenes the best match for a name was the right object in about 9 of 10 cases, but the score is often too low to tell it from a missing object. Using more evidence from the same picture gained at most 4 points, so nothing was changed. A second view would need the robot to move its body: its camera is fixed.
-- **Round things.** Lemons, apples and avocados roll, and fish tip over. In the push runs no apple, avocado or fish push was completed, and three different pushes left a lemon or an avocado 1.7 to 2.4 m away, almost certainly off the counter. Nothing was tuned for this.
+- **Round things.** Lemons, apples and avocados roll, and fish tip over. In the push runs no apple, avocado or fish push was completed (with the later tipping rule two avocado pushes are), and three different pushes left a lemon or an avocado 1.7 to 2.4 m away, almost certainly off the counter. Nothing was tuned for this.
 - **Rooms you measured.** Lifting and placing in measured rooms were merged from issue 34. A task sequence in two measured rooms has not been shown yet.
 
 ## Commands

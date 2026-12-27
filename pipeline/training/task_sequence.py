@@ -17,6 +17,7 @@ from . import task_plan
 SCHEMA = 1
 STEP_REPLANS = 2
 TASK_REPLANS = 3
+UNCLEAR = .04           # m more that the camera must see after a try that failed or that nobody saw the end of
 SAVED_STARTS = 3
 MAX_SKILLS = 64
 POLICY_KEYS = {"policy","grasp_model"}      # what may differ when an operator lets another policy continue
@@ -219,18 +220,18 @@ class Run:
             problem = self.world.preflight(self.plan,self.seen,done)
         return problem
 
-    def _holds(self, i, doubt=False):
-        """``doubt`` asks for a clearer picture of a move to one side, because the try before it failed or was cut short.
-        An object that tipped over shows another face, and the middle of what shows then lies elsewhere."""
+    def _holds(self, i, doubt=0.):
+        """``doubt`` asks for that many metres more of a move to one side, because the object may have tipped over.
+        It then shows another face, and the middle of what shows lies elsewhere."""
         step = self.plan.steps[i]
-        more = dict(doubt=True) if doubt and step.to is not None and step.to.relation=="direction" else {}
+        more = dict(doubt=doubt) if doubt and step.to is not None and step.to.relation=="direction" else {}
         return self.world.holds(step,self.seen,self.record["steps"][i]["start"],**more)
 
     def _changed(self, i):
-        """Whether a move to one side cannot be measured, because the object now shows another height or outline."""
+        """0, or how far a move to one side may be misread because the object now shows another height or outline."""
         step = self.plan.steps[i]
         if step.to is None or step.to.relation!="direction" or self.seen.objects[step.target]["status"]!="seen":
-            return False
+            return 0.
         return self.world.changed(step,self.seen,self.record["steps"][i].get("shape"))
 
     def _shape(self, step):
@@ -287,8 +288,11 @@ class Run:
                 return self._stop("completed_step_undone",f"Step {undone+1} no longer holds. "+REASONS["completed_step_undone"],i=i)
             state = self.record["steps"][i]
             holds = self._holds(i)
-            # A try that failed, or that nobody saw the end of, needs a clearer picture. A changed shape always counts.
-            unsure = state["tries"]>0 and (self._changed(i) or holds is True and not clean and self._holds(i,doubt=True) is not True)
+            # A try that failed, or that nobody saw the end of, needs a clearer picture. So does a changed shape, always:
+            # then the move must be longer than anything that tipping over alone could look like.
+            changed = self._changed(i) if state["tries"] else 0.
+            doubt = max(changed,0. if clean or not state["tries"] else UNCLEAR)
+            unsure = doubt>0 and (holds is True or changed>0) and self._holds(i,doubt=doubt) is not True
             if unsure and (holds is True or failure is None or failure.code in RETRY):
                 # It may be there, or it may only have tipped over. Neither call it done nor move it a second time.
                 return self._stop("not_confirmed",i=i,state="failed")

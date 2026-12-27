@@ -361,7 +361,7 @@ class SimulatedWorld:
         policy.reset(target,G1)
         return policy._replan() is None and policy._spot(target.surface) is not None
 
-    def holds(self, step, seen, start, doubt=False):
+    def holds(self, step, seen, start, doubt=0.):
         if step.to is None:
             return self.holding==step.id and not self.hand_empty()
         surfaces = self._surfaces(seen)
@@ -373,9 +373,13 @@ class SimulatedWorld:
                             reference_support=reference[1])
 
     def changed(self, step, seen, shape):
-        """Whether the target now shows another height or outline than before its first try."""
+        """0 if the target shows the height and outline that it had before its first try. Otherwise the metres that it may
+        seem to have moved by tipping over alone, or infinity when nothing was kept to compare with."""
         points,support = self.mine[step.target]
-        return not shape or places.changed_shape(np.array(shape),points-(0.,0.,support))
+        if not shape:
+            return np.inf
+        shape = np.array(shape)
+        return places.tipping_shift(shape) if places.changed_shape(shape,points-(0.,0.,support)) else 0.
 
     # Acting ----------------------------------------------------------------------------------------------------------
     def _policy(self, step, surfaces):
