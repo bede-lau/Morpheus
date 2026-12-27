@@ -39,8 +39,23 @@ export function parseBackendReplay(data:unknown,environment:Pick<BackendEnvironm
  return replay;
 }
 export async function getJson(path:string,signal?:AbortSignal):Promise<unknown>{
- const response=await fetch(apiPath(path),{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000),cache:'no-store'});
- const data=await response.json().catch(()=>null);
+ const url=apiPath(path);
+ // The first reading-room request can wake a cold planning service. Retry only
+ // these read-only URLs, once, and never repeat a caller-cancelled request.
+ const office=url==='/api/office'||url.startsWith('/api/office/tasks/');
+ const read=async()=>{
+  const timeout=AbortSignal.timeout(15000);
+  const response=await fetch(url,{signal:signal?AbortSignal.any([signal,timeout]):timeout,cache:'no-store'});
+  const data=await response.json().catch(error=>{
+   if(timeout.aborted||signal?.aborted)throw error;
+   return null;
+  });
+  return {response,data};
+ };
+ const {response,data}=await read().catch(error=>{
+  if(!office||signal?.aborted||error?.name!=='TimeoutError')throw error;
+  return read();
+ });
  if(!response.ok)throw new Error(object(data)&&typeof data.error==='string'?data.error:`Backend request failed (${response.status}).`);
  if(data===null)throw new Error('Backend returned an empty response.');return data;
 }
