@@ -110,7 +110,7 @@ All with given names and the **old friction settings** of the simulator (before 
 
 ### Objects pointed out first
 
-Not in the app yet. Each object was shown to the robot once in another scene, and then found by that picture. 48 development requests: 25 refused before motion, 6 done, 17 stopped after motion, 11 of them because the object slipped in the hand.
+Not in the app yet. Each object was shown to the robot once in another scene, and then found by that picture. 48 development requests with the old friction: 23 refused before motion, 6 done, 19 stopped after motion, 12 of them because the object slipped in the hand.
 
 ## Limits
 
