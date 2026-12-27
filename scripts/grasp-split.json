@@ -31,6 +31,7 @@
     "old": "Issue 33's second frozen commit as it is, with the first weights (f8991a70af16092d)",
     "new": "The same commit merged with issue 30, with the retrained weights (2daabd9de8b01a18). Both use the simulator settings of dc75770",
     "moves": {
+      "replaced": "2026-12-27, never run. Issues 33 and 30 share one final test: benchmark-carry.py uses 96010000-96010311 (grid) and 96020000-96020159 (fresh) with other layouts",
       "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"], "families": [],
       "scenes_per_family": 0, "scenes_per_object": 56,
       "stations": ["kitchen", "workshop"], "first_seed": 96010000, "held_starts": [], "place": true

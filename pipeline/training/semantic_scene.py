@@ -46,17 +46,24 @@ def _props():
     }
 
 
+def _volume(part):
+    size = part["size"]                       # half sizes; a cylinder has a radius and a half height
+    if part["shape"]=="cylinder":
+        return 2*math.pi*size[0]**2*size[1]
+    return math.prod(size)*(4*math.pi/3 if part["shape"]=="ellipsoid" else 8)
+
+
 def _flat_rest(parts):
+    """Share the mass by volume, and give a round object a small flat foot to rest on."""
     main = parts[0]
+    total = sum(map(_volume,parts))
     if main["shape"]!="ellipsoid":
-        return parts
+        return [dict(part,mass_share=_volume(part)/total) for part in parts]
     # Give the proxy a small planar contact patch that removes the numerical
     # instability of resting an ellipsoid on a single tangent point.
     half_height = .045*main["size"][2]
     foot = _piece("cylinder",(.29*min(main["size"][:2]),half_height),(0,0,half_height))
-    volumes = [math.prod(part["size"])*(4*math.pi/3 if part["shape"]=="ellipsoid" else 8)
-               for part in parts]
-    return [*(dict(part,mass_share=.99*v/sum(volumes)) for part,v in zip(parts,volumes)),
+    return [*(dict(part,mass_share=.99*_volume(part)/total) for part in parts),
             dict(foot,mass_share=.01,invisible=True)]
 
 

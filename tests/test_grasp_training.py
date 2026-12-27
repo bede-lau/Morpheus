@@ -357,6 +357,14 @@ class AdoptionTests(unittest.TestCase):
             self.assertIn("mesh-grid.npz",errors.getvalue())
             self.assertFalse(out.exists())
 
+    def test_scenes_that_were_replaced_cannot_be_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out,errors = Path(folder)/"rows.jsonl",io.StringIO()
+            with mock.patch("sys.argv",["benchmark","--split","adoption_moves","--root",folder,"--out",str(out)]), redirect_stderr(errors), self.assertRaises(SystemExit):
+                self.bench.main()
+            self.assertIn("Do not run adoption_moves",errors.getvalue())
+            self.assertFalse(out.exists())
+
     def test_a_missing_or_repeated_scene_is_not_judged(self):
         good = self.rows("moves"),self.rows("moves"),self.rows("lifts")
         for bad in (self.rows("lifts")[1:],self.rows("lifts")+self.rows("lifts")[:1]):
