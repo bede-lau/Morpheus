@@ -572,7 +572,7 @@ class NeighbourTests(unittest.TestCase):
 
         result,policy = episode(policy=Loose(Centered()))
         self.assertTrue(result["success"],result["stop"])
-        self.assertTrue(0<policy.opening<.0009,policy.opening)
+        self.assertTrue(0<policy.opening<.0011,policy.opening)      # .8 mm a frame; the last millimeter goes in one
         self.assertTrue(0<policy.rising<.0031,policy.rising)
 
     def test_a_second_knock_ends_the_request_for_good(self):
