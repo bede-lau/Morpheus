@@ -7,7 +7,7 @@ import secrets
 import sys
 import webbrowser
 
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 import torch
 
 from . import server
@@ -16,15 +16,28 @@ PRODUCTION = "https://morpheus-swart.vercel.app"
 RAILWAY = "https://morpheus-production-0cbad816.up.railway.app"
 
 
-def bridge(origin, token, port):
+def bridge(origin, token, port, *, local_viewer=False):
     if origin not in (PRODUCTION, RAILWAY) and not re.fullmatch(r"http://(localhost|127\.0\.0\.1):\d+", origin):
         raise ValueError("Unknown website origin")
+    if local_viewer and origin not in (PRODUCTION, RAILWAY):
+        raise ValueError("The local viewer requires a production build")
+    static_origin = origin
+    if local_viewer:
+        origin = f"http://127.0.0.1:{port}"
     owned = set()
     prefix = server.PREFIX
 
     @web.middleware
     async def paired(request, handler):
-        if request.host != f"127.0.0.1:{port}" or request.headers.get("Origin") != origin:
+        if request.host != f"127.0.0.1:{port}":
+            raise web.HTTPForbidden()
+        # The optional local viewer serves only public build assets. Never relay API
+        # requests, headers, credentials, query strings or redirects to the website.
+        if local_viewer and request.method == "GET" and public_asset(request.path):
+            return await static_file(static_origin, request.path)
+        # Browsers omit Origin on same-origin GET. The bearer is still mandatory.
+        same_read = local_viewer and request.method == "GET" and "Origin" not in request.headers
+        if not same_read and request.headers.get("Origin") != origin:
             raise web.HTTPForbidden()
         path = request.path
         method = request.headers.get("Access-Control-Request-Method") if request.method=="OPTIONS" else request.method
@@ -64,18 +77,37 @@ def bridge(origin, token, port):
     return app
 
 
-async def serve(origin, device):
+def public_asset(path):
+    return path in {"/", "/favicon.svg", "/site.webmanifest"} or bool(re.fullmatch(
+        r"/assets/[A-Za-z0-9_.-]+\.(js|css|wasm|glb|json|woff2?|webp|png|svg|jpg)", path))
+
+
+async def static_file(origin, path):
+    async with ClientSession(timeout=ClientTimeout(total=45)) as client:
+        async with client.get(origin + path, allow_redirects=False) as response:
+            if response.status != 200:
+                raise web.HTTPBadGateway()
+            return web.Response(body=await response.read(), headers={
+                "Content-Type": response.headers["Content-Type"],
+                "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+                "Cache-Control": "no-store" if path == "/" else "private, max-age=3600",
+            })
+
+
+async def serve(origin, device, *, local_viewer=False):
     import socket
     torch.set_num_threads(1)
     token = secrets.token_hex(32)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port = sock.getsockname()[1]
-        runner = web.AppRunner(bridge(origin,token,port),access_log=None)
+        runner = web.AppRunner(bridge(origin,token,port,local_viewer=local_viewer),access_log=None)
         await runner.setup()
         try:
             await web.SockSite(runner,sock).start()
             print("Opening Morpheus. Allow local network access if prompted. Keep this window open and press Ctrl+C to disconnect.",flush=True)
+            if local_viewer:
+                origin = f"http://127.0.0.1:{port}"
             url = f"{origin}/?view=train&robot=so101#pair={port}.{token}.{device}"
             if not webbrowser.open(url):
                 print("Open this private pairing link on this computer only:",url, flush=True)
@@ -87,6 +119,6 @@ async def serve(origin, device):
 if __name__=="__main__":
     os.environ.pop("MORPHEUS_WORKERS",None)
     try:
-        asyncio.run(serve(sys.argv[1],sys.argv[2]))
+        asyncio.run(serve(sys.argv[1],sys.argv[2],local_viewer="--local-viewer" in sys.argv[3:]))
     except KeyboardInterrupt:
         pass

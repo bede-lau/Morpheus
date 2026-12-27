@@ -65,3 +65,43 @@ def test_private_arm_session(monkeypatch, tmp_path):
             finally:
                 await runner.cleanup()
     asyncio.run(check())
+
+
+def test_local_viewer_keeps_api_private(monkeypatch):
+    from pipeline.training import connector
+
+    fetched = []
+
+    async def stub(origin, path):
+        fetched.append((origin, path))
+        return web.Response(text="public")
+
+    monkeypatch.setattr(connector, "static_file", stub)
+    with pytest.raises(ValueError):
+        bridge("http://127.0.0.1:8294", "invalid", 23456, local_viewer=True)
+
+    async def run():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            token = secrets.token_hex(32)
+            local = f"http://127.0.0.1:{port}"
+            runner = web.AppRunner(bridge(PRODUCTION, token, port, local_viewer=True))
+            await runner.setup()
+            try:
+                await web.SockSite(runner, sock).start()
+                async with ClientSession() as c:
+                    for path in ["/?view=train", "/assets/index-X.js?ignored=1"]:
+                        assert (await c.get(local + path)).status == 200
+                    url = local + "/api/training/compute"
+                    assert (await c.get(url)).status == 403
+                    auth = {"Authorization": "Bearer " + token}
+                    assert (await c.get(url, headers=auth)).status == 200
+                    assert (await c.get(url, headers={**auth, "Origin": PRODUCTION})).status == 403
+                    assert (await c.post(local + "/api/training", headers=auth, json={})).status == 403
+                    for path in ["/api/health", "/assets/nested/file.js", "/assets/key.py", "/morpheus-connect.py"]:
+                        assert (await c.get(local + path, headers=auth)).status == 403
+                    assert fetched == [(PRODUCTION, "/"), (PRODUCTION, "/assets/index-X.js")]
+            finally:
+                await runner.cleanup()
+    asyncio.run(run())

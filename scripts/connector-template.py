@@ -21,6 +21,7 @@ def main():
         devices.add_argument("--"+name,action="store_const",const=name,dest="device")
     cli.add_argument("--origin", default="https://morpheus-swart.vercel.app")
     cli.add_argument("--install-only",action="store_true")
+    cli.add_argument("--local-viewer", action="store_true", help="Serve the public trainer UI on loopback")
     args = cli.parse_args()
     home = Path.home()/".morpheus"/"connect"
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -63,7 +64,7 @@ def main():
             run(py,"-m","modal","token","new")
     if args.device=="cuda":
         run(py,"-c","from pipeline.training.compute import choices; import sys; sys.exit(0 if choices()['cuda'] else 'CUDA unavailable. Check your NVIDIA driver or use the browser CPU.')")
-    os.execv(str(py),[str(py),"-m","pipeline.training.connector",args.origin,args.device])
+    os.execv(str(py),[str(py),"-m","pipeline.training.connector",args.origin,args.device] + (["--local-viewer"] if args.local_viewer else []))
 
 
 if __name__=="__main__":
