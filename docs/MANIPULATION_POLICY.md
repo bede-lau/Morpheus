@@ -60,10 +60,10 @@ fingers close, its colors, height and outline must still fit the surface that wa
 
 A policy cannot switch this off or replace the first stop with a later one.
 
-**Another robot** needs a `Rig` and one function that turns a `Setpoint` into its own command.
-`pipeline/training/policy_rig.py` is the G1 version. The trained scorer assumes a parallel jaw of similar size, so a
-different hand also needs new training data. The carry monitor reads how far the hand trails its command and which points lie on
-the hand from the `Rig`. Its other limits were measured on the G1 only.
+**Another robot** needs a `Rig`, a bench and its own trained scorer. The SO-101 runs through this same interface:
+[results and differences](SO101_MANIPULATION.md), [how to add a robot](ADDING_A_ROBOT.md).
+The carry monitor reads how far the hand trails its command and which points lie on the hand from the `Rig`. Its other limits
+were measured on the G1 only.
 
 **Verification is separate.** `LiftTelemetry` and `vision_verifier.manipulation_verdict` grade the finished episode.
 Neither was changed. `CameraRun`, the recorder in the same file, gained optional camera pose and backdrop arguments for
@@ -330,8 +330,27 @@ reported a success. It now issues none. The workshop went from 560 to none.
 - The policy cannot tell when recognition chose the wrong object. The verifier catches that afterwards.
 - A placement with full recognition passed its physics check in the app but only 1/3 unseen starts, so it was not saved.
 - The app preview does not draw the workshop. Its runs are listed, but the 3D view shows the kitchen.
-- The scorer fits this parallel jaw. Another hand needs its own `Rig` and new training data.
+- The scorer fits this parallel jaw. Unchanged, it lifted 71% on the SO-101. Trained on that arm's own grasps, 89%.
 - Everything here is simulation. Nothing has run on a real robot.
+
+## Retraining the grasp scorer (issue 30)
+
+A second scorer was trained on more varied shapes, friction, mass and pushes, with the same number of simulated grasps as the
+first (304,218). It ties with the first one, so it is not shown to be better. Both ran once on the same 104 fresh scenes,
+seeds 61200000 to 61200103, with the correct target given:
+
+| | First scorer | Second scorer | Gained, lost | Exact McNemar |
+|---|---|---|---|---|
+| Lifts | 97 | 96 | 4, 5 | p = 1.0 |
+| Lifts that also pass three of three unseen starts | 87 | 89 | 9, 7 | p = .80 |
+| Episodes that disturbed a neighbour | 0 of 395 | 0 of 392 | | |
+
+The rule for going on to the held-out scenes was committed before training (`check` in `scripts/grasp-split.json`). It asks for
+at least as many lifts, so the second scorer fails it by one. The held-out scenes were not run. The seven objects wider
+than 100 mm went from 4 lifts to 1. Fish went from 6 to 8 and avocado from 7 to 8.
+
+The code on this branch looks for the second scorer's weights, `grasp-v2.pt`, and cannot load the first scorer's.
+The other results on this page belong to the first scorer.
 
 ## Reproduce
 

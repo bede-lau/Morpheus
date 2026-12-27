@@ -175,6 +175,8 @@ class HeadCamera:
     def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None):
         self.pose = _MOUNT if pose is None else pose
         self.mount = model.body("pelvis").id
+        # Box in the mount frame where the simulation replaces the scan.
+        self.replaced = WORK_VOLUMES["manipulation" if manipulating else "kitchen"]
         self.kitchen, self.manipulating = kitchen, manipulating
         self.meshes = tuple((i, _mesh(int(model.geom_type[i]), tuple(model.geom_size[i])),
                              np.rint(np.clip(model.geom_rgba[i, :3], 0, 1)*255).astype(np.uint8))
@@ -257,7 +259,7 @@ class HeadCamera:
                 valid = np.isfinite(scan_depth) & (scan_depth>=NEAR) & (scan_depth<=FAR)
                 y,x = np.nonzero(valid & ~active & ((scan_depth<depth) | (depth==0.)))
                 points = self.rays[y,x]*scan_depth[y,x,None]+self.pose[:3,3]
-                lo,hi = WORK_VOLUMES["manipulation" if self.manipulating else "kitchen"]
+                lo,hi = self.replaced
                 outside = ~np.all((points>=lo) & (points<=hi),axis=1)
                 y,x = y[outside],x[outside]
                 rgb[y,x],depth[y,x] = scan_rgb[y,x],scan_depth[y,x]

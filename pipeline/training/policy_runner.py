@@ -16,8 +16,6 @@ from .policy_interface import (
     Detail, Done, InvalidObservation, Look, PolicyInput, Setpoint, Stop, check_frame, limit,
 )
 from .policy_perception import make_target
-from .policy_rig import command
-from .semantic_evaluator import LiftTelemetry
 from .semantic_perception import LABEL, SelectionError
 from .sensor_integrity import integrity_reason
 from .vision_policy import Blind, Command
@@ -37,7 +35,7 @@ def _in_view(setpoint, rig, calibration, margin=8):
 
     ``margin`` is in pixels. The boxes are a little larger than the hand, so their edge can show before it does."""
     grid = np.stack(np.meshgrid(*[(-1.,0.,1.)]*3),axis=-1).reshape(-1,3)
-    points = np.concatenate([np.add(center,grid*half) for center,half in rig.boxes])
+    points = np.concatenate([np.add(center,grid*half) for center,half in rig.hand(setpoint.tool,setpoint.yaw)])
     c,s = np.cos(setpoint.yaw),np.sin(setpoint.yaw)
     points = points@np.array(((c,s,0.),(-s,c,0.),(0.,0.,1.)))+setpoint.tool
     pose = np.asarray(calibration["T_mount_camera"]).reshape(4,4)
@@ -152,7 +150,7 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
         if cloud is None:
             raise InvalidObservation("The selected object has no visible surface.","no_surface")
         target = make_target(cloud,estimate.pos_base,first.depth,first.calibration,rig,current.tool)
-        telemetry = LiftTelemetry(bench,data)
+        telemetry = bench.telemetry(data)
         policy.reset(target,rig)
         monitor = CarryMonitor(rig)
         monitor.reset(target,first)
@@ -192,9 +190,9 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
                 continue
             following = limit(rig,current,action,ticks*bench.dt)
             monitor.commanded(eyes.t)
-            start,finish = command(current),command(following)
+            start,finish = bench.command(current),bench.command(following)
             for i in range(1,ticks+1):
-                data.ctrl[bench.ctrl] = bench.signals(start+(finish-start)*(i/ticks))
+                bench.drive(data,start+(finish-start)*(i/ticks))
                 commanded += 1
                 if on_control_step is not None:
                     on_control_step()
@@ -259,7 +257,7 @@ def _grade(bench, telemetry, target, stop, *, invalid, frames, frame_steps, step
         lift_terminal_hold_s=graded["lift_ticks"]*dt,bilateral_contact_s=graded["bilateral_ticks"]*dt,
         unsupported_s=graded["unsupported_ticks"]*dt,
         finger_force={s:dict(min=float(forces[:,i].min()),mean=float(forces[:,i].mean())) for i,s in enumerate(("left","right"))},
-        object_final_pos=telemetry.samples[-1][1][index].tolist(),selected_object=f"prop_{index}",
+        object_final_pos=getattr(telemetry,"world",np.asarray)(telemetry.samples[-1][1][index]).tolist(),selected_object=f"prop_{index}",
         selected_fixture_category=bench.variation["semantic_objects"][index]["category"],
         distractor_max_motion_m=graded["motion"],distractor_contact=bool(graded["distractor_contact"]))
     clean = not invalid and not graded["distractor_contact"] and graded["motion"]<.015
