@@ -1,0 +1,56 @@
+{
+ "status": "prepared 27 December 2026, not frozen, nothing here has been run",
+ "rules": [
+  "Freeze in one commit first: after issue 33's third version is merged, the 64 development requests are repeated, and the coordinator says go.",
+  "Each set runs once, on that commit. Every request counts, also refused, not recognised and out of time.",
+  "No scene, code or threshold changes afterwards. The first round's seeds are regression checks only.",
+  "Pushes run when little else runs on the Mac; every push records its tries and whether time or tries ended the search."
+ ],
+ "development": {
+  "requests_64": "64908000+",
+  "kitchen_lifts": "64902000-64902008 and 18",
+  "kitchen_lifts_seen_once": "64902100-64902115"
+ },
+ "held_out": [
+  {
+   "set": "F1",
+   "what": "lift, move, put on, put beside; both rooms; small book; turned and moved arrangements in turn",
+   "requests": 128,
+   "run": "scripts/measured_room_actions.py --actions lift move on beside --arrangements turned moved --seed 99800000 --count 16"
+  },
+  {
+   "set": "F2",
+   "what": "doors with random hinge side, width, handle and weight",
+   "requests": 16,
+   "run": "scripts/measured_room_actions.py --actions open --arrangements moved --seed 99800000 --count 8"
+  },
+  {
+   "set": "F3",
+   "what": "original large book, measured places, turned at random; put on and put beside",
+   "requests": 24,
+   "run": "scripts/measured_room_actions.py --actions on beside --book large --arrangements turned --seed 99850000 --count 6"
+  },
+  {
+   "set": "F4",
+   "what": "different pushes, drawn from what each room suggests",
+   "requests": 16,
+   "run": "scripts/measured_room_pushes.py --seed 99860000 --count 8"
+  },
+  {
+   "set": "F5",
+   "what": "typed lifts in the built-in kitchen with the older search: fish, and the objects where the palm rule acts",
+   "requests": 48,
+   "objects": {
+    "fish": 24,
+    "truck": 4,
+    "helmet": 4,
+    "chair": 4,
+    "cup": 4,
+    "sponge": 4,
+    "tape roll": 4
+   },
+   "first_seed": 99895000,
+   "run": "scripts/kitchen_lifts.py --first 99895000 --objects ..., once on 2e8f127 (old grip) and once on the frozen commit"
+  }
+ ]
+}

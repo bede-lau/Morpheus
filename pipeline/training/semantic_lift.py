@@ -16,7 +16,9 @@ from .kitchen_manipulation import (
     MAX_SEGMENTS, MAX_STEPS, lift_replay_span, parse_task, _library, _seed,
 )
 from .kitchen_manipulation_physics import HEIGHT, HOLD, PAD_FORCE, TARGET_MEASUREMENTS, ManipulationBench
-from .semantic_grasp import antipodal_sites
+from .policy_perception import make_target
+from .policy_rig import G1
+from .semantic_grasp import antipodal_sites, beside_palm, rests_on_palm
 from .semantic_perception import LABEL, MIN_SUPPORT_SCORE, SelectionError, SemanticTracker, _supports_shallow_lock
 from .semantic_pinch import depth_pinch
 from .semantic_request import UNSUPPORTED, UnsupportedRequest, claims_functional_state, head
@@ -326,12 +328,26 @@ def _transfer_anchor(feedback):
                  if e.label==LABEL and e.state=="tracked"),None)
 
 
+def _turned_sites(observation, estimate, cloud):
+    """Up to three turned grips. One that would put the palm on the object gives way to one that goes down beside it."""
+    sites = antipodal_sites(*cloud)
+    command = observation.commands[-1]
+    target = make_target(cloud,estimate.pos_base,observation.depth,observation.calibration,G1,command.tool,command.wrist_yaw)
+    blocked = rests_on_palm(sites,target,G1)
+    if len(sites) and not blocked.any():
+        return sites
+    better = beside_palm(target,G1)
+    if not better:
+        return sites
+    return (*better,*(s for s,b in zip(sites,blocked) if not b),*(s for s,b in zip(sites,blocked) if b))[:3]
+
+
 def _yaw_recoveries(initial, cloud):
     estimate = next((e for e in initial.observation.estimates if e.label==LABEL and e.state=="tracked"),None)
     if cloud is None or estimate is None:
         return ()
     plans = []
-    for x,y,z,yaw in antipodal_sites(*cloud):
+    for x,y,z,yaw in _turned_sites(initial.observation,estimate,cloud):
         dx,dy,dz = (float(a-b) for a,b in zip((x,y,z),estimate.pos_base))
         clearance = float(max(.065,estimate.extent[2]+.025-dz))
         plans.append([("move",LABEL,dx,dy,dz+clearance,0.,yaw,112),
