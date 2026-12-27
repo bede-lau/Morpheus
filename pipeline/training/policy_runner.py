@@ -4,9 +4,12 @@ The policy sees calibrated camera frames, its own commands and a perception targ
 qualification telemetry after the episode ends. A frame that cannot be trusted ends the episode before
 another actuator command is written.
 """
+from dataclasses import replace
+
 import mujoco as mj
 import numpy as np
 
+from .carry_monitor import CarryMonitor
 from .discovery_physics import poll
 from .kitchen_manipulation_physics import BASE, HEIGHT, HOLD, PAD_FORCE, TARGET_MEASUREMENTS
 from .policy_interface import (
@@ -19,6 +22,7 @@ from .vision_policy import Blind, Command
 
 MAX_SECONDS = 32.
 MAX_LOOKS = 40
+AFTERMATH = 1.      # seconds graded after a stop, with every actuator left as it was
 SETTLED = 1e-5      # meters: a picture that was still changing by more than this does not stop at once by itself
 
 
@@ -113,7 +117,7 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
     step = 0
     commanded = 0
     stop = None
-    telemetry = target = None
+    telemetry = target = monitor = None
     ticks = bench.frame_steps
     invalid = False
     finished = False
@@ -148,15 +152,28 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
         target = make_target(cloud,estimate.pos_base,first.depth,first.calibration,rig,current.tool)
         telemetry = bench.telemetry(data)
         policy.reset(target,rig)
+        monitor = CarryMonitor(rig)
+        monitor.reset(target,first)
         keep()
-        seen,detail,looks = camera.current,None,0
+        seen,detail,view,looks = camera.current,None,None,0
         limit_steps = round(max_seconds/bench.dt)
         while step<limit_steps:
             poll(check)
             live = camera.tracker.estimates[LABEL]
             observation = PolicyInput(eyes.t,seen.rgb,seen.depth,camera.calibration,tuple(commands[-6:]),
                                       live.pos_base if live.state=="tracked" else None,detail)
-            action = policy.act(observation)
+            if detail is None:
+                view = eyes.detail(data,step) if monitor.wants_detail(commands) else None
+                stop = monitor.observe(observation if view is None else
+                                       replace(observation,rgb=view.rgb,depth=view.depth,calibration=view.calibration))
+                if stop is not None:
+                    break
+            # Without evidence of the carried object the arm waits one frame. The monitor ends the run on the next.
+            action = current if detail is None and monitor.missing else policy.act(observation)
+            if detail is not None:
+                stop = monitor.follow(getattr(policy,"target",target),detail,commands,action)
+                if stop is not None:
+                    break
             detail = None
             if isinstance(action,Done):
                 finished = True
@@ -169,9 +186,10 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
                 if looks>MAX_LOOKS:
                     stop = Stop("The policy asked for too many camera frames.","look_budget")
                     break
-                detail = eyes.detail(data,step)
+                detail = eyes.detail(data,step) if view is None else view
                 continue
             following = limit(rig,current,action,ticks*bench.dt)
+            monitor.commanded(eyes.t)
             start,finish = bench.command(current),bench.command(following)
             for i in range(1,ticks+1):
                 bench.drive(data,start+(finish-start)*(i/ticks))
@@ -204,14 +222,23 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
     if stop is None and not finished:
         stop = Stop("Physics became unstable." if invalid else "The policy ran out of time.",
                     "unstable" if invalid else "timeout")
+    if stop is not None and commanded and telemetry is not None and not invalid:
+        # What was dropped is still falling or rolling. Its harm counts, although no command follows the stop.
+        for after in range(1,round(AFTERMATH/bench.dt)+1):
+            mj.mj_step(bench.model,data)
+            if data.warning.number.any() or not np.isfinite(data.qpos).all():
+                break
+            mj.mj_forward(bench.model,data)
+            telemetry.sample(data,step+after)
     return _grade(bench,telemetry,target,stop,invalid=invalid,frames=frames,frame_steps=frame_steps,
-                  step=step,commanded=commanded,policy=policy)
+                  step=step,commanded=commanded,policy=policy,
+                  carry=None if monitor is None else monitor.record.report())
 
 
-def _grade(bench, telemetry, target, stop, *, invalid, frames, frame_steps, step, commanded, policy):
+def _grade(bench, telemetry, target, stop, *, invalid, frames, frame_steps, step, commanded, policy, carry=None):
     evidence = dict(object=bench.variation["object"],hinge=bench.variation["hinge"])
     base = dict(success=False,score=-99.,steps=step,frames=frames,commanded=commanded,stop=stop,lift_hold=None,
-                episode=policy.episode,telemetry=telemetry)
+                episode=policy.episode,telemetry=telemetry,carry=carry)
     if telemetry is None or not telemetry.samples:
         return dict(base,frames=[],evidence=None)
     graded = telemetry.evaluate(np.asarray(target.position),BASE,height=HEIGHT,pad_force=PAD_FORCE)

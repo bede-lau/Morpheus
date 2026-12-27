@@ -231,7 +231,7 @@ export function policySummary(run:Run){
   if(!attempts)return 'No grasp attempted';
   const kinds=(run.recoveries??[]).map(r=>r.kind);
   const count=(kind:string)=>kinds.filter(k=>k===kind).length;
-  const events=[[count('missed'),'missed'],[count('slipped'),'slipped'],[count('target_moved'),'target moved']] as const;
+  const events=[[count('missed'),'missed'],[count('loose'),'loose'],[count('slipped'),'slipped'],[count('target_moved'),'target moved']] as const;
   return [`${attempts} grasp ${attempts===1?'attempt':'attempts'}`,...events.filter(([n])=>n).map(([n,name])=>`${n} ${name}`)].join(' · ');
 }
 

@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from . import grasp_model, robots, semantic_lift, semantic_model, semantic_owl, semantic_scene
+from . import carry_monitor, grasp_model, robots, semantic_lift, semantic_model, semantic_owl, semantic_scene
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import ATTEMPTS, DIRECTIONS, VERSION, GraspPolicy
 from .kitchen_manipulation import _library, _seed, lift_replay_span
@@ -228,7 +228,7 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
         payload["recognition"] = dict(model=semantic_model.MODEL,**recognition)
     final = dict(base,**{k:result[k] for k in ("success","score","frames","evidence")},**payload,failure_code=code,
                  reason=reason,policy_stop=stop and dict(code=stop.code,reason=stop.reason),
-                 attempts=policy.episode.attempts,recoveries=policy.episode.recoveries)
+                 attempts=policy.episode.attempts,recoveries=policy.episode.recoveries,carry=result.get("carry"))
     views = camera.tracker.selected_views
     final = verify_lift_identity(final,query,objects,supports_request=partial(
         semantic_lift._supports_description,views,model=model,confirmer=confirmer)) if final["success"] else final
@@ -269,7 +269,7 @@ def _check_skill(skill, task, query, current):
     return reference,memory,semantic_lift._valid_reference_evidence(query,reference,skill.get("visual_reference_evidence"))
 
 
-CASE_KEYS = ("success","failure_code","reason","policy_stop","mode","recognition","commanded_control_steps","attempts","recoveries")
+CASE_KEYS = ("success","failure_code","reason","policy_stop","mode","recognition","commanded_control_steps","attempts","recoveries","carry")
 
 
 def _case(result, pose_seed):
@@ -287,7 +287,7 @@ class ReplayFailed(ValueError):
 def revalidate(skill, *, starts=3, check=None, control_counter=None, first=907, **scene):
     """Frozen policy and saved skill from starts it has not seen, with no search and no replanning trials.
 
-    An unsafe start or a camera fault ends the check, so fewer than ``starts`` cases come back."""""
+    An unsafe start, a camera fault or a lost carry ends the check, so fewer than ``starts`` cases come back."""""
     cases,unsafe = [],None
     for pose_seed in range(first,first+101):
         if len(cases)==starts:
@@ -300,7 +300,7 @@ def revalidate(skill, *, starts=3, check=None, control_counter=None, first=907, 
             result = dict(success=False,failure_code="cancelled",reason="Discovery cancelled.",commanded_control_steps=0)
         cases.append(_case(result,pose_seed))
         unsafe = hazard(result.get("evidence"),result["commanded_control_steps"])
-        if unsafe is not None or result["failure_code"] in CAMERA_FAULTS:
+        if unsafe is not None or result["failure_code"] in CAMERA_FAULTS|carry_monitor.LOST:
             break
     passed = sum(c["success"] for c in cases)
     return dict(passed=passed,total=len(cases),as_is=passed,replanned=0,unsafe=unsafe,cases=cases)
