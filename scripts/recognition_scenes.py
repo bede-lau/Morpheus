@@ -28,12 +28,17 @@ RELEASE = ("cup","mug","sponge","bottle","water bottle","tape roll","box",*SPOKE
 ALIKE = ({"cup","mug","room mug","room cup"},{"bottle","water bottle"},{"book","room book"})    # one word fits all of a group
 FIRST_RELEASE_SEED,FIRST_RELEASE_TEST_SEED = 60004000,60005000
 BOX_COLOURS = ((41,112,184),(176,132,86),(225,222,212),(186,44,40),(58,128,74),(235,190,60))
+# The third held-out set, and the everyday things of the action policy's split, have been seen too.
+POLICY = ("bottle","truck","tape roll","helmet","toy car","lantern","stereo","chair")
+WIDEST = (*WIDER,*recognition_props.THIRD,*POLICY)
+NEWEST = (*recognition_props.THIRD,*POLICY,*POLICY)         # twice, for more scenes of each
+FIRST_NEWEST_SEED = 60003000
 
 
 def props(kinds):
     """Export procedural objects and point the local prop loader at them. Call before the scene module is used."""
     folder = WORK/"props"
-    kinds = [k for k in kinds if k not in (*CATALOGUE,"bottle","tape roll")]
+    kinds = [k for k in kinds if k not in (*CATALOGUE,*POLICY)]
     missing = [k for k in kinds if not (folder/(recognition_props.asset_id(k).removeprefix("local-")+".glb")).exists()]
     if missing:
         recognition_props.export(folder,missing)
