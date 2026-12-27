@@ -17,7 +17,7 @@ uv pip install --python .venv-training/bin/python -r requirements-training.txt
 .venv-training/bin/python -m pipeline.training.server
 ```
 
-This task trains its own cube policy. For the camera-based grasping that the SO-101 shares with the G1, see [the SO-101 setup and results](SO101_MANIPULATION.md).
+This task trains its own cube policy. For the camera-based grasping that the SO-101 shares with the G1, see [the SO-101 setup and results](SO101_MANIPULATION.md). To install, roll back or resume a policy version offline, see [policy bundles](POLICY_BUNDLES.md).
 
 Run `npm ci` and `npm run dev -- --port 5197` in a second terminal. The default worker on port 8097 serves all four robots. To keep an existing kitchen worker running independently, set `MORPHEUS_ARM_PORT=8098` in the ignored `.env.development.local` and start a second worker with `MORPHEUS_TRAINING_PORT=8098 .venv-training/bin/python -m pipeline.training.server`. Remove the override when returning to one worker.
 
