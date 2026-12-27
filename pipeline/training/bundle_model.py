@@ -10,6 +10,7 @@ The sender turns a trained checkpoint into plain numbers. The receiver reads onl
 import argparse
 from dataclasses import asdict
 from importlib.metadata import version
+import io
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ from . import policy_bundle as B
 from .policy_interface import MAX_AGE
 
 # The files that decide what a command will be, given the same weights and pictures.
-CONTROL_CODE = ("policy_interface.py","policy_rig.py","so101_rig.py","so101_bench.py","robots.py","grasp_policy.py","grasp_model.py",
+CONTROL_CODE = ("policy_interface.py","policy_rig.py","so101_rig.py","so101_bench.py","robots.py","grasp_policy.py","grasp_model.py","grasp_model_v1.py",
                 "policy_perception.py","policy_runner.py","sensor_integrity.py")
 STANDINS = "stand-in until issue {0} delivers its record"
 PROBE_ROWS,PROBE_ERROR = 6,2e-3
@@ -90,12 +91,24 @@ def _flat(states):
     return {f"{i}.{name}":np.asarray(value) for i,state in enumerate(states) for name,value in state.items()}
 
 
-def _model(weights, digest):
+def _rig(profile):
+    from . import robots
+    try:
+        rig = robots.get(profile["robot"]["name"]).rig
+    except ValueError as exc:
+        raise B.Refused("wrong_robot",str(exc)) from None
+    if rig_digest(rig)!=profile["robot"]["rig"]:
+        raise B.Refused("rig_mismatch")
+    return rig
+
+
+def _model(weights, digest, rig):
     """A scorer from plain numbers. A name, shape or type the network does not expect is refused."""
     import torch
     from . import grasp_model
     tensors = B.tensors_from_bytes(weights)
     unit = tensors.pop("unit",None)
+    version = tensors.pop("version",np.array(1))  # Original bundles used the two-input scorer.
     states = {}
     for name,value in tensors.items():
         member,_,key = name.partition(".")
@@ -103,14 +116,24 @@ def _model(weights, digest):
     try:
         if unit is None or unit.shape!=() or sorted(states)!=sorted(str(i) for i in range(len(states))) or not 1<=len(states)<=16:
             raise RuntimeError("members")
-        return grasp_model.GraspModel([states[str(i)] for i in range(len(states))],digest,float(unit))
+        if version.shape!=() or not np.isclose(float(unit),grasp_model.unit(rig)):
+            raise RuntimeError("incompatible hand scale or model version")
+        members = [states[str(i)] for i in range(len(states))]
+        if version==1:
+            if rig.name!="g1-supported-hand":
+                raise RuntimeError("first-generation weights require the G1 hand")
+            from . import grasp_model_v1
+            return grasp_model_v1.GraspModel(members,digest,float(unit))
+        if version!=grasp_model.VERSION:
+            raise RuntimeError("unknown model version")
+        return grasp_model.GraspModel(members,digest,rig)
     except (RuntimeError,ValueError) as exc:
         raise B.Refused("bad_weights",str(exc)[:200]) from None
 
 
 def load_model(bundle):
     """The scorer inside a checked bundle."""
-    return _model(bundle.members[B.WEIGHTS],bundle.manifest["model"]["weights_sha256"])
+    return _model(bundle.members[B.WEIGHTS],bundle.manifest["model"]["weights_sha256"],_rig(bundle.manifest))
 
 
 def _scores(model, maps, scalars):
@@ -156,14 +179,23 @@ def build(profile, checkpoint, *, name, version, previous=None, scene, promotion
     """
     import torch
     source = Path(checkpoint).read_bytes()
-    saved = torch.load(checkpoint,map_location="cpu",weights_only=True)
+    from . import grasp_model
+    rig = _rig(profile)
+    saved = torch.load(io.BytesIO(source),map_location="cpu",weights_only=True)
+    default_rig = "g1-supported-hand" if saved.get("version")==1 else None
+    if saved.get("rig",default_rig)!=rig.name:
+        raise B.Refused("wrong_robot")
+    if saved.get("version") not in (1,grasp_model.VERSION):
+        raise B.Refused("bad_weights","Unknown scorer version.")
     tensors = _flat(saved["members"])
-    tensors["unit"] = np.array(saved.get("unit",1.),np.float32)
+    tensors["version"] = np.array(saved["version"],np.int64)
+    tensors["unit"] = np.array(saved.get("unit",grasp_model.unit(rig)),np.float32)
     weights = B.tensors_to_bytes(tensors)
-    model = _model(weights,"")
+    model = _model(weights,"",rig)
     rng = np.random.default_rng(37)
     maps = rng.uniform(-1.2,1.2,(PROBE_ROWS,*_shape())).astype(np.float32)
-    scalars = rng.uniform(0.,2.,(PROBE_ROWS,2)).astype(np.float32)
+    inputs = 2 if model.version==1 else grasp_model.SCALARS
+    scalars = rng.uniform(0.,2.,(PROBE_ROWS,inputs)).astype(np.float32)
     probe_data = B.tensors_to_bytes(dict(maps=maps,scalars=scalars,scores=_scores(model,maps,scalars)))
     digest = B.sha256(weights)
     records = {B.SCENE:B.canonical(scene),B.PROMOTION:B.canonical(promotion(B.sha256(source)) if callable(promotion) else promotion)}

@@ -36,6 +36,32 @@ def saved(store, name):
     return store.create(draft(name))
 
 
+def test_new_uploads_evict_the_least_recent_scan(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from pipeline import room_scan
+    store = RoomStore(tmp_path)
+    (tmp_path / "scans").mkdir()
+    monkeypatch.setattr(room_scan, "parse", lambda data, suffix: SimpleNamespace(points=[data]))
+
+    def upload(data):
+        path = tmp_path / "upload"
+        path.write_bytes(data)
+        return store.add_scan(path, "sample.spz")["sha256"]
+
+    first = upload(b"first")
+    upload(b"second")
+    store.scan(first)
+    third = upload(b"third")
+    assert list(store._scans) == [first, third]
+
+
+def test_swap_rejects_invalid_retained_objects(tmp_path):
+    store = RoomStore(tmp_path)
+    record = saved(store, "galley")
+    with pytest.raises(ValueError, match="list of objects"):
+        store.change(record["id"], dict(baseDigest=record["digest"], replacements=[], objects=None))
+
+
 @pytest.fixture(params=NAMES)
 def named(request, tmp_path):
     store = RoomStore(tmp_path / "rooms")

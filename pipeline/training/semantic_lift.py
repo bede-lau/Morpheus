@@ -331,6 +331,9 @@ def _transfer_anchor(feedback):
 def _turned_sites(observation, estimate, cloud):
     """Up to three turned grips. One that would put the palm on the object gives way to one that goes down beside it."""
     sites = antipodal_sites(*cloud)
+    if not observation.commands:
+        # Before the first command there is no palm pose to refine the depth-only sites.
+        return sites
     command = observation.commands[-1]
     target = make_target(cloud,estimate.pos_base,observation.depth,observation.calibration,G1,command.tool,command.wrist_yaw)
     blocked = rests_on_palm(sites,target,G1)
@@ -557,9 +560,12 @@ def _run(query, seed, *, pose_seed=None, frame_hook=None, check=None, record=Tru
             if grasp_failure and recovery_plan and not recovering and (
                     visits>=BUDGET or elapsed>=SEARCH_SECONDS-4):
                 return None
-            if yaw_plans and not recovering and visits>=8 and (
-                    visits>BUDGET-len(yaw_plans)-1 or elapsed>=SEARCH_SECONDS-7):
-                return None
+            if yaw_plans and not recovering and visits>=8:
+                # A turned approach has eight segments. Reserve time for each
+                # alternative, including a straight retry after a failed lift.
+                reserve_seconds = 5*len(yaw_plans) + (4 if grasp_failure and recovery_plan else 0)
+                if visits>BUDGET-len(yaw_plans)-1 or elapsed>=SEARCH_SECONDS-reserve_seconds:
+                    return None
             if not reserve(plan,trial_slot=True):
                 return None
             steps += cost

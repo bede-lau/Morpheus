@@ -1,5 +1,7 @@
 """A shadow may count as clear only when nothing of the catalogue could stand in it unseen."""
 import math
+import os
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -57,10 +59,8 @@ def test_the_shadow_of_something_big_stays_unseen():
 @pytest.fixture(scope="module")
 def small_things(tmp_path_factory):
     """Objects that somebody added themselves count too, however small."""
-    import os
     import sys
     from pathlib import Path
-    from unittest import mock
     sys.path.insert(0,str(Path(__file__).parents[1]/"scripts"))
     import recognition_props
     folder = recognition_props.export(tmp_path_factory.mktemp("props"),("dice","screwdriver","carrot"))
@@ -70,7 +70,6 @@ def small_things(tmp_path_factory):
 
 
 def test_smaller_objects_make_the_rule_stricter():
-    from unittest import mock
     box = (.45,-.025,0.),(.50,.025,.04)
     assert shadow(*box)[1].all()
     task_hiding._catalogue.cache_clear()
@@ -81,7 +80,15 @@ def test_smaller_objects_make_the_rule_stricter():
         task_hiding._catalogue.cache_clear()
 
 
-BUILT_IN = semantic_scene.catalogue()
+# Developer-installed GLBs must not change the benchmark or its parametrization.
+with mock.patch.object(semantic_scene.local_props, "listing", return_value={}):
+    BUILT_IN = semantic_scene.catalogue()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def isolated_catalogue(tmp_path_factory):
+    with mock.patch.dict(os.environ, {"MORPHEUS_LOCAL_PROPS": str(tmp_path_factory.mktemp("empty-props"))}):
+        yield
 
 
 @pytest.mark.parametrize("name",("local-dice","local-screwdriver","local-carrot"))

@@ -478,6 +478,15 @@ class NeighbourTests(unittest.TestCase):
         self.assertLess(evidence["distractor_max_motion_m"],.002)
         self.assertTrue(result["success"],result["stop"])
 
+    def test_nonfinite_scores_stop_before_the_first_grasp(self):
+        class Invalid(Centered):
+            def score(self, target, grasps):
+                return np.full(len(grasps),np.nan)
+
+        result,policy = episode(policy=GraspPolicy(Invalid()))
+        self.assertEqual(result["stop"].code,"no_grasp")
+        self.assertFalse(policy.episode.attempts)
+
     def test_a_slightly_better_score_does_not_justify_a_high_grip(self):
         """A grip near the narrow top of an avocado scored .05 more than one at its middle, and slid off in the hold."""
         class High(Centered):

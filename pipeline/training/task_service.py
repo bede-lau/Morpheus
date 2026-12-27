@@ -107,5 +107,3 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
     if saved is None:
         task_sequence.save_skill(library,first,held,memory=memory)
     result.update(status="passed",error=None)
-
-

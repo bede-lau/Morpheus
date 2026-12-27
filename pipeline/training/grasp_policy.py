@@ -95,6 +95,8 @@ class GraspPolicy:
         if not len(rows):
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
         scores = self.model.score(self.target,rows)
+        if not np.isfinite(scores).all():
+            return Stop("The grasp model returned invalid scores.","no_grasp")
         if not first:
             scores = grasp_model.steady(rows,scores,self.rig)
         room = .05*grasp_model.clear(rows,self.target,self.rig,margin=.030)
@@ -641,6 +643,10 @@ class GraspPolicy:
 
     def _after_retreat(self, seen, now):
         expected = self.landing
+        if expected is None:
+            # Pushes and object-relative placements translate without turning the wrist.
+            moved = self.goal_spot[:2]-self.plan[:2]
+            expected = np.median(self.target.points[:,:2],axis=0)+moved
         self.origin = expected
         if self.returning and self.creeping:
             return Stop("The object was slipping in the fingers and the way to that side passes over something else, so it was put back. "

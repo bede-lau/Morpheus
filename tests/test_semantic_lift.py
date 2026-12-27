@@ -990,6 +990,8 @@ def test_camera18_recording_is_preserved_at_zero_wrist_yaw(real_model):
         def __init__(self, *args, **kwargs):
             super().__init__(*args,**kwargs)
             self.model.opt.cone,self.model.opt.impratio = physics.mj.mjtCone.mjCONE_ELLIPTIC,10
+            # Match the current bench's rolling friction while isolating the wrist change.
+            self.model.geom_condim[:] = 6
 
     with patch.object(s,"ManipulationBench",Reference):
         _,reference,_ = s._run("avocado",0,program=plan,allow_replan=False)

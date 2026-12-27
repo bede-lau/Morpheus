@@ -58,9 +58,32 @@ class Real(unittest.TestCase):
             bundle = B.read(data)
             M.probe(bundle)
             back = M.load_model(bundle)
-            self.assertAlmostEqual(back.unit,grasp_model.unit(robots.get(name).rig),places=6)
+            self.assertEqual(back.rig,robots.get(name).rig)
             for a,b in zip(back.states(),self.states):
                 self.assertTrue(all(torch.equal(a[k],b[k]) for k in b))
+
+    def test_a_checkpoint_cannot_be_relabelled_for_another_hand(self):
+        if "so101" not in self.facts:
+            self.skipTest("the SO-101 model is not installed")
+        self.assertEqual(refusal(M.build,self.facts["so101"],self.folder/"g1.pt",name="so101",version=1,
+                                 scene=self.scene,promotion=M.standin_promotion("so101")),"wrong_robot")
+
+    def test_current_weights_must_identify_the_hand(self):
+        import torch
+        path = self.folder/"unknown.pt"
+        torch.save(dict(version=grasp_model.VERSION,members=self.states),path)
+        self.assertEqual(refusal(M.build,self.facts["g1"],path,name="g1",version=1,
+                                 scene=self.scene,promotion=M.standin_promotion("g1")),"wrong_robot")
+
+    def test_first_generation_weights_use_the_original_probe(self):
+        import torch
+        from pipeline.training import grasp_model_v1
+        path = self.folder/"legacy.pt"
+        torch.save(dict(version=1,members=[grasp_model_v1.network().state_dict()]),path)
+        bundle = B.read(M.build(self.facts["g1"],path,name="g1",version=1,scene=self.scene,
+                                promotion=M.standin_promotion("g1")))
+        M.probe(bundle)
+        self.assertEqual(M.load_model(bundle).version,1)
 
     def test_changed_weights_fail_the_probe(self):
         bundle = B.read(self.data["g1"])

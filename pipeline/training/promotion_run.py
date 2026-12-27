@@ -410,7 +410,12 @@ def compatible(file, robot="g1", *, adapt=False):
         if kind is None:
             raise ValueError("another model version")
         wanted = {k:v.shape for k,v in kind.network().state_dict().items()}
-        if not math.isclose(saved.get("unit",1.),grasp_model.unit(rig),abs_tol=1e-6) or saved.get("rig",rig.name)!=rig.name:
+        legacy = kind is grasp_model_v1
+        if not saved["members"]:
+            raise ValueError("empty ensemble")
+        trained = saved.get("rig","g1-supported-hand" if legacy else None)
+        scale = grasp_model.unit(rig)
+        if trained!=rig.name or (legacy and trained!="g1-supported-hand") or not math.isclose(saved.get("unit",scale),scale,abs_tol=1e-6):
             raise ValueError("another hand")
         for state in saved["members"]:
             if {k:v.shape for k,v in state.items()}!=wanted:

@@ -168,6 +168,7 @@ def saved(path, change=lambda s:None):
 
 @pytest.mark.parametrize("change",[
     lambda s: s.update(version=99),lambda s: s.update(unit=.5),lambda s: s.update(rig="another"),
+    lambda s: s.pop("rig"),lambda s: s.update(members=[]),
     lambda s: s["members"][0].popitem(),lambda s: next(iter(s["members"][0].values())).fill_(float("nan")),
 ])
 def test_saved_weights_that_do_not_fit_are_not_reused(tmp_path, change):
@@ -411,10 +412,10 @@ def test_the_suggested_training_reuses_what_can_be_trained_further():
 
 
 def test_new_shapes_do_not_change_the_development_scenes(monkeypatch):
-    """The baseline of 27 December is compared with later ones scene by scene."""
+    """Pin the development layout and the volume-based masses introduced in 32f4903."""
     c = R.development_cases(SPLIT)[0]
     first = R.start_digest(c,R.start(c))
-    assert first=="25b781501019561a00e816842813ff489cf396b32acc5a43ccc9fc880e9360e7"
+    assert first=="29a16535877d6a7dea94358af2c2460c062690a09f33aabd935a6967473f3c11"
     monkeypatch.setattr(R,"families",lambda rng:{"blob":[R._can(float(rng.uniform(.02,.03)),.01,.01)]})
     assert R.start_digest(c,R.start(c))==first
 

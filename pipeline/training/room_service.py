@@ -92,9 +92,9 @@ class RoomStore:
         with self.lock:
             if digest not in self._scans:
                 self._scans[digest] = room_scan.read(path)
-                while len(self._scans) > 2:
-                    self._scans.popitem(last=False)
             self._scans.move_to_end(digest)
+            while len(self._scans) > 2:
+                self._scans.popitem(last=False)
             return self._scans[digest]
 
     def add_scan(self, temporary, name):
@@ -163,9 +163,9 @@ class RoomStore:
         scan = self._measured_scan(record)
         if "replacements" in data:              # new models from “Swap in objects”, added to the ones already here
             from ..simready import prepared_assets
-            if not isinstance(data["replacements"], list):
-                raise ValueError("Expected a list of objects.")
             kept = data.get("objects", record["objects"])
+            if not isinstance(data["replacements"], list) or not isinstance(kept, list):
+                raise ValueError("Expected a list of objects.")
             added = rooms.objects_from_replacements(data["replacements"], prepared_assets(), [o.get("label") for o in kept if isinstance(o, dict)])
             points = rooms.room_points(record, scan)
             points = None if points is None else points[scan.solid]

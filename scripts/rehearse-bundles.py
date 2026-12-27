@@ -374,7 +374,8 @@ def bundles(name, folder):
     profile = M.receiver_profile(name,scene["digest"])
     if not all(f.exists() for f in files):
         source = grasp_model.path(robots.get(name).rig)
-        report = json.loads(source.with_suffix(".json").read_text())
+        metadata = source.with_suffix(".json")
+        report = json.loads(metadata.read_text()) if metadata.is_file() else None
         half = folder/f"{name}-half.pt"
         saved = torch.load(source,map_location="cpu",weights_only=True)
         torch.save(dict(saved,members=saved["members"][:len(saved["members"])//2]),half)

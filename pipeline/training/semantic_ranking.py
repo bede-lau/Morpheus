@@ -38,7 +38,7 @@ SAME = (("cup","mug"),("bag","purse"),("kettle","teapot"),("box","carton"),("gla
 BAR = 0.                                # both pictures together must reach this before the arm may move
 FIRST_LOOK = 2.                         # extra that the first picture needs to be enough by itself
 UNSURE = -1.5                           # a refused request scoring above this could still be in view
-UNNAMED = 2.5                           # and an object scoring below this for its own best name is not recognised at all
+UNNAMED = 3.0                           # and an object scoring below this for its own best name is not recognised at all
 RESEMBLES = 3.                          # similarity any match needs, however little other names fit
 # Another proposal that could also be the requested object.
 COPY_PIXELS = 60
