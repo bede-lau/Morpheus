@@ -176,7 +176,7 @@ def fit(rows, asked, text, encoded, use, seeds=SEEDS):
 
 def features(look, query, text, encoded):
     others = np.where(ranking._allowed(query),100.*look@encoded.T,-np.inf)
-    modifier = parts(query)[1]
+    modifier = ranking.describing_word(query)
     if modifier:
         others = np.column_stack((others,100.*look@text[modifier]))
     return ranking.features(100.*look@text[query],others)
@@ -211,7 +211,7 @@ def main():
     def describe(words):
         return np.concatenate([model._describe(words[i:i+32],ranking.TEMPLATES) for i in range(0,len(words),32)])
     encoded = describe(rivals).astype("<f2").astype(float)
-    extra = sorted({*names,*scenes.WIDER,*(parts(n)[1] for n in names)}-{""})
+    extra = sorted({*names,*scenes.WIDER,*(ranking.describing_word(n) for n in names)}-{""})
     text = dict(zip(extra,describe(extra)))
     asked = requests(rows,list(names),np.stack([text[n] for n in names]))
     order = sorted(scenes.WIDER)
@@ -235,7 +235,7 @@ def main():
 
         def ask(n, name, fitted, looks, closer, **options):
             return ranking.decide(name,text[name],*looks[n][closer],rows[n]["pixels"],fitted,closer=bool(closer),
-                                  modifier=text.get(parts(name)[1]),**options)
+                                  modifier=text.get(ranking.describing_word(name)),**options)
 
         def twice(n, name, f, **options):
             found = ask(n,name,*folds[f],0,**options)

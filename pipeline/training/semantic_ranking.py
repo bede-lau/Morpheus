@@ -33,16 +33,18 @@ GREY = 150
 TEMPLATES = ("{}","a photo of a {}.","a 3D render of a {}.","an icon of a {}.")
 SAME = (("cup","mug"),("bag","purse"),("kettle","teapot"),("box","carton"),("glasses","sunglasses"),
         ("jug","pitcher"),("couch","sofa"),("bucket","pail"),("knife","blade"),("cloth","towel"))  # two names, one thing
-# Everything below is in log odds that a proposal is the requested object.
-BAR = 3.                                # both pictures together must reach this before the arm may move
+# Everything below is in the fitted log odds that a proposal is the requested object. Chosen on development scenes.
+BAR = 0.                                # both pictures together must reach this before the arm may move
 FIRST_LOOK = 2.                         # extra that the first picture needs to be enough by itself
-UNSURE = -2.                            # a refused request scoring above this could still be in view
-UNNAMED = 4.                            # and an object scoring below this for its own best name is not recognised at all
+UNSURE = -1.5                           # a refused request scoring above this could still be in view
+UNNAMED = 2.5                           # and an object scoring below this for its own best name is not recognised at all
+RESEMBLES = 3.                          # similarity any match needs, however little other names fit
 # Another proposal that could also be the requested object.
 COPY_PIXELS = 60
 COPY_LIKENESS = .50                     # it looks like the chosen object
-COPY_GAP = 2.5                          # or it nearly passes for the request itself
-JOINT = 2.                              # one name of several may be this much weaker, if every other name is settled
+COPY_GAP = 1.                           # or it nearly passes for the request itself
+FIRST_COPY = (.40,3.5)                  # the same two limits for the first picture, which only sends it to the second
+JOINT = 1.                              # one name of several may be this much weaker, if every other name is settled
 # A saved skill's own picture may stand in for a weaker name match, but never for a missing one.
 REMEMBERED = (.90,.025)                 # similarity, and lead over every other proposal
 REMEMBERED_GAP = 2.
@@ -210,9 +212,9 @@ def unit(vectors):
     return vectors/np.maximum(np.linalg.norm(vectors,axis=-1,keepdims=True),1e-9)
 
 
-def copies(best, margins, likeness, pixels):
+def copies(best, margins, likeness, pixels, limits=(COPY_LIKENESS,COPY_GAP)):
     """Other proposals that could also be the requested object."""
-    found = (pixels>=COPY_PIXELS)&((likeness>=COPY_LIKENESS)|(margins>=-COPY_GAP))
+    found = (pixels>=COPY_PIXELS)&((likeness>=limits[0])|(margins>=-limits[1]))
     found[best] = False
     return np.flatnonzero(found)
 
@@ -240,7 +242,8 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
     if modifier is not None:
         others = np.column_stack((others,100.*context@modifier))
     rows = features(similarity,others)
-    scores = by_name = rows@weights[:-1]+weights[-1]
+    scores = rows@weights[:-1]+weights[-1]
+    scores = by_name = np.where(similarity>=RESEMBLES,scores,np.minimum(scores,min(UNSURE,BAR-REMEMBERED_GAP)-.01))
     if shown is not None and len(shown):
         slope,offset = fitted["shown"]
         scores = np.maximum(scores,BAR+slope*(unit(context)@unit(shown).T).max(axis=1)+offset)
@@ -253,7 +256,8 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
     evidence = dict(confidence=float(chance[best]),runner_up=float(chance[order[1]]) if len(order)>1 else 0.,
                     threshold=float(1./(1.+np.exp(-BAR))),closest=best,similarity=float(similarity[best]),
                     margin=float(rows[best,1]),looks="closer" if closer else "first",
-                    nearest_name=rivals()[rival] if rows[best,1]<0. and rival<len(rivals()) and named>=UNNAMED else None)
+                    nearest_name=rivals()[rival] if rows[best,1]<0. and similarity[best]>=NAMEABLE and named>=UNNAMED
+                                 and rival<len(rivals()) else None)
     if not closer:
         evidence["look_again"] = True       # unless the first picture settles it below
     if not scores[best]>=BAR+(0. if closer else FIRST_LOOK):
@@ -268,7 +272,7 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
     elif modifier is not None and others[best,-1]>=similarity[best]:
         return None,"absent",evidence       # an avocado is not an "avocado sticker"
     look = unit(alone)
-    rest = copies(best,scores-BAR,look@look[best],pixels)
+    rest = copies(best,scores-BAR,look@look[best],pixels,*(() if closer else (FIRST_COPY,)))
     evidence["copies"] = len(rest)
     if len(rest):
         return None,"ambiguous",evidence
@@ -353,8 +357,13 @@ def _base(query, candidates):
     return dict(query=query,method="calibrated",branch="calibrated",candidates=len(candidates),calibration=digest())
 
 
+def describing_word(query):
+    """What qualifies the requested object, unless the whole phrase is an everyday name such as "water bottle"."""
+    return "" if _key(query) in _synonyms() else parts(query)[1]
+
+
 def _ask(query, look, pixels, model, fitted, **options):
-    modifier = parts(query)[1]
+    modifier = describing_word(query)
     return decide(query,model.describe(query,TEMPLATES),*look,pixels,fitted,
                   modifier=model.describe(modifier,TEMPLATES) if modifier else None,**options)
 
