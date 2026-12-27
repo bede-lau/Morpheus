@@ -57,13 +57,51 @@ The first four are handled in the rig. The last one is what adapting the weights
   the arm as the palm, and turns positions to the direction the grader expects. A test checks that no rule is overridden.
 - The policy receives camera frames, its own commands and the rig. Simulator poses, object names and contact forces stay in the grader.
 
+## Results with the retrained arm
+
+**The retrained weights did not beat the pilot's, so the held-out split (seeds 97000000 and up) was not run.** The rule was written in
+`scripts/robots-split.json` before any of these results. It asked for at least as many verified lifts and moves as the pilot weights.
+The retrained arm got 63 lifts against 66, and 22 moves against 23. Differences this small can be chance (exact McNemar p = .38 and 1.0),
+but the rule was not met. These are development results.
+
+24 fresh scenes (62700000 to 62700023), the same for every row, correct target supplied, run once per request at `eec8681`.
+The pilot row uses its own older code (`3f5c085`), because the current code refuses that weight format. It therefore compares code and
+weights together. Ranges are 95% Wilson intervals. No run took the wrong object, touched a neighbour or moved one.
+
+| Robot | Weights | Verified lifts, of 72 | Verified moves, of 72 |
+|---|---|---|---|
+| G1 | G1 | 72 (100%, 95–100%) | 66 (92%, 83–96%) |
+| SO-101 | Pilot, older code | **66 (92%, 83–96%)** | 23 (32%, 22–43%) |
+| SO-101 | Retrained, starting from the G1's | 63 (88%, 78–93%) | 22 (31%, 21–42%) |
+| SO-101 | Retrained from nothing, same grasps | 65 (90%, 81–95%) | 27 (38%, 27–49%) |
+| SO-101 | G1, unchanged | 54 (75%, 64–84%) | 19 (26%, 18–38%) |
+
+- **Training on the arm helps lifts.** Retrained against the G1's unchanged weights: 12 requests gained, 3 lost (p = .035). This was the
+  main comparison. For moves there is no clear difference (7 gained, 4 lost, p = .55).
+- **Starting from the G1's weights still shows no benefit** over starting from nothing: 1 lift gained and 3 lost, 1 move gained and 6 lost.
+- **What got worse against the pilot:** avocado lifts 7/8 to 5/8, water bottle 12/16 to 11/16, pantry 32/36 to 29/36. One sponge was
+  gained and one lost.
+- **Cost:** 75,972 simulated grasps in 2,460 scenes (seeds from 61500000 and 61750000), 114 minutes on one core including fitting.
+
+**The arm does not move objects reliably.** Every set of weights stays below 40%. Why the retrained arm's 72 moves ended:
+
+| Ended as | Count | Meaning |
+|---|---|---|
+| Verified | 22 | |
+| `no_space` | 20 | It saw no clear space on the requested side and lowered the object |
+| `placement_unverified` | 10 | The camera did not find the object where it was put |
+| `place_short` | 6 | It finished, but the verifier rejected the result |
+| `timeout` | 6 | Ran out of time |
+| `no_grasp`, `target_lost` | 5, 3 | It never got as far as moving |
+
+The cup moved in 6 of 8 requests, the sponge in 4 of 8, the lemon in 6 of 16, the water bottle in 4 of 16, the apple and the fish in 1 of 8
+each, and the avocado never. The causes have not been investigated.
+
 ## Pilot results
 
-**These are development results, not the final comparison, and they come from an older scorer.** The arm is being retrained with issue
-30's fixed trainer (`370f561`). The budget and the rule for using the held-out split (seeds 97000000 and up) were written in
-`scripts/robots-split.json` before training. Those scenes have not been run.
+**These are older development results, from an older scorer.** Full requests, unseen starts and replays have only been measured here.
 
-**The G1's numbers on this page were measured with the old friction settings**, under which a held object could creep out of a firm grip.
+**The G1's numbers in this section were measured with the old friction settings**, under which a held object could creep out of a firm grip.
 `dc75770` fixes that on the G1's bench. Do not compare these G1 numbers with later ones. The arm's bench always had the fixed settings, so
 its physics did not change.
 
@@ -188,9 +226,10 @@ Each has a regression test that fails on the old code.
 
 ## Limitations
 
-- Pilot size only: 72 requests with the target supplied and 48 full requests per robot, on development objects.
+- Development objects only. The held-out objects have not been run on either robot with this setup.
+- Full requests, unseen starts and saved replays have not been repeated with the retrained weights.
 - The gripper's friction and torque are assumed, not measured. Its torque is set to half of the servo's stall torque.
 - The app's viewer does not draw the arm yet. It shows the counter, the block and the objects.
-- Moving an object uses the same code but has not been evaluated on the arm yet. `scripts/benchmark-robots.py --actions move` measures it.
+- Moving an object works in about a third of requests on the arm. `scripts/benchmark-robots.py --actions move` measures it.
 - Issue 33's carry monitor must not be used on the arm yet. Its lag and hand outline are the G1's. The arm's own (`trail` and `on_hand` in
   `so101_rig.py`) exist, but the monitor's other limits have not been checked on this hand.
