@@ -228,6 +228,9 @@ def remembered(similarity, limit=REMEMBERED[0]):
     return best if similarity[best]>=limit and lead>=REMEMBERED[1] else None
 
 
+INVALID = dict(invalid=True,confidence=0.,runner_up=0.)      # the model returned something that is not a number
+
+
 def decide(query, request, context, alone, pixels, fitted, *, closer=False, modifier=None, memory=None, shown=None, slack=0.):
     """Choose from adjusted image embeddings. Returns the index or None, a status, and the evidence for it.
 
@@ -237,6 +240,8 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
     not pass for a "fish-shaped spoon". ``memory`` is the proposal a saved picture matches. ``shown`` holds adjusted
     pictures of the object that a person has shown. ``slack`` lowers the bar, in log odds.
     """
+    if not all(np.isfinite(v).all() for v in (request,context,alone,*(v for v in (modifier,shown) if v is not None))):
+        return None,"absent",dict(INVALID)
     weights = fitted["both" if closer else "first"]
     similarity,everything = 100.*context@request,100.*context@fitted["rivals"].T
     others = np.where(_allowed(query),everything,-np.inf)
@@ -295,6 +300,8 @@ def explain(query, status, evidence):
                 "Leave one of them in view, or ask for a detail that only one of them has.")
     if status=="unsure":
         return f'I cannot tell which object is "{query}". Point at it in the picture, or move it into clear view.'
+    if evidence.get("invalid"):
+        return f'The camera picture could not be read, so "{query}" was not looked for. Try again.'
     if "margin" not in evidence:
         return f'"{query}" is absent: no separate object is visible. Move it into clear view.'
     seen = f' The closest object looks more like "{evidence["nearest_name"]}".' if evidence["nearest_name"] else ""
@@ -403,6 +410,8 @@ def select(candidates, query, rgb, depth, camera, model, *, closer=None, referen
     look = _look(visible,rgb,depth,camera,model,fitted,closer)
     pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
     alike = None if reference is None else _embed(model,[c.crop for c in visible])@np.asarray(reference,dtype=float)
+    if alike is not None and not np.isfinite(alike).all():
+        return None,dict(base,**INVALID,status="absent")
     index,status,evidence = _with_album(
         lambda found:_ask(query,look,pixels,model,fitted,closer=closer is not None,shown=_shown(examples),
                           memory=found if found is not None or alike is None else remembered(alike)),album,visible,model,closer)

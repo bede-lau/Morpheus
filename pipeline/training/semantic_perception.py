@@ -602,7 +602,7 @@ def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, re
     if scores is None:
         raw = _batches(score,crops,MAX_CROPS*4,query)
         if raw.shape!=(len(crops),) or not np.isfinite(raw).all() or np.any((raw<0)|(raw>1)):
-            raise SelectionError("Semantic model returned invalid scores.")
+            raise SelectionError("Semantic model returned invalid scores.",status="ambiguous",query=query,candidates=len(candidates))
         def pool(row,candidate):
             if candidate.foreground is None:
                 return float(np.median(row))
@@ -615,7 +615,7 @@ def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, re
             cache.pop(next(iter(cache)))
         cache[key] = scores
     if len(scores)!=len(candidates) or not np.isfinite(scores).all():
-        raise SelectionError("Semantic model returned invalid scores.")
+        raise SelectionError("Semantic model returned invalid scores.",status="ambiguous",query=query,candidates=len(candidates))
     ranked = sorted(range(len(scores)),key=lambda i:-scores[i])
     best = ranked[0]
     runner_up = scores[ranked[1]] if len(ranked)>1 else 0.

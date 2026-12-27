@@ -399,3 +399,43 @@ def test_a_rooms_own_pictures_count_only_after_the_name_failed_in_the_closer_pic
     index,_,evidence = ranking._with_album(ask(True),album,visible,None,"closer")
     assert index==1 and evidence["matched_by"]=="name"
     assert ranking._with_album(ask(False),None,visible,None,"closer")[0] is None
+
+
+@pytest.mark.parametrize("closer",(False,True))
+@pytest.mark.parametrize("view",("context","alone","both"))
+def test_numbers_the_model_could_not_compute_refuse_and_never_hide_a_second_copy(closer, view):
+    model = Model("cup",[{"request":14.},{"request":14.}])
+    looks = dict(zip(("context","alone"),model.looks()))
+    ask = lambda:ranking.decide("cup",model.request,looks["context"],looks["alone"],np.array([900,900]),ranking.calibration(),closer=closer)
+    assert ask()[:2]==(None,"ambiguous")
+    for name in looks if view=="both" else (view,):
+        looks[name][1] = np.nan
+    index,status,evidence = ask()
+    assert (index,status)==(None,"absent") and evidence["invalid"] and not evidence.get("look_again")
+    assert "could not be read" in ranking.explain("cup",status,evidence)
+
+
+def test_a_saved_picture_that_cannot_be_compared_refuses():
+    rgb,depth,found = scene(1)
+    model = Model("cup",[{"request":16.}])
+    picked,evidence = ranking.select(found,"cup",rgb,depth,CAMERA,Broken(model),reference=np.ones(768),closer=finer(rgb,depth))
+    assert picked is None and evidence["status"]=="absent" and evidence["invalid"]
+
+
+class Broken:
+    """Answers as another model, but cannot read the plain crops that a saved picture is compared with."""
+    def __init__(self, model):
+        self.model,self.describe = model,model.describe
+
+    def embed(self, crops):
+        return np.full((len(crops),768),np.nan) if len(crops)==len(self.model.matches) else self.model.embed(crops)
+
+
+@pytest.mark.parametrize("value",(np.nan,-1.,2.))
+def test_invalid_scores_in_the_earlier_selector_refuse_instead_of_crashing(value):
+    rgb,depth,found = scene(1)
+    model = tracker("cup",[{"request":16.}])
+    model.competition,model.score = None,lambda crops,query:np.full(len(crops),value)
+    model._choose(tuple(found),rgb,depth,CAMERA)
+    assert "invalid scores" in str(model.error) and model.error.evidence["status"]=="ambiguous"
+    assert model.selection is None and not model.looking_again
