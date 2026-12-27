@@ -4,6 +4,7 @@
 The incumbent here is made bad on purpose: its scorer is turned round, so it likes the grasps that slip. The candidate is the ordinary
 first policy. So the "gain" is only the damage undone. The registry, split and small rule are its own, on development seeds, and nothing
 here can become an official version. The safety limit is the official one: zero unsafe moves by the candidate, in both stages.
+Its recorded run of 27 December used the kitchen physics from before rolling friction (8c51ddc).
 """
 import argparse
 import json
