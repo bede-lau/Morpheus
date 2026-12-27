@@ -66,7 +66,7 @@ but the rule was not met. These are development results.
 
 24 fresh scenes (62700000 to 62700023), the same for every row, correct target supplied, run once per request at `eec8681`.
 The pilot row uses its own older code (`3f5c085`), because the current code refuses that weight format. It therefore compares code and
-weights together. Ranges are 95% Wilson intervals. No run took the wrong object, touched a neighbour or moved one.
+weights together. Ranges are 95% Wilson intervals. No run took the wrong object, touched a neighbour or moved one by 5 mm or more.
 
 | Robot | Weights | Verified lifts, of 72 | Verified moves, of 72 |
 |---|---|---|---|
@@ -81,7 +81,7 @@ weights together. Ranges are 95% Wilson intervals. No run took the wrong object,
 - **Starting from the G1's weights still shows no benefit** over starting from nothing: 1 lift gained and 3 lost, 1 move gained and 6 lost.
 - **What got worse against the pilot:** avocado lifts 7/8 to 5/8, water bottle 12/16 to 11/16, pantry 32/36 to 29/36. One sponge was
   gained and one lost.
-- **Cost:** 75,972 simulated grasps in 2,460 scenes (seeds from 61500000 and 61750000), 114 minutes on one core including fitting.
+- **Cost:** 75,972 simulated grasps in 2,460 scenes (seeds from 61500000 and 61750000), about 2 hours of running time including fitting, on a shared Mac.
 
 **The arm does not move objects reliably.** Every set of weights stays below 40%. Why the retrained arm's 72 moves ended:
 
