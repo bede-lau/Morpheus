@@ -15,6 +15,8 @@ from .semantic_perception import point_image
 
 BESIDE = .10            # m of clear space between two things that are still beside each other
 MOVED = .08             # m that a move to one side must cover
+TIPPED = .04            # m that the visible middle of an object can shift when it only tips over
+TALLER,FITS = .005,.80  # m of height, and share of what shows. Upright objects gave .000 and .99, tipped ones .011 and .63
 LAYER = .008            # m around a height that count as that level
 RISEN = .005            # m above a top that belong to what stands on it
 SIDES = {"left":(0.,1.),"right":(0.,-1.),"front":(-1.,0.),"behind":(1.,0.)}
@@ -61,11 +63,12 @@ def _on_side(target, reference, side):
     return along>0 and along>=.7*np.linalg.norm(across)
 
 
-def holds(relation, side, target, reference=None, *, start=None, support=None, reference_support=None):
-    """Whether visible surfaces show the relation. ``start`` is the target's position before a move to one side."""
+def holds(relation, side, target, reference=None, *, start=None, support=None, reference_support=None, doubt=False):
+    """Whether visible surfaces show the relation. ``start`` is the target's position before a move to one side.
+    ``doubt``: the try before this look failed, so the object may have tipped and show another side."""
     middle = np.median(target[:,:2],axis=0)
     if relation=="direction":
-        return start is not None and float((middle-np.asarray(start)[:2])@DIRECTIONS[side])>=MOVED
+        return start is not None and float((middle-np.asarray(start)[:2])@DIRECTIONS[side])>=MOVED+(TIPPED if doubt else 0.)
     if relation=="on":
         top = top_of(reference)
         return bool(np.quantile(target[:,2],.05)>top-LAYER and np.quantile(target[:,2],.05)<top+.035
@@ -74,6 +77,40 @@ def holds(relation, side, target, reference=None, *, start=None, support=None, r
     level = support is None or reference_support is None or support<reference_support+.012
     return bool(level and gap(target,reference)<=BESIDE and not _within(middle,reference)[0]
                 and _on_side(target,reference,side))
+
+
+def _part_fits(before, after):
+    """Share of what shows now that lies on the surface seen before, after the best turn and shift on the table.
+
+    The idea is issue 33's ``outline_fit`` (8487bb0), asked in one direction only: after a move to one side the robot's own
+    hand often hides most of the object, so the old outline cannot all be there.
+    """
+    before,after = (p[::max(1,len(p)//250)] for p in (before,after))
+    middle = np.median(before[:,:2],axis=0)
+    starts = [middle,*before[::max(1,len(before)//8),:2]]
+    best = 0.
+    for turn in np.arange(24)*math.tau/24:
+        c,s = math.cos(turn),math.sin(turn)
+        turned = after@np.array(((c,s,0.),(-s,c,0.),(0.,0.,1.)))
+        turned = turned-(*np.median(turned[:,:2],axis=0),0.)
+        for at in starts:
+            moved = turned+(*at,0.)
+            for step in range(4):
+                apart = np.sum((moved[:,None]-before[None])**2,axis=2)
+                if step==3:
+                    break
+                nearest,close = apart.argmin(axis=1),apart.min(axis=1)<.02**2
+                if close.sum()>5:
+                    moved[:,:2] += (before[nearest[close]]-moved[close])[:,:2].mean(axis=0)
+            best = max(best,float(np.mean(apart.min(axis=1)<.008**2)))
+        if best>.97:
+            break
+    return best
+
+
+def changed_shape(before, after):
+    """Whether two visible surfaces, both measured from the object's support, differ clearly in height or outline."""
+    return abs(float(before[:,2].max()-after[:,2].max()))>TALLER or _part_fits(before,after)<FITS
 
 
 class PlacePolicy(GraspPolicy):

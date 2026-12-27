@@ -118,6 +118,7 @@ class SimulatedWorld:
         self.expected = {}          # where the arm just put something
         self.learned = {}           # grasps that worked, for a saved task
         self.attempts = []
+        self.pushes = set()         # moves that the last check could only plan as a push
         self.holding = None         # the step whose object is meant to stay in the hand
 
     provenance = property(lambda self:dict(task=TASK_POLICY,policy=VERSION,grasp_model=self.model.digest,rig=G1.name,
@@ -326,11 +327,21 @@ class SimulatedWorld:
             if step.action=="push" and self.mine[step.target][0] is points:
                 policy.view = frame.depth,self.camera,(home.tool,home.yaw,G1)
             stop = policy._replan()
+            spot = None if stop is not None or step.to is None else policy._spot(target.surface)
+            self.pushes.discard(step.id)
+            if spot is None and step.action=="move" and step.to.relation=="direction":
+                # A lift is the normal way to move something. Only where none is possible does the same move become a push.
+                other = self._policy(replace(step,action="push"),surfaces)
+                other.reset(target,G1)
+                if self.mine[step.target][0] is points:
+                    other.view = frame.depth,self.camera,(home.tool,home.yaw,G1)
+                if other._replan() is None:
+                    policy,stop,spot = other,None,other._spot(target.surface)
+                    self.pushes.add(step.id)
             if stop is not None and stop.code!="no_space" and step.action!="push":
                 return "no_grasp",f'"{step.target}": {stop.reason}'
             if step.to is None:
                 continue
-            spot = None if stop is not None else policy._spot(target.surface)
             if spot is None:
                 if step.action=="push":
                     side = step.to.side if step.to.side in ("forward","back") else "to the "+step.to.side
@@ -350,7 +361,7 @@ class SimulatedWorld:
         policy.reset(target,G1)
         return policy._replan() is None and policy._spot(target.surface) is not None
 
-    def holds(self, step, seen, start):
+    def holds(self, step, seen, start, doubt=False):
         if step.to is None:
             return self.holding==step.id and not self.hand_empty()
         surfaces = self._surfaces(seen)
@@ -358,8 +369,13 @@ class SimulatedWorld:
             return None
         points,support = surfaces[step.target]
         reference = surfaces.get(step.to.reference,(None,None))
-        return places.holds(step.to.relation,step.to.side,points,reference[0],start=start,support=support,
+        return places.holds(step.to.relation,step.to.side,points,reference[0],start=start,support=support,doubt=doubt,
                             reference_support=reference[1])
+
+    def changed(self, step, seen, shape):
+        """Whether the target now shows another height or outline than before its first try."""
+        points,support = self.mine[step.target]
+        return not shape or places.changed_shape(np.array(shape),points-(0.,0.,support))
 
     # Acting ----------------------------------------------------------------------------------------------------------
     def _policy(self, step, surfaces):
@@ -382,6 +398,8 @@ class SimulatedWorld:
             self.disturb(bench,data,phase)
 
     def act(self, step, seen):
+        if step.id in self.pushes:
+            step = replace(step,action="push")      # carried out and graded as a push, and reported as one
         surfaces = self._surfaces(seen)
         points,support = surfaces[step.target]
         policy = self._policy(step,surfaces)

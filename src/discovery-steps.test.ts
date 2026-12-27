@@ -20,6 +20,8 @@ test('each step says its state in words',()=>{
   assert.equal(stepStatus(step('verified'),true),'Done and checked by the camera');
   assert.match(stepStatus(step('verified',0),true),/already so/);
   assert.match(stepStatus(step('verified',2),true),/took 2 tries/);
+  assert.match(stepStatus({...step('running'),how:'pushed'},false),/by pushing, because no lift was possible/);
+  assert.doesNotMatch(stepStatus(step('running'),false),/pushing/);
   assert.equal(stepStatus(step('running'),false),'Doing this now');
   assert.equal(stepStatus(step('running'),true),'Not confirmed');
   assert.equal(stepStatus(step('failed',2),true),'Stopped here · try 2');

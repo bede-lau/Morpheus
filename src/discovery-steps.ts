@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 /** One step of a longer request, as the robot reads it. */
 export type StepState='pending'|'running'|'verified'|'failed';
-export type Step={text:string;state:StepState;tries:number};
+export type Step={text:string;state:StepState;tries:number;how?:'pushed'};
 export type StepStop={code:string;reason:string;step:number|null};
 export type Plan={task:string;steps:Step[];message:string|null;question:boolean};
 
@@ -18,10 +18,11 @@ export function isStepsTask(text:string){
 /** What to say beside a step, so that colour or a mark is never the only sign. */
 export function stepStatus(step:Step,ended:boolean){
   const again=step.tries>1?` · try ${step.tries}`:'';
-  return step.state==='verified'?`Done and checked by the camera${step.tries>1?` · took ${step.tries} tries`:step.tries===0?' · it was already so':''}`
+  const pushed=step.how==='pushed'?' · by pushing, because no lift was possible':'';
+  return (step.state==='verified'?`Done and checked by the camera${step.tries>1?` · took ${step.tries} tries`:step.tries===0?' · it was already so':''}`
     :step.state==='failed'?'Stopped here'+again
     :step.state==='running'?(ended?'Not confirmed':'Doing this now')+again
-    :ended?'Not started':'Waiting';
+    :ended?'Not started':'Waiting')+pushed;
 }
 
 /** The step that a run ended on, and why. Null while it runs or when every step held. */

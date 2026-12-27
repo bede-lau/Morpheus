@@ -54,8 +54,47 @@ def test_the_shadow_of_something_big_stays_unseen():
     assert len(spots)>100 and np.mean(clear)<.05
 
 
-@pytest.mark.parametrize("name",semantic_scene.catalogue())
+@pytest.fixture(scope="module")
+def small_things(tmp_path_factory):
+    """Objects that somebody added themselves count too, however small."""
+    import os
+    import sys
+    from pathlib import Path
+    from unittest import mock
+    sys.path.insert(0,str(Path(__file__).parents[1]/"scripts"))
+    import recognition_props
+    folder = recognition_props.export(tmp_path_factory.mktemp("props"),("dice","screwdriver","carrot"))
+    with mock.patch.dict(os.environ,{"MORPHEUS_LOCAL_PROPS":str(folder)}):
+        assert len(semantic_scene.catalogue())==len(BUILT_IN)+3
+        yield
+
+
+def test_smaller_objects_make_the_rule_stricter():
+    from unittest import mock
+    box = (.45,-.025,0.),(.50,.025,.04)
+    assert shadow(*box)[1].all()
+    task_hiding._catalogue.cache_clear()
+    try:
+        with mock.patch.object(task_hiding,"SCALE",.3):
+            assert not shadow(*box)[1].all()
+    finally:
+        task_hiding._catalogue.cache_clear()
+
+
+BUILT_IN = semantic_scene.catalogue()
+
+
+@pytest.mark.parametrize("name",("local-dice","local-screwdriver","local-carrot"))
+def test_added_objects_are_covered_as_well(small_things, name):
+    never_on_a_clear_spot(name)
+
+
+@pytest.mark.parametrize("name",BUILT_IN)
 def test_a_hidden_object_never_stands_on_a_clear_spot(name):
+    never_on_a_clear_spot(name)
+
+
+def never_on_a_clear_spot(name):
     """Many places and turns in many shadows, checked against the picture itself, not against the module's own cells."""
     from pipeline.training.policy_perception import _against
     rng = np.random.default_rng(sum(map(ord,name)))

@@ -25,6 +25,11 @@ DIRECTIONS = ("to the left","to the right","forward","back")
 
 def jobs(which, first, count):
     rows = []
+    if which=="pushes-2":               # a list that was fixed before its first run
+        for row in json.loads(Path(__file__).with_name("push-requests.json").read_text())["requests"]:
+            if first<=row["seed"]<first+count:
+                rows.append(dict(row,layout="tabletop",categories=[scenes.asset(k) for k in row["kinds"]],duplicate=None))
+        return rows
     for n in range(count):
         seed = first+n
         rng = np.random.default_rng(seed)
@@ -75,9 +80,19 @@ def build(job, **options):
     return (Given if job["names"]=="given" else SimulatedWorld)(items,station=job["station"],**options)
 
 
+def catalogue(job):
+    """Which objects exist for this machine. The app has the built-in ones only; the benchmark folder holds more."""
+    import os
+    scenes.props([k for k in job["props"]])
+    if job.get("built_in"):
+        if any(c.startswith("local-") for c in job["categories"]):
+            raise ValueError("This scene needs an object that is not built in.")
+        os.environ["MORPHEUS_LOCAL_PROPS"] = str(scenes.WORK/"no-props")
+
+
 def run(job):
     from pipeline.training import task_plan, task_sequence
-    scenes.props([k for k in job["props"]])
+    catalogue(job)
     start = time.time()
     try:
         world = build(job)
@@ -133,10 +148,11 @@ def score_requests():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--set",choices=("pairs","places","pushes"),default="pairs")
+    parser.add_argument("--set",choices=("pairs","places","pushes","pushes-2"),default="pairs")
     parser.add_argument("--names",choices=("given","camera"),default="camera")
     parser.add_argument("--first",type=int,default=66000000)
     parser.add_argument("--count",type=int,default=24)
+    parser.add_argument("--built-in",action="store_true",help="only the built-in catalogue, as in the app")
     parser.add_argument("--workers",type=int,default=1)
     parser.add_argument("--requests",action="store_true",help="only score how the listed requests are read")
     parser.add_argument("--out",type=Path,help="JSON lines file; finished cases are kept on restart")
@@ -149,7 +165,7 @@ def main():
     scenes.props(kinds)
     rows = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     done = {r["seed"] for r in rows}
-    todo = [dict(j,names=args.names,props=kinds) for j in jobs(args.set,args.first,args.count) if j["seed"] not in done]
+    todo = [dict(j,names=args.names,props=kinds,built_in=args.built_in) for j in jobs(args.set,args.first,args.count) if j["seed"] not in done]
     with ProcessPoolExecutor(args.workers) as pool, args.out.open("a") as stream:
         for row in pool.map(run,todo):
             rows.append(row)

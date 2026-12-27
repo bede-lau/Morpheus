@@ -202,6 +202,8 @@ class TestRelations:
         assert not places.holds("direction","right",self.block(.6,.1,0),start=(.6,0,0))
         assert not places.holds("direction","left",self.block(.6,.05,0),start=(.6,0,0))
         assert not places.holds("direction","left",self.block(.6,.1,0))
+        assert not places.holds("direction","left",self.block(.6,.1,0),start=(.6,0,0),doubt=True)       # a tipped fish: 7 cm, seen as 10
+        assert places.holds("direction","left",self.block(.6,.13,0),start=(.6,0,0),doubt=True)
 
 
 @pytest.mark.parametrize("side",["left","right","forward","back"])
@@ -343,3 +345,93 @@ def test_what_counts_as_seen_is_too_small_to_hide_a_catalogue_object():
         item = semantic_scene.scene(1,categories=(name,))[0]
         narrowest = min(narrowest,min(np.array(visual(asset)[3])[:2])*item["asset_scale"])
     assert task_push.SEEN < .91*narrowest/2          # .91 is the smallest scale that a scene draws
+
+
+def test_a_move_is_a_lift_unless_only_a_push_is_possible(tmp_path):
+    spots = ((1.15,.86),(.98,.62),(.98,1.10))
+    room = world(spots=spots)
+    task = S.start("move the cup to the left",room,tmp_path/"lift.json")
+    assert task.status=="ready" and not room.pushes and task.record["steps"][0]["how"] is None
+    with mock.patch.object(places.PlacePolicy,"_replan",lambda self:world_module.Stop("No safe grasp.","no_grasp")):
+        room = world(spots=spots)
+        task = S.start("move the cup to the left",room,tmp_path/"push.json")
+        assert task.status=="ready" and task.record["steps"][0]["how"]=="pushed"        # said before anything moves
+        final = task.go()
+    assert final["status"]=="done", final["stop"]
+    assert room.attempts[-1]["how"]=="pushed" and room.attempts[-1]["evidence"]["lift_height_max"]<.04
+
+
+@pytest.mark.parametrize("station",["kitchen","workshop"])
+@pytest.mark.parametrize("told",["the grader speaks","only the camera"])
+def test_a_fish_that_tips_over_never_ends_as_done(tmp_path, station, told):
+    """It lies down on its side while the hand leaves, wherever the push has brought it by then."""
+    import mujoco as mj
+    items = semantic_scene.scene(66410048,categories=("fish",))
+    up = []
+    def tip(bench, data, phase):
+        body = bench.props[0]
+        upright = data.xmat[body].reshape(3,3)[2,2]
+        up.append(upright)
+        data.xfrc_applied[body] = 0.
+        if phase in ("retreat","leave","wait","park") and room.commands>0 and min(up)>.5:
+            along = data.xmat[body].reshape(3,3)[:,int(np.argmax(np.ptp(shape,axis=0)[:2]))]
+            data.xfrc_applied[body,3:] = .06*along
+    with mock.patch.object(grasp_model,"load",Centered):
+        room = World(items,station=station,disturb=tip)
+    from pipeline.training.semantic_assets import visual
+    shape = np.asarray(visual(items[0]["asset"])[0]).reshape(-1,3)
+    if told=="only the camera":
+        graded = room.grader.grade
+        room.grader.grade = lambda step,data:(True,None,graded(step,data)[2])
+    task = S.start("push the fish to the left",room,tmp_path/"c.json")
+    assert task.status=="ready", task.record["stop"]
+    final = task.go()
+    assert min(up)<.5, "the fish did not tip, so this shows nothing"
+    assert final["status"]!="done" and final["steps"][0]["state"]!="verified", room.attempts
+    print(station,told,final["stop"]["code"],room.attempts[-1]["evidence"]["moved_m"],"upright",round(min(up),2))
+
+
+def test_shape_tells_a_moved_object_from_a_tipped_one():
+    """The hand waits above the counter and hides much of the object on both sides."""
+    import mujoco as mj
+    moved,tipped = [],[]
+    for kind in ("cup","sponge","water bottle","avocado","fish","apple","lemon"):
+        first = None
+        for lie,(x,y,turn) in ((False,(1.15,.86,0.)),(False,(1.15,.74,.2)),(False,(1.15,.98,-.2)),(False,(1.04,.86,.1)),
+                               (True,(1.04,.86,.1)),(True,(1.15,.74,0.))):
+            if lie and kind in ("avocado","apple","lemon"):         # these roll on, and have no side to lie on
+                continue
+            items = semantic_scene.scene(82000000,categories=(kind,))
+            items[0].update(xy=(x,y),yaw=items[0]["yaw"]+turn)
+            with mock.patch.object(grasp_model,"load",Centered):
+                room = World(items)
+            m,d,body = room.bench.model,room.data,room.bench.props[0]
+            at = m.jnt_qposadr[m.body_jntadr[body]]
+            if lie:
+                quarter,q = np.zeros(4),np.zeros(4)
+                mj.mju_axisAngle2Quat(quarter,np.array((0.,1.,0.)) if kind!="fish" else np.array((1.,0.,0.)),math.pi/2)
+                mj.mju_mulQuat(q,quarter,d.qpos[at+3:at+7])
+                d.qpos[at+3:at+7] = q
+                d.qpos[at+2] += .06
+                for _ in range(round(1.5/room.bench.dt)):
+                    mj.mj_step(m,d)
+                if abs(d.xmat[body].reshape(3,3)[2,2])>.7:
+                    continue
+            try:
+                seen = room.observe([kind],{})
+            except S.Fault:
+                continue
+            if seen.objects[kind]["status"]!="seen":
+                continue
+            points,support = room.mine[kind]
+            now = points-(0.,0.,support)
+            if first is None:
+                first = now
+                continue
+            (tipped if lie else moved).append((kind,places.changed_shape(first,now)))
+    print("moved, called changed",[k for k,c in moved if c],"of",len(moved),"| tipped, not noticed",[k for k,c in tipped if not c],"of",len(tipped))
+    assert len(moved)>=18 and len(tipped)>=4
+    assert all(c for _,c in tipped)                         # the one that matters: none may pass
+    # A fish moved to one side is called changed although it still stands, probably because the hand hides its top.
+    # That ends as "not confirmed", never as a wrong "done", so the limits stay as they are.
+    assert {k for k,c in moved if c}<={"fish"}

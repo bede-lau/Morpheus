@@ -39,9 +39,18 @@ No paid key is needed. `pipeline/training/task_plan.py` reads the request.
 The robot must have seen all of the surface that the object and the hand will pass over. One unseen spot is enough to refuse, with two exceptions:
 
 - **Hidden only by its own waiting hand.** The first look may count on it. The hand then draws back and the robot looks again before it goes down. If something was hidden there, or part of the way still cannot be seen, it stops without touching anything.
-- **The object's own shadow, where it is too small to hide anything.** `task_hiding.py` tries every built-in catalogue object, at its smallest scale, in 720 poses. A spot counts as clear only if none of them could cover it while staying wholly out of sight. This says nothing about things outside the catalogue: something flat or thin could still lie there.
+- **The object's own shadow, where it is too small to hide anything.** `task_hiding.py` tries every object in the installed catalogue, at its smallest scale, in 720 poses. A spot counts as clear only if none of them could cover it while staying wholly out of sight. The app has the 15 built-in objects; objects that somebody adds make the rule stricter. **It covers catalogue objects only:** something else, flat or thin, could still lie there. For the chair, the helmet and the stereo the tests show little, because they are almost never wholly hidden.
 
-A refused push offers a lift when the lift would pass the same check. It never turns into a lift unasked.
+A refused push offers a lift when the lift would pass the same check. It never turns into a lift unasked. "Move" is a lift. It becomes a push only when no lift is possible, and the step then says so.
+
+### When a move to one side counts as done
+
+The camera compares where the middle of the visible surface was and is. That fails when an object tips over and shows another side, so:
+
+- If the height or the outline of the object has clearly changed since before the first try, the step stops as `not_confirmed`, whatever the distance.
+- After a failed try, or one that was cut short, the camera must see 12 cm instead of 8. Between the two it stops as `not_confirmed`. The robot does not push again on such a picture.
+
+The check is strict: a fish that was moved upright can also be called changed. That costs a finished task, never a wrong "done".
 
 Discover starts a fresh scene for every run, so it does not offer to continue an interrupted task. `task_sequence.resume` does that from code.
 
@@ -65,7 +74,20 @@ These seeds were used to improve the code, so they are not held-out evidence. "G
 
 ### Pushing
 
-24 development requests that start with a push (seeds 66400000 to 66400023), given names: 1 done, 23 refused before motion, 0 stopped after motion. On pictures of the same scenes, 47 of 192 possible pushes pass the second look. Without the two rules above it was 124, but those pushes crossed surface that the robot had not seen.
+All with given names and the **old friction settings** of the simulator (before 27 December). "Possible" means that at least one of 30 hand positions, tried in the simulator without the robot's caution, made the first push work. It is a lower limit: the robot did two lemon pushes that the trials missed.
+
+| | Old 24 | New 96, first run | New 96, after the fix | New 96, built-in catalogue |
+|---|---|---|---|---|
+| Really done | 1 | 8 | 8 | 14 |
+| **False "done"** | 0 | **1 (seed 66410048)** | 0 | 0 |
+| Refused before motion | 23 | 69 | 69 | 55 |
+| Stopped after motion | 0 | 18 | 19 | 27 |
+| First push possible | 15 | 60 | 60 | 60 |
+| Possible, but refused | 14 | 43 | 43 | 34 |
+
+- The list of 96 was fixed before its first run (`scripts/push-requests.json`). The benchmark folder holds 37 objects, the app 15. That is the only difference between the last two columns.
+- The false "done" was a fish that tipped over after 7.0 cm. The camera read 10.4 cm. It now stops as `not_confirmed`.
+- No refused request sent a command.
 
 ### Objects pointed out first
 
@@ -73,10 +95,10 @@ Not in the app yet. Each object was shown to the robot once in another scene, an
 
 ## Limits
 
-- **Pushing is often refused.** The camera is fixed, so the far side of an object and the counter's edge often stay unseen.
+- **One fixed camera is the main limit of pushing.** Most pushes that are possible are refused because the robot cannot see the whole way: the far side of an object and the counter's edge often stay unseen. The rule is not loosened for this.
 
 - **Recognition.** All objects must be recognised in one view, so misses multiply. In 400 development scenes the best match for a name was the right object in about 9 of 10 cases, but the score is often too low to tell it from a missing object. Using more evidence from the same picture gained at most 4 points, so nothing was changed. A second view would need the robot to move its body: its camera is fixed.
-- **Round things.** Lemons, apples and fish slip or roll.
+- **Round things.** Lemons, apples and avocados roll, and fish tip over. In the push runs no apple, avocado or fish push was completed, and three different pushes left a lemon or an avocado 1.7 to 2.4 m away, almost certainly off the counter. Nothing was tuned for this.
 - **Rooms you measured.** Lifting and placing in measured rooms were merged from issue 34. A task sequence in two measured rooms has not been shown yet.
 
 ## Commands
@@ -86,6 +108,7 @@ python scripts/benchmark-task-sequence.py --requests
 python scripts/benchmark-task-sequence.py --set places --names given --first 66000000 --count 36 --out places.jsonl
 python scripts/benchmark-task-sequence.py --set pairs --names camera --first 66000000 --count 24 --out pairs.jsonl
 python scripts/benchmark-task-sequence.py --set pushes --names given --first 66400000 --count 24 --out pushes.jsonl
+python scripts/benchmark-task-sequence.py --set pushes-2 --names given --built-in --first 66410000 --count 96 --out pushes-new.jsonl
 python scripts/stress-task-sequence.py --names given --seeds 66100001 66100002 --out stress.jsonl
 python scripts/demonstrate-task-sequence.py --names camera --first 66200000 --out demo.jsonl
 python -m pytest -q tests/test_task_plan.py tests/test_task_hiding.py tests/test_task_sequence.py tests/test_task_world.py tests/test_task_service.py
