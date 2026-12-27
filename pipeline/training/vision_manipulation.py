@@ -352,7 +352,7 @@ def revalidate(skill, *, starts=3, check=None, control_counter=None, first=907, 
             result = dict(success=False,failure_code="cancelled",reason="Discovery cancelled.",commanded_control_steps=0)
         cases.append(_case(result,pose_seed))
         unsafe = hazard(result.get("evidence"),result["commanded_control_steps"])
-        if unsafe is not None or result["failure_code"] in CAMERA_FAULTS|carry_monitor.LOST:
+        if unsafe is not None or result["failure_code"] in CAMERA_FAULTS|carry_monitor.LOST|{"release_uncertain"}:
             break
     passed = sum(c["success"] for c in cases)
     return dict(passed=passed,total=len(cases),as_is=passed,replanned=0,unsafe=unsafe,cases=cases)

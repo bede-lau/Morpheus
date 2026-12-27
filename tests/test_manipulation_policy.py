@@ -410,6 +410,15 @@ class TaskTests(unittest.TestCase):
             with self.assertRaises((UnsupportedRequest,ValueError)):
                 V.parse(text)
 
+    def test_a_snag_ends_revalidation_even_without_recorded_damage(self):
+        result = dict(success=False,failure_code="release_uncertain",commanded_control_steps=50,
+                      evidence=dict(distractor_contact=False,distractor_max_motion_m=0.))
+        with mock.patch.object(V,"run",return_value=result) as run:
+            held = V.revalidate(dict(task="Pick up the cup"),starts=3)
+        run.assert_called_once()
+        self.assertEqual((held["passed"],held["total"],held["unsafe"]),(0,1,None))
+        self.assertEqual(held["cases"][0]["failure_code"],"release_uncertain")
+
     def test_only_fully_verified_skills_are_saved(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/V.LIBRARY_NAME
