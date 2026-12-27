@@ -112,7 +112,7 @@ export default function RobotLibrary(){
     return ()=>cancelAnimationFrame(raf);
   },[playing,model]);
   const size=meta?.bounds.max.map((v,i)=>Math.round(1000*(v-meta.bounds.min[i])));
-  const teach=model.id==='so101'?{label:HOSTED?'Train pick and place on your computer':'Train pick and place',href:'/?view=train&robot=so101'}
+  const teach=model.id==='so101'?{label:HOSTED?'Train pick and place in your browser':'Train pick and place',href:'/?view=train&robot=so101'}
     :model.task==='g1'?{label:HOSTED?'Teach it on your computer':'Teach this robot',href:'/?view=discover'}:model.task?{label:HOSTED?'Teach it on your computer':'Teach this robot',href:'/?view=train&room=kitchen&robot='+model.task}:undefined;
   const list=useRef<HTMLDivElement>(null);
   useEffect(()=>{list.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});},[]);

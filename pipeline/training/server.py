@@ -26,8 +26,6 @@ from .physics import ROOT, PROPS, OBJECTS, World, DT
 from .plan import CAPABILITIES, EXAMPLES, MAX_REQUEST, verify_request
 from .trial import Trial, evaluate
 from . import compute, so101, so101_ppo
-from .discovery_service import DiscoveryJobs, register_discovery, run_busy
-from .room_service import RoomStore, register_rooms
 
 RUNS = ROOT / ".morpheus/training"
 PREFIX = "/api/training"
@@ -566,15 +564,19 @@ async def local_only(request, handler):
         return web.json_response({"error":str(exc)}, status=400)
 
 
-def app():
+def app(*, arm_only=False):
     service = web.Application(middlewares=[local_only], client_max_size=512*1024)
     creation = asyncio.Lock()
     previews = asyncio.Semaphore(2)
     jobs, tasks = {}, set()
-    discovery = DiscoveryJobs(ROOT / "output" / "skill-discovery",RoomStore(Path(os.getenv("MORPHEUS_ROOMS",ROOT / "output" / "rooms"))))
+    discovery = None
+    if not arm_only:
+        from .discovery_service import DiscoveryJobs, register_discovery, run_busy
+        from .room_service import RoomStore, register_rooms
+        discovery = DiscoveryJobs(ROOT / "output" / "skill-discovery",RoomStore(Path(os.getenv("MORPHEUS_ROOMS",ROOT / "output" / "rooms"))))
 
     def busy():
-        return run_busy(jobs,discovery)
+        return run_busy(jobs,discovery) if discovery else any(job.active for job in jobs.values())
 
     def launch(job, operation):
         job.active = True
@@ -592,13 +594,14 @@ def app():
         task.add_done_callback(tasks.discard)
 
     async def shutdown(_):
-        if discovery.active:
+        if discovery and discovery.active:
             discovery.cancel.set()
         for job in jobs.values():
             if job.active:
                 job.cancel.set()
         await asyncio.gather(*list(tasks),return_exceptions=True)
-        await discovery.shutdown()
+        if discovery:
+            await discovery.shutdown()
 
     service.on_shutdown.append(shutdown)
 
@@ -615,6 +618,8 @@ def app():
         room = data.get("room","lab")
         if room not in ("lab","kitchen","custom") or (room!="custom" and "environment" in data):
             raise ValueError("Choose an imported room, the demo kitchen or the practice area.")
+        if arm_only and robot!="so101":
+            raise web.HTTPForbidden()
         if robot=="so101" and room!="lab":
             raise ValueError("Choose the SO-101 tabletop for this task.")
         async with creation:
@@ -698,7 +703,8 @@ def app():
         return web.json_response(dict(task=embodiment.TASK, catalogRevision=embodiment.CATALOG["revision"],
                                       mujoco=mujoco.__version__, models=[row]))
 
-    service.router.add_post(PREFIX+"/axis", axis_train)
+    if not arm_only:
+        service.router.add_post(PREFIX+"/axis", axis_train)
 
     async def compute_info(req):
         return web.json_response(await asyncio.to_thread(compute.choices),
@@ -717,10 +723,11 @@ def app():
     service.router.add_get(PREFIX+"/compute",compute_info)
     service.router.add_get(PREFIX+"/{id}/policy",download_policy)
 
-    register_rooms(service,PREFIX,discovery.rooms)
-    register_discovery(service,PREFIX,discovery,creation,busy)
-    service.router.add_post(PREFIX+"/environment",preview_environment)
-    service.router.add_get(PREFIX+"/kitchen/{robot}",kitchen)
+    if discovery:
+        register_rooms(service,PREFIX,discovery.rooms)
+        register_discovery(service,PREFIX,discovery,creation,busy)
+        service.router.add_post(PREFIX+"/environment",preview_environment)
+        service.router.add_get(PREFIX+"/kitchen/{robot}",kitchen)
     service.router.add_post(PREFIX, create)
     service.router.add_get(PREFIX+"/asset/{name}", asset)
     service.router.add_get(PREFIX+"/{id}", read)

@@ -1,3 +1,5 @@
+import {HOSTED} from './hosted';
+import {BrowserRun,pairing} from './web-arm/session';
 import {ReuiSelect} from './reui-dropdown';
 import {useEffect, useRef, useState} from 'react';
 import {unzlibSync} from 'fflate';
@@ -17,11 +19,11 @@ type Setup={device:string;sensor:string;gpu?:string};
 type Choices={cuda:boolean;modal:boolean;image:string;gpus:string[];workers:string[]};
 const local:Choices={cuda:false,modal:false,image:'default',gpus:[],workers:[]};
 function hardware(setup:Setup){
-  return setup.device==='cpu'?'Local CPU':setup.device==='cuda'?'Local CUDA':
+  return setup.device==='browser'?'Browser CPU':setup.device==='cpu'?'Local CPU':setup.device==='cuda'?'Local CUDA':
     setup.device==='modal'?'Modal · '+setup.gpu:setup.device.replace('worker:','');
 }
 type Point={update:number;episodes:number;placed:number;lifted:number;trials:number;reward:number|null;solverLimitedWorlds?:number};
-type Job={
+export type Job={
   id:string;request:string;robot:string;active:boolean;status:string;qualified:boolean;archived?:boolean;
   liveId:string|null;frame:(Trial & {state:number[]})|null;results:Trial[];
   logs:{message:string}[];version:string;
@@ -31,9 +33,19 @@ const titles:Record<string,string>={checking:'Preparing the arm',training:'Train
   ready:'Training complete',starting:'Starting trial',running:'Live trial',passed:'Cube placed',failed:'Trial failed',
   cancelled:'Cancelled',cancelling:'Cancelling',refine:'Revise your task',interrupted:'Run interrupted'};
 
+// Only loopback addresses are accepted. Remove the capability from history immediately.
+const pair=HOSTED?pairing(location.hash):undefined;
+if(pair)history.replaceState(null,'',location.pathname+location.search);
+function transport(path:string,options:RequestInit={}){
+  if(!HOSTED)return fetch('/api/training/so101'+path,options);
+  if(!pair)throw Error('Start Morpheus Connect to use this device.');
+  const headers=new Headers(options.headers);
+  headers.set('Authorization','Bearer '+pair.token);
+  return fetch(pair.endpoint+path,{...options,headers,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
+}
 const serviceDown='SO-101 run unavailable. Check the local training service.';
 async function request(id:string,body?:object,token?:string|null):Promise<Job>{
-  const res=await fetch('/api/training/so101'+(id?'/'+id:''),{
+  const res=await transport(id?'/'+id:'',{
     method:body?'POST':'GET',cache:'no-store',body:body?JSON.stringify(body):undefined,
     headers:{'Content-Type':'application/json',...(token?{'X-Morpheus-Run':token}:{})}
   });
@@ -78,9 +90,13 @@ function Scores({points,total}:{points:Point[];total:number}){
 }
 
 export default function ArmTraining(){
-  const [task,setTask]=useState(example);
+  const [task,setTask]=useState(new URLSearchParams(location.search).get('task')||example);
   const [choices,setChoices]=useState<Choices>(local);
-  const [device,setDevice]=useState('cpu');
+  const [device,setDevice]=useState(pair?.device??(HOSTED?'browser':'cpu'));
+  const [paired,setPaired]=useState(false);
+  const needsConnect=HOSTED&&device!=='browser'&&(!paired||(device==='modal'&&!choices.modal)||(device==='cuda'&&!choices.cuda));
+  const commandLine=(navigator.platform.startsWith('Win')?'py':'python3')+' morpheus-connect.py --'+device+
+    (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(location.origin)||location.origin==='https://morpheus-production-0cbad816.up.railway.app'?' --origin '+location.origin:'');
   const [gpu,setGpu]=useState('L4');
   const [sensor,setSensor]=useState('state');
   const [initial,setInitial]=useState<{name:string;policy:unknown}>();
@@ -88,10 +104,11 @@ export default function ArmTraining(){
   const remote=device==='modal'||device.startsWith('worker:');
   const setup={device,sensor,...(device==='modal'?{gpu}:{}),...(remote?{consent}:{})};
   useEffect(()=>{
-    fetch('/api/training/so101/compute',{cache:'no-store'}).then(async res=>{
-      if(res.ok)setChoices(await res.json());
+    if(HOSTED&&!pair)return;
+    transport('/compute',{cache:'no-store'}).then(async res=>{
+      if(res.ok){setChoices(await res.json());setPaired(true);}
       else throw new Error();
-    }).catch(()=>setError('Local worker unavailable. Run python3 scripts/train.py from the repository.'));
+    }).catch(()=>setError(HOSTED?'Connection failed. Allow local network access and reopen the helper, or choose Browser CPU.':'Local worker unavailable. Run python3 scripts/train.py from the repository.'));
   },[]);
   async function importPolicy(file:File){
     setBusy(true);setError('');setInitial(undefined);setConsent(false);
@@ -99,11 +116,14 @@ export default function ArmTraining(){
       if(file.size>256*1024)throw new Error();
       const policy=JSON.parse(await file.text());
       if(policy?.format!=='morpheus.so101.ppo.v1'||!['state','camera'].includes(policy.sensor)||!policy.weights)throw new Error();
+      if(device==='browser'&&policy.sensor==='camera')setDevice('cpu');
       setSensor(policy.sensor);setInitial({name:file.name,policy});
     }catch{setError('Choose a compatible SO-101 PPO JSON policy under 256 KB.');}
     finally{setBusy(false);}
   }
   const [job,setJob]=useState<Job|null>(null);
+  const [browser]=useState(()=>new BrowserRun(setJob));
+  useEffect(()=>()=>browser.dispose(),[browser]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [before,setBefore]=useState(false);
@@ -119,7 +139,7 @@ export default function ArmTraining(){
   const canTest=job?.qualified&&!active&&!job.archived;
   const score=job?.results.filter(r=>r.placed).length??0;
   const clip=before?arm?.initial:arm?.preview;
-  const canSubmit=!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent);
+  const canSubmit=!needsConnect&&!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent);
   const runSetup=arm?.setup??setup;
   const label=hardware(runSetup);
   const [shown,setShown]=useState<Clip>();
@@ -138,7 +158,7 @@ export default function ArmTraining(){
   useEffect(()=>{
     try{scene.current=armScene(host.current!,setError);}catch{setError('Enable WebGL 2 to see the simulation.');}
     const saved=new URLSearchParams(location.search).get('run');
-    if(saved&&/^[0-9a-f]{24}$/.test(saved)){
+    if(!HOSTED&&saved&&/^[0-9a-f]{24}$/.test(saved)){
       setBusy(true);
       request(saved).then(j=>{setJob(j);setTask(j.request);
         if(j.arm.setup){setSensor(j.arm.setup.sensor);setDevice(j.arm.setup.device);setGpu(j.arm.setup.gpu??'L4');}}).catch(e=>setError(e.message)).finally(()=>setBusy(false));
@@ -146,14 +166,23 @@ export default function ArmTraining(){
     return ()=>scene.current?.dispose();
   },[]);
   useEffect(()=>{
-    if(!active||!id||busy)return;
-    let closed=false,timer=0;
+    if(!active||!id||id==='browser'||busy)return;
+    let closed=false,timer=0,failures=0;
     async function poll(){
       try{
         const j=await request(id!,undefined,job?.liveId);
-        if(!closed){setJob(j);setError(e=>e.startsWith('Reconnecting')?'':e);}
-      }catch{if(!closed)setError('Reconnecting to the local training service…');}
-      if(!closed)timer=window.setTimeout(poll,live?30:220);
+        if(!closed){failures=0;setJob(j);setError(e=>e.startsWith('Reconnecting')?'':e);}
+      }catch{
+        if(closed)return;
+        if(HOSTED&&++failures>=6){
+          setPaired(false);
+          setJob(null);
+          setError('Connection lost. A remote job may still be running. Check your provider before restarting the helper.');
+          return;
+        }
+        setError('Reconnecting to the local training service…');
+      }
+      if(!closed)timer=window.setTimeout(poll,failures?1500:live?30:220);
     }
     void poll();
     return ()=>{closed=true;clearTimeout(timer);};
@@ -199,13 +228,36 @@ export default function ArmTraining(){
   async function send(command?:'start'|'cancel'){
     setBusy(true);setError('');setBefore(false);restart(0);
     try{
+      if(command?id==='browser':device==='browser'){
+        if(command==='cancel'){
+          browser.dispose();
+          setJob(j=>j&&({...j,status:'cancelled',active:false,qualified:false,logs:[{message:'Stopped in this tab.'}]}));
+        }else if(command==='start')browser.trial();
+        else browser.start(task,initial?.policy);
+        history.replaceState(null,'',url);
+        return;
+      }
+      if(!command)browser.dispose();
       const j=command?await request(id!,{text:command,liveId:job?.liveId}):await request('',{task,robot:'so101',room:'lab',setup,initial:initial?.policy});
       if(!command)setConsent(false);
-      setJob(j);history.replaceState(null,'',url+'&run='+j.id);
+      setJob(j);history.replaceState(null,'',HOSTED?url:url+'&run='+j.id);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
-  function edit(value:string){setTask(value);setJob(null);setBefore(false);setError('');history.replaceState(null,'',url);}
+  async function download(){
+    try{
+      let file:Blob;
+      if(id==='browser')file=new Blob([JSON.stringify(browser.policy)],{type:'application/json'});
+      else{
+        const response=await transport('/'+id+'/policy');
+        if(!response.ok)throw Error('Policy unavailable.');
+        file=await response.blob();
+      }
+      const a=document.createElement('a');a.href=URL.createObjectURL(file);
+      a.download='so101-'+id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    }catch{setError('Could not download the policy. Check the worker connection.');}
+  }
+  function edit(value:string){setConsent(false);browser.dispose();setTask(value);setJob(null);setBefore(false);setError('');history.replaceState(null,'',url);}
   return <Shell section="teach" page="so101" title="Train SO-101" className="train arm-training">
     <div className="studio">
       <section className="panel train-controls" aria-label="Task and result">
@@ -221,8 +273,8 @@ export default function ArmTraining(){
               <p>{point.episodes.toLocaleString()} / {(arm.batch*arm.updates).toLocaleString()} episodes · Update {point.update} / {arm.updates}</p>
               <progress max={arm.updates} value={point.update} aria-label="Training progress"/>
               {job.results.length>0&&<p className="arm-verdict"><strong>{score} / {job.results.length} held-out placements</strong><br/><small>Selected update {arm.best} · Eight practice starts guided selection.</small></p>}
-              {!active&&arm.policyAvailable&&arm.best!==undefined&&<a className="arm-download" href={'/api/training/so101/'+id+'/policy'} download>
-                <Download size={15}/>Download PPO weights</a>}
+              {!active&&arm.policyAvailable&&arm.best!==undefined&&<button type="button" className="arm-download" onClick={()=>void download()}>
+                <Download size={15}/>Download PPO weights</button>}
               {point.solverLimitedWorlds!==undefined&&point.update>0&&<p className="hint">Solver iteration limit reached in {point.solverLimitedWorlds} of {arm.batch} worlds in the last batch. Placements are checked locally.</p>}
               <Scores points={arm.history} total={arm.updates}/>
               <p className="hint">{point.lifted} / {point.trials} lifted · Mean training reward {point.reward?.toFixed(2)??'—'}</p>
@@ -243,21 +295,31 @@ export default function ArmTraining(){
             {!active&&<>
               <div className="arm-setup">
                 <div className="field"><label htmlFor="device">Compute</label>
-                  <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);}}>
-                    <option value="cpu">Local CPU · Free</option>
-                    <option value="cuda" disabled={!choices.cuda}>Local NVIDIA GPU</option>
-                    <option value="modal" disabled={!choices.modal}>Modal cloud</option>
+                  <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);setError('');
+                    if(e.target.value==='browser'){setSensor('state');if(sensor==='camera')setInitial(undefined);}}}>
+                    {HOSTED&&<option value="browser">Browser CPU</option>}
+                    <option value="cpu">{HOSTED?'Native CPU':'Local CPU · Free'}</option>
+                    <option value="cuda" disabled={!HOSTED&&!choices.cuda}>Local NVIDIA GPU</option>
+                    <option value="modal" disabled={!HOSTED&&!choices.modal}>Modal cloud</option>
                     {choices.workers.map(name=><option key={name} value={'worker:'+name}>{name}</option>)}
                   </ReuiSelect>
                 </div>
                 <div className="field"><label htmlFor="sensor">Observation</label>
-                  <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);setConsent(false);}}>
+                  <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);if(device==='browser'&&e.target.value==='camera')setDevice('cpu');setConsent(false);}}>
                     <option value="state">Simulator state</option><option value="camera">RGB-D camera</option>
                   </ReuiSelect>
                 </div>
               </div>
+              {device==='browser'&&<p className="hint">Free · Runs in this tab with MuJoCo WebAssembly. Keep the tab open and save your weights before leaving. RGB-D uses the native helper.</p>}
+              {needsConnect&&<section className="connect-guide">
+                <h3>Connect {device==='modal'?'your Modal account':device==='cuda'?'an NVIDIA GPU':'the native trainer'}</h3>
+                <p>Download the helper. In your downloads folder, run this with Python 3.10 or newer.</p>
+                <code>{commandLine}</code>
+                <p>First use installs PyTorch and MuJoCo. {device==='modal'?'Sign in to Modal when prompted. Charges start only when you confirm a job.':device==='cuda'?'Requires an NVIDIA driver with CUDA support.':''} Keep the terminal open. Continue in the new paired tab and allow local network access.</p>
+              </section>}
+              {HOSTED&&paired&&!needsConnect&&device!=='browser'&&<small role="status">Morpheus Connect · Connected</small>}
               {sensor==='camera'&&<p className="hint">Simulated depth and color markers with randomized lighting, grip friction and sensor noise.</p>}
-              {device==='modal'&&<>
+              {device==='modal'&&!needsConnect&&<>
                 <label htmlFor="gpu">Modal GPU · {choices.image} image</label>
                 <ReuiSelect id="gpu" aria-label="Modal GPU" value={gpu} disabled={busy} onChange={e=>{setGpu(e.target.value);setConsent(false);}}>
                   {choices.gpus.map(name=><option key={name}>{name}</option>)}
@@ -270,23 +332,24 @@ export default function ArmTraining(){
                     <input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{
                       const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPolicy(file);
                     }}/></label>}
-                <details><summary>Compute setup</summary><p>
+                {!HOSTED&&<details><summary>Compute setup</summary><p>
                   Run <code>python3 scripts/train.py</code> with <code>--cuda</code> for a local NVIDIA GPU or
                   {' '}<code>--modal</code> after signing in to Modal. Register other workers with <code>MORPHEUS_WORKERS</code>.
-                  {' '}Import matching SO-101 PPO JSON weights to continue training.</p></details>
+                  {' '}Import matching SO-101 PPO JSON weights to continue training.</p></details>}
               </div>
-              {remote&&<label className="arm-consent">
+              {remote&&!needsConnect&&<label className="arm-consent">
                 <input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
                 Send this task{initial?' and imported weights':''} to {hardware(setup)}. Usage charges may apply. Up to 15 minutes of training plus startup.
               </label>}
             </>}
           </form>
-          <p className="hint">Native verification · MuJoCo {job?.version} · PPO learns where to reach, how far to close the jaws and where to release. The lift sequence is fixed.
+          <p className="hint">{runSetup.device==='browser'?'Browser verification':'Native verification'} · MuJoCo {job?.version??'4.1.0'} · PPO learns where to reach, how far to close the jaws and where to release. The lift sequence is fixed.
             {['localhost','127.0.0.1'].includes(location.hostname)&&<> <a href="http://127.0.0.1:8791/" target="_blank" rel="noreferrer">Use a desk scan in Capture</a></>}</p>
         </div>
         <div className="panel-foot">
           {!active&&!canTest&&!busy&&!task.trim()&&<p className="hint">Type a task to start.</p>}
-          {!active&&!canTest&&<button type="submit" form="arm-form" className="primary wide" disabled={!canSubmit}>Train and watch</button>}
+          {!active&&needsConnect&&<a className="btn primary wide" download="morpheus-connect.py" href="/morpheus-connect.py"><Download size={16}/>Download Morpheus Connect</a>}
+          {!active&&!canTest&&!needsConnect&&<button type="submit" form="arm-form" className="primary wide" disabled={!canSubmit}>Train and watch</button>}
           {active&&<button className="wide" disabled={busy||status==='cancelling'} onClick={()=>void send('cancel')}><Square size={12} aria-hidden="true"/>Cancel</button>}
           {canTest&&<div className="row"><button className="primary grow" disabled={busy} onClick={()=>void send('start')}><Play size={15} aria-hidden="true"/>Try a fresh start</button>
             <button disabled={!canSubmit} onClick={()=>void send()}>Retrain</button></div>}
@@ -309,7 +372,7 @@ export default function ArmTraining(){
               <button aria-pressed={!before&&!showTrial} onClick={()=>{setBefore(false);restart(v=>v+1);}}>{arm?.best!==undefined?'Selected policy':'Latest policy'}</button>
             </div>}
             <div className="float view-bottom"><span>{view.stage?'Cube lift · '+Math.max(0,view.height*100).toFixed(1)+' cm':'Drag to orbit · Scroll to zoom'}</span>
-              <span> · {live?'Live physics':seen&&!showTrial?'RGB-D · '+seen.pickupPixels+' target pixels':active&&hasClip?'Practice replay · 2×':hasClip&&!showTrial?'Practice replay · 1×':'MuJoCo'}</span></div>
+              <span> · {live?(id==='browser'?'Fresh trial replay':'Live physics'):seen&&!showTrial?'RGB-D · '+seen.pickupPixels+' target pixels':active&&hasClip?'Practice replay · 2×':hasClip&&!showTrial?'Practice replay · 1×':'MuJoCo'}</span></div>
           </div>
         </div>
       </section>

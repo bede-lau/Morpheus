@@ -67,7 +67,7 @@ if (view === 'robots') {
 } else if (view === 'discover') {
   gated('discover',()=>import('./discovery-view'));
 } else if (view === 'train' && new URLSearchParams(location.search).get('robot')==='so101') {
-  gated('so101',()=>import('./so101-training'));
+  void import('./so101-training').then(({default:Arm})=>createRoot(root()).render(<Arm/>));
 } else if (view === 'train') {
   gated('train',()=>import('./training'));
 } else if (view === 'objects') {
