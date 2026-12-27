@@ -746,10 +746,11 @@ def test_same_seed_lifts_distinct_requested_objects(skill,real_model):
     assert held["passed"]==held["total"], held
 
 
-def test_a_ring_that_looks_more_like_a_wheel_is_refused_with_that_reason(real_model,no_motion):
+def test_a_ring_that_does_not_look_like_tape_is_refused_with_a_reason(real_model,no_motion):
     """A known loss of the calibrated selector: the notched tape roll in the default pantry scene."""
     result = semantic_lift.discover("Pick up the tape roll",layout="pantry",recognition_only=True)
-    assert result["recognition"]["status"]=="absent" and '"wheel"' in result["reason"]
+    assert result["recognition"]["status"]=="absent" and result["recognition"]["looks"]=="closer"
+    assert "not recognisable" in result["reason"] and not result["segments"] and not result["frames"]
 
 
 def test_real_cup_beside_a_plain_lemon_is_recognized(real_model,no_motion):
