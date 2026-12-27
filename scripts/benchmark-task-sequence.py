@@ -4,10 +4,13 @@
     python scripts/benchmark-task-sequence.py --set pairs --names given --first 66000000 --count 24 --out pairs.jsonl
 
 ``--names given`` tells the robot which visible surface each name means, to measure the steps without recognition.
-It exists only here. ``--names camera`` is the real thing. Refused requests stay in every count.
+It exists only here. ``--names camera`` is the real thing. ``--names shown`` is the camera too, after a person pointed at each
+object once in another scene. The evaluator plays that person. Always report it apart from recognition by name.
+ Refused requests stay in every count.
 """
 import argparse
 from collections import Counter
+import functools
 from concurrent.futures import ProcessPoolExecutor
 import json
 import math
@@ -43,6 +46,26 @@ def jobs(which, first, count):
     return rows
 
 
+SHOWN = 66900000
+
+
+@functools.lru_cache(None)
+def point_out(kind, session):
+    """One picture of the object from a scene of its own, where the evaluator points at it as a person would."""
+    from pipeline.training import semantic_model, semantic_perception, semantic_ranking
+    for seed in range(SHOWN+100*session,SHOWN+100*session+40):
+        rng = np.random.default_rng(seed)
+        others = [str(k) for k in rng.choice([k for k in (*KINDS,"book") if k!=kind],2,replace=False)]
+        view = dict(seed=seed,station=("kitchen","workshop")[seed%2],layout="tabletop",wide=bool(seed//2%2),duplicate=None,
+                    categories=[scenes.asset(k) for k in rng.permutation([kind,*others])])
+        rgb,depth,shown,camera,truth = scenes.frame(view)
+        for c in semantic_perception.discover_candidates(rgb,depth,camera):
+            i = scenes.owner(c,shown,camera)
+            if i>=0 and view["categories"][i]==scenes.asset(kind) and len(c.grasp_cloud[0])>=100:
+                return [semantic_ranking.example(c,rgb,depth,camera,semantic_model.load())]
+    raise RuntimeError("No clear view of the "+kind)
+
+
 def build(job, **options):
     from pipeline.training import semantic_scene
     from pipeline.training.kitchen_manipulation_physics import BASE
@@ -65,6 +88,12 @@ def build(job, **options):
             from PIL import Image
             v = np.asarray(Image.fromarray(crop).resize((16,16)),dtype=float).ravel()-128.
             return (v/max(np.linalg.norm(v),1e-9)).tolist()
+    if job["names"]=="shown":
+        memory = {k:dict(v) for k,v in (options.pop("memory",None) or {}).items()}
+        for kind in (*KINDS,"book"):
+            if kind in job["text"]:
+                memory.setdefault(kind,{}).setdefault("shown",point_out(kind,job["seed"]%6))
+        options["memory"] = memory
     return (Given if job["names"]=="given" else SimulatedWorld)(items,station=job["station"],**options)
 
 
@@ -85,7 +114,7 @@ def run(job):
     stop = final["stop"] or {}
     return dict(job,status=final["status"],code=stop.get("code"),reason=stop.get("reason"),failed_step=stop.get("step"),
                 steps=[{k:s[k] for k in ("state","tries","failures","commands")} for s in final["steps"]],
-                commands=final["commands"],replans=final["replans"],attempts=world.attempts,truth=truth,
+                commands=final["commands"],replans=final["replans"],attempts=world.attempts,truth=truth,recognized=world.recognized,
                 wrong_move=any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in world.attempts),
                 false_done=final["status"]=="done" and not all(truth),
                 seconds=round(time.time()-start,1),simulated_s=round(float(world.data.time),1))
@@ -126,7 +155,7 @@ def score_requests():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--set",choices=("pairs","places"),default="pairs")
-    parser.add_argument("--names",choices=("given","camera"),default="camera")
+    parser.add_argument("--names",choices=("given","camera","shown"),default="camera")
     parser.add_argument("--first",type=int,default=66000000)
     parser.add_argument("--count",type=int,default=24)
     parser.add_argument("--workers",type=int,default=1)

@@ -69,6 +69,18 @@ class _Chosen(SemanticTracker):
         self.estimates[LABEL] = pick.estimate
 
 
+class _Located(SemanticTracker):
+    """All the usual checks on one name, with the choice already made for every name together."""
+    located = None
+
+    def _select_calibrated(self, candidates, rgb, depth, camera):
+        selected,evidence = self.located
+        if selected is None:
+            raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
+        # The caller compares its own list of the same picture, so give it its own entry back.
+        return next(c for c in candidates if c.estimate.pos_base==selected.estimate.pos_base),evidence
+
+
 class _Blank:
     """A tracker for driving the empty hand home: nothing to follow, but every frame is still checked."""
     labels = (LABEL,)
@@ -89,7 +101,9 @@ class SimulatedWorld:
         self.room = room or (measured.room if measured else dict(id=station,revision="built-in-1"))
         self.frames,self.recording,self.backdrops = [],record,[]       # for a replay, and where the pictures came from
         self.hook,self.disturb,self.stop_check,self.progress = hook,disturb,check,progress
-        self.memory = memory or {}          # from a saved task: name -> grasp and picture
+        self.memory = memory or {}          # name -> grasp and picture from a saved task, and pictures that a person pointed out
+        self.pending,self.located = [],{}   # names to find in this look, and what was found for them together
+        self.recognized = {}                # name -> how it was first told apart: by name, or by a picture that a person pointed out
         self.pose = None if self.info.camera is None else mount(*self.info.camera)
         self.bench = _Bench([dict(type="lift")],dict(semantic_objects=items,object={},hinge={},station=station),wrist_yaw=True)
         self.data,_ = self.bench.reset()
@@ -201,16 +215,25 @@ class SimulatedWorld:
         return semantic_model.load().embed([crop])[0].tolist()
 
     def _name(self, name, frame, found):
-        """Match a name to one visible object. The calibrated selector of issue 29 decides, or refuses."""
+        """Match a name to one visible object. The calibrated selector of issue 29 decides for all names at once, or refuses."""
         model = semantic_model.load()
         supports = lambda views,query,bare: semantic_lift._supports_description(
             views,query,bare,model=model,confirmer=semantic_owl.load())
-        tracker = SemanticTracker(self.camera,name,model.score,{},None,model.embed,
+        if name not in self.located:
+            shown = {n:m["shown"] for n,m in self.memory.items() if m.get("shown")}
+            self.located = semantic_ranking.locate(found,[*self.pending,name],frame.rgb,frame.depth,self.camera,model,examples=shown)
+        tracker = _Located(self.camera,name,model.score,{},None,model.embed,
                                   (self.memory.get(name) or {}).get("view"),supports)
+        tracker.located = self.located[name]
         tracker.recognize(frame.rgb,frame.depth,frame.t,self.camera)
         if tracker.error is not None:
             status = tracker.error.evidence.get("status","absent")
             return None,status if status in REASONS else "absent",str(tracker.error)
+        points = tracker.grasp_cloud[0]
+        for other,(own,_) in self.mine.items():
+            if other!=name and other not in self.pending and np.mean(_close_to(points,own,.006))>.5:
+                return None,"same_object",f'What looks like the "{name}" is the "{other}".'
+        self.recognized.setdefault(name,self.located[name][1].get("branch"))
         return tracker.grasp_cloud,"seen",None
 
     def observe(self, names, known):
@@ -218,8 +241,10 @@ class SimulatedWorld:
         found = discover_candidates(frame.rgb,frame.depth,self.camera)
         image = places.point_image(frame.depth,self.camera)[frame.depth>0]
         objects = {}
+        again = {name:self._again(name,known.get(name),frame,found,image) for name in names}
+        self.pending,self.located = [n for n in names if again[n] is None],{}
         for name in names:
-            cloud = self._again(name,known.get(name),frame,found,image)
+            cloud = again[name]
             status,reason = "seen",None
             if cloud is None:
                 cloud,status,reason = self._name(name,frame,found)
@@ -294,6 +319,8 @@ class SimulatedWorld:
                 whole = None                    # it will have been moved by then
             if whole is not None and (not whole or len(whole[0].grasp_cloud[0])>1.6*len(points)):
                 return "no_grasp",f'The "{step.target}" touches or stands on something, so I cannot grasp it alone.'
+            if whole and whole[0].large:
+                return "no_grasp",f'The "{step.target}" is too large or too near for the robot to move.'
             target = make_target((points,support),tuple(np.median(points,axis=0)),frame.depth,self.camera,G1,home.tool)
             # Everything that was planned to move is drawn where it will be, not where it is.
             clutter = target.clutter
@@ -388,6 +415,9 @@ class SimulatedWorld:
         if not ok:
             return Outcome(False,"grader_disagrees","The arm finished, but the check in simulation did not confirm the move.",commands,evidence)
         self.learned[step.target] = dict(grasp=policy.memory(),view=seen.objects[step.target]["view"])
+        for name,kept in self.memory.items():       # a saved task has to know a pointed-out object again
+            if kept.get("shown"):
+                self.learned.setdefault(name,{})["shown"] = kept["shown"]
         if step.to is None:
             self.holding = step.id
             return Outcome(True,None,None,commands,evidence)
