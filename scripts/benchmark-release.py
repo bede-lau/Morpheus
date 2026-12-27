@@ -203,7 +203,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("part",choices=("compare","rooms","judge"))
     parser.add_argument("--seeds",choices=("final","rehearsal"),default="rehearsal")
-    parser.add_argument("--list",choices=("all","sure"),default="sure",help="which object list a rehearsal uses; the final one is in the split")
+    parser.add_argument("--list",choices=("all","sure"),help="which object list a rehearsal uses; without it the provisional one")
     parser.add_argument("--root",type=Path,default=HERE)
     parser.add_argument("--out",type=Path,help="JSON lines file; finished requests are kept on restart")
     parser.add_argument("--rows",type=Path,nargs=3,metavar=("OLD","RELEASE","ROOMS"))
@@ -212,7 +212,7 @@ def main():
     plan = split[args.seeds]
     if args.seeds=="final" and not (split["frozen"] and split["chosen"]):
         raise SystemExit("The final requests are not frozen yet.")
-    objects = split["lists"][split["chosen"] if args.seeds=="final" else args.list]
+    objects = split["lists"][split["chosen"] if args.seeds=="final" else args.list or split["provisional"]]
     read = lambda path:[json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     if args.part=="judge":
         old,release,measured = map(read,args.rows)

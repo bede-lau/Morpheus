@@ -2,6 +2,7 @@
  "note": "One check before the first release. DRAFT until frozen is true. The final seeds have never been drawn; the rehearsal seeds are for development.",
  "frozen": false,
  "chosen": null,
+ "provisional": "sure",
  "lists": {
   "all": [
    "cup",
