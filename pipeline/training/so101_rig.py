@@ -39,6 +39,7 @@ MOUNT = .10             # height of the block the arm stands on, above the work 
 REACH = (.14,.31)       # tool distance from the pan axis
 EASY = .20              # the distance at which every wrist angle has room
 PAN_REACH = 1.75        # rad to either side
+NEAR_BASE = .16         # a way that passes closer than this to the pan axis can stop at a joint limit
 FLOOR,CEILING = -MOUNT+.012,.075
 # Outward lean of the fingers (degrees) by distance from the pan axis: the least that lets the arm lift straight up from
 # the surface to the ceiling at every wrist angle. It depends on distance alone, so a straight lift never tilts what is held.
@@ -135,6 +136,7 @@ class So101Rig(Rig):
     mirrored = False
     depth = .044
     rise = .105
+    turns = tuple(math.radians(s*a) for a in (15,30,45,60,75,90) for s in (1,-1))
 
     def hand(self, tool, yaw):
         x,y = tool[0]-PAN_X,tool[1]
@@ -221,6 +223,23 @@ class So101Rig(Rig):
         radius = float(np.clip(math.hypot(x,y),*REACH))
         angle = float(np.clip(math.atan2(y,x),-PAN_REACH,PAN_REACH))
         return np.array((PAN_X+radius*math.cos(angle),radius*math.sin(angle),np.clip(tool[2],self.low[2],self.high[2])))
+
+    def route(self, start, goal):
+        """Straight, or around the arm's own base when the straight way passes too close to it."""
+        a,b = np.subtract(start[:2],(PAN_X,0.)),np.subtract(goal[:2],(PAN_X,0.))
+        way = b-a
+        part = float(np.clip(-(a@way)/max(way@way,1e-12),0.,1.))
+        if np.linalg.norm(a+part*way)>=min(NEAR_BASE,np.linalg.norm(a),np.linalg.norm(b))-1e-9:
+            return (tuple(goal[:2]),)
+        (r,p),(s,q) = ((float(np.linalg.norm(v)),math.atan2(v[1],v[0])) for v in (a,b))
+        steps = max(1,math.ceil(abs(q-p)/.15))
+        points = [(PAN_X+(r+(s-r)*i/steps)*math.cos(p+(q-p)*i/steps),(r+(s-r)*i/steps)*math.sin(p+(q-p)*i/steps))
+                  for i in range(1,steps)]
+        return (*points,tuple(goal[:2]))
+
+    def detour(self, start, goal):
+        """The fingers lean more further out, which tips what they carry."""
+        return .3*abs(lean(math.hypot(goal[0]-PAN_X,goal[1]))-lean(math.hypot(start[0]-PAN_X,start[1])))
 
     def aside(self, tool):
         angle = math.atan2(tool[1],tool[0]-PAN_X)

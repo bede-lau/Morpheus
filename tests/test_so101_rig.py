@@ -8,7 +8,8 @@ import mujoco as mj
 import numpy as np
 
 from pipeline.training import so101_bench as B, so101_rig as R
-from pipeline.training.policy_interface import Setpoint, limit
+from pipeline.training.grasp_policy import GraspPolicy
+from pipeline.training.policy_interface import Setpoint, Target, limit
 from pipeline.training.semantic_evaluator import LiftTelemetry
 from tests.rig_episode import variation
 
@@ -77,6 +78,32 @@ class Geometry(unittest.TestCase):
             self.assertLessEqual(miss,0.)
             self.assertTrue(R.within(joints))
 
+
+    def test_a_held_object_is_turned_when_the_wrist_cannot_keep_its_angle(self):
+        """Grasps from development scenes on an empty counter, so only the wrist can stand in the way."""
+        rig = R.SO101
+        side = np.linspace(-.02,.02,9)
+        x,y = (v.ravel() for v in np.meshgrid(np.arange(-.05,.42,.005),np.arange(-.33,.27,.005)))
+        counter = np.column_stack((x,y,np.full(len(x),-R.MOUNT)))
+        for place,plan,turns in (("back",(.221,.189,-.077,-3.491),True),("forward",(.179,.255,-.036,2.094),True),
+                                 ("forward",(.225,-.232,-.078,-1.885),False)):
+            plan = np.array(plan)
+            self.assertTrue(rig.reaches(plan[None])[0])
+            block = np.stack(np.meshgrid(plan[0]+side,plan[1]+side,np.linspace(-.09,-.05,5)),axis=-1).reshape(-1,3)
+            policy = GraspPolicy(None,place=place)
+            policy.rig,policy.plan,policy.clutter = rig,plan,np.empty((0,3))
+            policy.target = Target(block,-R.MOUNT,tuple(plan[:3]),policy.clutter,counter)
+            spot = policy._spot(counter)
+            self.assertIsNotNone(spot,plan)
+            self.assertTrue(rig.reaches(spot[None])[0])
+            self.assertAlmostEqual(rig.wind(spot),spot[3],places=6)
+            turn = spot[3]-plan[3]
+            self.assertEqual(abs(turn)>.2,turns)
+            self.assertLessEqual(abs(turn),math.pi/2+1e-9)
+            # The object goes where the policy will look for it, and the hand keeps its place on it.
+            arm = plan[:2]-np.median(block[:,:2],axis=0)
+            arm = np.array((math.cos(turn)*arm[0]-math.sin(turn)*arm[1],math.sin(turn)*arm[0]+math.cos(turn)*arm[1]))
+            np.testing.assert_allclose(spot[:2]-arm,policy.landing,atol=1e-9)
 
     def test_the_outline_follows_the_fingers_as_the_jaw_closes(self):
         """What the camera sees of the fingers counts as hand, and what lies between the pads does not."""

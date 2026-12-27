@@ -26,6 +26,7 @@ LANDS = .02             # share of the visible target under a finger that counts
 LOOSE = .7              # share of the target missing from where a firm hold would carry it
 NEIGHBOUR_GONE = .6     # share of a patch of the surroundings the camera now sees past
 SET_DOWN = .008
+TURN_STEP = .04         # rad per frame while something is held
 DIRECTIONS = {"left":(0.,1.),"right":(0.,-1.),"forward":(1.,0.),"back":(-1.,0.)}
 BACK = .032             # furthest that the back of any development object reached past its visible points
 PLACE_MIN,PLACE_GOOD,PLACE_MAX = .10,.12,.34
@@ -65,7 +66,7 @@ class GraspPolicy:
         self.unseen = 0
         self.still = 0
         self.plan = None
-        self.goal_spot = None
+        self.goal_spot = self.landing = self.way = None
         self.aside = False
         self.pending = None
         self.verdict = None
@@ -332,7 +333,14 @@ class GraspPolicy:
         """Carry slowly: the pads hold by friction alone."""
         delta = np.subtract((x,y,z),now.tool)
         delta *= min(1.,step/max(np.linalg.norm(delta),1e-9))
+        yaw = now.yaw+min(TURN_STEP,max(-TURN_STEP,yaw-now.yaw)) if abs(yaw-now.yaw)>TURN_STEP else yaw
         return self._to(*np.add(now.tool,delta),yaw,self.rig.jaw_max,phase)
+
+    def _via(self, now, points, near=.012):
+        """The next point of a way that is not yet passed."""
+        while len(points)>1 and np.linalg.norm(np.subtract(now.tool[:2],points[0]))<near:
+            points.pop(0)
+        return points[0]
 
     def _lift(self, seen, now):
         x,y,z,yaw = self.plan
@@ -407,6 +415,7 @@ class GraspPolicy:
         self.returning = self.goal_spot is None
         if self.returning:      # straight down again, the way it came up
             self.goal_spot = self.plan.copy()
+            self.landing = np.median(self.target.points[:,:2],axis=0)
         self._enter("lower" if self.returning else "carry")
         return None
 
@@ -450,13 +459,26 @@ class GraspPolicy:
     # Placing ------------------------------------------------------------------
     def _spot(self, surface):
         """Nearest visible patch of surface that fits the object and the open hand."""
-        points,(dx,dy) = self.target.points,DIRECTIONS[self.place]
+        points = self.target.points
         centroid = np.median(points[:,:2],axis=0)
         radius = np.quantile(np.linalg.norm(points[:,:2]-centroid,axis=1),.97)
         reach = radius+.022
         cell = .015
         seen = {tuple(c) for c in np.floor(surface[:,:2]/cell).astype(int)}
         offsets = [(i,j) for i in range(-6,7) for j in range(-6,7) if math.hypot(i,j)*cell<=reach]
+        for turn in (0.,*self.rig.turns):
+            best = self._spot_turned(turn,centroid,radius,seen,cell,offsets)
+            if best is not None:
+                self.landing = best[2]
+                return best[1]
+        return None
+
+    def _spot_turned(self, turn, centroid, radius, seen, cell, offsets):
+        dx,dy = DIRECTIONS[self.place]
+        c,s = math.cos(turn),math.sin(turn)
+        # The hand keeps its place on the object, so it moves around the object's middle as both turn.
+        arm = self.plan[:2]-centroid
+        arm = np.array((c*arm[0]-s*arm[1],s*arm[0]+c*arm[1])) if turn else arm
         best = None
         for step in np.arange(PLACE_MIN,PLACE_MAX,.015):
             for side in np.arange(-.12,.121,.02):
@@ -468,33 +490,43 @@ class GraspPolicy:
                 base = np.floor(spot/cell).astype(int)
                 if np.mean([(base[0]+i,base[1]+j) in seen for i,j in offsets])<.85:
                     continue
-                tool = np.array((*(self.plan[:2]+move),self.plan[2],self.plan[3]))
+                tool = np.array((*(centroid+arm+move if turn else self.plan[:2]+move),self.plan[2],self.plan[3]+turn))
+                if abs(self.rig.wind(tool)-tool[3])>1e-6:       # the wrist would have to pass its end stop on the way
+                    continue
                 if not self.rig.reaches(tool[None])[0]:
                     continue
                 if not grasp_model.clear(tool[None],self.target,self.rig,margin=BACK)[0]:
                     continue
                 cost = step+.6*abs(side)+4*max(0.,PLACE_GOOD-step)     # a little further is safer than just enough
+                cost += self.rig.detour(self.plan,tool)
                 if best is None or cost<best[0]:
-                    best = cost,tool
-        return None if best is None else best[1]
+                    best = cost,tool,spot
+        return best
 
     def _highest_on_the_way(self):
         """Top of the surroundings that the carried object or the hand passes over."""
-        start,way = self.plan[:2],self.goal_spot[:2]-self.plan[:2]
-        d = self.clutter[:,:2]-start
-        along = np.clip(d@way/max(way@way,1e-9),0.,1.)
-        near = np.linalg.norm(d-along[:,None]*way,axis=1)<.15
+        near = np.zeros(len(self.clutter),bool)
+        start = self.plan[:2]
+        for point in self.way:
+            way = np.asarray(point)-start
+            d = self.clutter[:,:2]-start
+            along = np.clip(d@way/max(way@way,1e-9),0.,1.)
+            near |= np.linalg.norm(d-along[:,None]*way,axis=1)<.15
+            start = np.asarray(point)
         return float(np.max(self.clutter[near,2],initial=self.target.support))
 
     def _carry(self, seen, now):
         x,y,_,yaw = self.goal_spot
+        if self.way is None:
+            self.way = list(self.rig.route(self.plan,self.goal_spot))
+            self.high_way = self._highest_on_the_way()
         # The object hangs below the hand and can sag, so it needs the room above whatever it passes.
         hang = self.plan[2]-self.target.support
-        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise,self._highest_on_the_way()+hang+.045)))
+        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise,self.high_way+hang+.045)))
         if now.tool[2]<height-.003 and np.linalg.norm(np.subtract(now.tool[:2],(x,y)))>.01:
             return self._gentle(now,now.tool[0],now.tool[1],height,yaw,"carry")
-        if not self._there(now,x,y,height):
-            return self._gentle(now,x,y,height,yaw,"carry",.014)
+        if not self._there(now,x,y,height,yaw):
+            return self._gentle(now,*self._via(now,self.way),height,yaw,"carry",.014)
         self._enter("lower")
         return self._lower(seen,now)
 
@@ -528,8 +560,7 @@ class GraspPolicy:
         return self._look("retreat")
 
     def _after_retreat(self, seen, now):
-        moved = self.goal_spot[:2]-self.plan[:2]
-        expected = np.median(self.target.points[:,:2],axis=0)+moved
+        expected = self.landing
         self.origin = expected
         if self.returning:
             return Stop("No clear space was visible on that side, so the object was lowered instead of moved.","no_space")
@@ -537,6 +568,7 @@ class GraspPolicy:
             return Done()
         if not self.aside:
             self.aside = True
+            self.way = None
             self._enter("step_aside")
             return self._step_aside(seen,now)
         return Stop("The camera did not find the object where it was placed.","placement_unverified")
@@ -544,9 +576,11 @@ class GraspPolicy:
     def _step_aside(self, seen, now):
         """The hand can hide what it just put down. Go back the way it came, open, then look once more."""
         x,y,_,yaw = self.plan
+        if self.way is None:
+            self.way = list(self.rig.route(self.goal_spot,self.plan))
         height = max(self.travel+.02,self.plan[2]+self.rig.rise)
         if not self._there(now,x,y,height):
-            goal = (x,y,height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
+            goal = (*self._via(now,self.way),height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
             delta = np.subtract(goal,now.tool)
             delta *= min(1.,.02/max(np.linalg.norm(delta),1e-9))
             return self._to(*np.add(now.tool,delta),yaw,0.,"retreat")
