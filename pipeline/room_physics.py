@@ -90,6 +90,14 @@ def share_grip(root):
                           solref=_text((model.geom_solref[a] + model.geom_solref[b]) / 2), solimp=_text((model.geom_solimp[a] + model.geom_solimp[b]) / 2))
 
 
+def least_rolling(root, metres):
+    """Raise the rolling friction of every shape to at least this. A higher value that the room lists stays; the saved room is not changed."""
+    for geom in root.iter("geom"):
+        values = [float(v) for v in geom.get("friction", "").split()]
+        if len(values) == 3 and values[2] < metres:
+            geom.set("friction", _text((*values[:2], metres)))
+
+
 def add_static(world, collider):
     ET.SubElement(world, "geom", name="env_" + collider["id"], type="box", pos=_text(collider["position"]), size=_text(v / 2 for v in collider["size"]),
                   quat=_text(collider["quaternion"]), friction=_text(collider.get("friction", [.8, .005, .0001])), rgba=".62 .64 .66 1")

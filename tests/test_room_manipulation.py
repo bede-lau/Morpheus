@@ -408,3 +408,20 @@ def test_every_contact_of_a_measured_object_can_stop_it_rolling():
     b = ManipulationBench(semantic_lift.goals("mug"), place.variation(), wrist_yaw=True)
     names = [b.model.geom(int(g)).name for g in (*b.model.pair_geom1, *b.model.pair_geom2)]
     assert any(n.startswith("prop_1_") for n in names) and set(b.model.pair_dim.tolist()) == {6}
+
+
+def test_measured_rooms_roll_no_easier_than_the_kitchen_and_the_saved_room_stays_as_it_is():
+    record = furnished()
+    next(s for s in record["statics"] if s["id"] == "counter")["friction"] = [.8, .005, .004]       # a higher value that the room lists is kept
+    before = json.dumps(record, sort_keys=True)
+    door, task = room_manipulation.named_door(record, "open the fridge door")
+    door_place = room_manipulation.door_place(record, door)
+    for place, goals in ((room_manipulation.workplace(record), semantic_lift.goals("mug")), (door_place, kitchen_manipulation.parse_task(task)[0])):
+        b = ManipulationBench(goals, place.variation())
+        geoms = {b.model.geom(g).name: b.model.geom_friction[g, 2] for g in range(b.model.ngeom)}
+        assert min(geoms.values()) == pytest.approx(.001) and max(geoms.values()) == pytest.approx(.004)
+    b = ManipulationBench(semantic_lift.goals("mug"), room_manipulation.workplace(record).variation())
+    assert b.materials["rolling_friction_m"] == pytest.approx(.001)
+    assert json.dumps(record, sort_keys=True) == before
+    kitchen = ManipulationBench(semantic_lift.goals("fish"), dict(semantic_objects=semantic_scene.scene(64902000), object={}, hinge={}))
+    assert kitchen.materials == {}                                          # the built-in kitchen reports nothing new

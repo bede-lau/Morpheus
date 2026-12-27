@@ -382,6 +382,7 @@ class SimulatedWorld:
         self.backdrops.append(camera.backdrop_provenance())
         commands = self.commands-before
         ok,code,evidence = self.grader.grade(step,self.data)
+        evidence = dict(evidence,**self.bench.materials)
         self.attempts.append(dict(step=step.id,stop=stop and stop.code,verdict=code,ok=ok,commands=commands,evidence=evidence,
                                   tries=len(policy.episode.attempts),recoveries=policy.episode.recoveries))
         if commands and code in NEVER_RESUMED and (stop is None or stop.code not in NEVER_RESUMED):

@@ -15,6 +15,7 @@ X_FRONT = 1.16
 Y_LOW, Y_HIGH = .68, 1.04
 SHELF = .81
 COUNTER = .67
+ROLLING = .001                  # metres; also the least rolling friction in a measured room, whatever lower value it lists
 BASE = (1.78, .86)
 ROOT_Z = 1.06
 HOME = (1.43, .86, .99)
@@ -170,6 +171,7 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
         _geom(finger,f"{side}_pad","box",(-.011,0,0),(.043,.010,.014),
               mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA))
     if measured:
+        room_physics.least_rolling(root,ROLLING)
         room_physics.share_grip(root)
     model = mj.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
     if model.neq or model.nmocap or not measured and model.nmesh != sum(
@@ -187,6 +189,8 @@ class ManipulationBench:
         self.model = m = build(variation,cupboard=self.open_goal is not None,with_object=self.lift,
                                inside=self.inside,wrist_yaw=wrist_yaw,**physics)
         self.dt = float(m.opt.timestep)
+        # In a measured room: the least rolling friction of any contact a measured object can make, as simulated.
+        self.materials = dict(rolling_friction_m=float(m.pair_friction[:,3].min())) if m.npair else {}
         self.frame_steps = round(.05/self.dt)
         self.door = m.body("cupboard_door").id if self.open_goal is not None else None
         self.handle = m.geom("cupboard_handle").id if self.door is not None else None
@@ -345,7 +349,7 @@ class ManipulationBench:
 
         def physical_evidence():
             forces = np.array(best_interval or [[0.,0.]])
-            evidence = dict(door_angle_max_deg=max_angle,door_angle_final_deg=math.degrees(last["angle"]),
+            evidence = dict(self.materials,door_angle_max_deg=max_angle,door_angle_final_deg=math.degrees(last["angle"]),
                             handle_contact_s=contact_ticks*self.dt,
                             lift_height_max=max_lift,lift_sustained_s=lift_best*self.dt,
                             lift_terminal_hold_s=lift_ticks*self.dt,bilateral_contact_s=bilateral_ticks*self.dt,
