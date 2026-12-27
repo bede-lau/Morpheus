@@ -765,11 +765,14 @@ def test_same_seed_lifts_distinct_requested_objects(skill,real_model):
     assert held["passed"]==held["total"], held
 
 
-def test_a_ring_that_does_not_look_like_tape_is_refused_with_a_reason(real_model,no_motion):
-    """A known loss of the calibrated selector: the notched tape roll in the default pantry scene."""
+def test_the_notched_tape_roll_in_the_pantry_is_recognized(real_model,no_motion):
+    """Round 3 refused this tape roll as a ring that did not look like tape. The refit with the release objects finds it."""
     result = semantic_lift.discover("Pick up the tape roll",layout="pantry",recognition_only=True)
-    assert result["recognition"]["status"]=="absent" and result["recognition"]["looks"]=="closer"
-    assert "not recognisable" in result["reason"] and not result["segments"] and not result["frames"]
+    assert result["recognition"]["status"]=="selected", result["reason"]
+    x,y,_ = result["recognition"]["closest"]        # from the robot's base, which faces the other way
+    tape = next(item["xy"] for item in semantic_scene.scene(0,layout="pantry") if item["category"]=="tape roll")
+    assert np.hypot(BASE[0]-x-tape[0],BASE[1]-y-tape[1])<.03, "another object was picked"
+    assert not result["segments"] and not result["frames"]
 
 
 def test_real_cup_beside_a_plain_lemon_is_recognized(real_model,no_motion):

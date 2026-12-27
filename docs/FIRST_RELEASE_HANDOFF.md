@@ -19,7 +19,7 @@ All of these come from development scenes. The final check on unseen scenes has 
 
 ## Tests
 
-**The full Python suite has not run on this exact code**, only on a slightly earlier version.
+**The full Python suite has not run on this exact code**, only on a slightly earlier version. The SO-101, recognition, selection and service files were rerun with the fix and the refit.
 
 | Run | Result |
 |---|---|
@@ -40,6 +40,7 @@ All of these come from development scenes. The final check on unseen scenes has 
 - `test_room_pictures`: outdated test.
 - `test_manipulation_service`: one test sent placements and several-step requests down the single-move route.
 - `test_task_world`: the test meant to undo step 1 but moved the cup to the sponge's other side, so "done" was true. It now puts the cup back where it started, and the task stops with `completed_step_undone`.
+- `test_semantic_lift`, one more test, failed only with the refit: it expected the pantry's notched tape roll to be refused, a known loss of round 3. The refit finds it, 1 cm from its true centre. The test now expects that.
 
 **Skipped:** `test_glb_face_swatches`, because the `fast_simplification` package is not installed here.
 
