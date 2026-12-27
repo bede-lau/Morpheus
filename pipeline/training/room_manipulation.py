@@ -155,7 +155,15 @@ class Place:
             geom = room_physics.object_geom(root.find("asset"), f"prop_{i}_0", dict(o, friction=o["grip"]))
             if o["triangles"] is not None:
                 geom["rgba"] = "0 0 0 0"        # the camera draws its model instead
-            ET.SubElement(body, "geom", geom)
+            slices = solid_slices(o)
+            if slices:
+                root.find("asset").remove(root.find(f"asset/mesh[@name='prop_{i}_0']"))
+            for j, corners in enumerate(slices or [None]):
+                name = f"prop_{i}_{j}"
+                if corners is not None:
+                    ET.SubElement(root.find("asset"), "mesh", name=name, vertex=text(corners.ravel()))
+                    geom = dict(geom, name=name, mesh=name)
+                ET.SubElement(body, "geom", geom)
 
     @cached_property
     def standing(self):
@@ -362,6 +370,34 @@ def door_actions(record):
         code, reason = problem or (None, None)
         rows.append(dict(action="open", target=door["label"], text=f"Open the {door['label']}", ready=problem is None, code=code, reason=reason))
     return rows
+
+
+SLICE = .010                    # m: how finely a model with a handle is cut to make it solid
+AROUND = np.array([(math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), math.sin(b)) for a in np.arange(16) * math.pi / 8 for b in np.arange(-3, 4) * math.pi / 6])
+
+
+def solid_slices(item):
+    """The solid of a round thing with a handle: its model cut across its long side, each slice filled. None for anything else.
+
+    One oval around body and handle would be solid where the camera sees nothing, and a finger would land on it. The size stays the recorded one."""
+    x, y, _ = item["dimensions"]
+    if item["shape"] != "cylinder" or abs(x - y) < 1e-6 or not item["pictured"]:
+        return None
+    axis = int(y > x)
+    ends = item["triangles"][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3).astype(float)
+    ends = np.take_along_axis(ends, np.argsort(ends[..., axis], axis=1)[..., None], axis=1)
+    low, high = ends[:, 0, axis], ends[:, 1, axis]
+    cuts = np.linspace(low.min(), high.max(), math.ceil((high.max() - low.min()) / SLICE) + 1)
+    slices = []
+    for a, b in zip(cuts, cuts[1:]):
+        points = [ends[(ends[..., axis] >= a) & (ends[..., axis] <= b)]]
+        for cut in (a, b):
+            across = (low < cut) & (high > cut)
+            share = (cut - low[across]) / (high - low)[across]
+            points.append(ends[across, 0] + share[:, None] * (ends[across, 1] - ends[across, 0]))
+        points = np.concatenate(points)
+        slices.append(points[np.unique(np.argmax(points @ AROUND.T, axis=0))])      # the outermost ones: MuJoCo fills what lies between them
+    return slices
 
 
 def _item(o):

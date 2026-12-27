@@ -318,3 +318,31 @@ def test_an_oval_thing_outside_the_work_area_is_drawn_and_solid():
     corners = where.standing[0][1].reshape(-1, 3)
     assert np.allclose((corners.min(axis=0) + corners.max(axis=0)) / 2, data.geom_xpos[geom.id], atol=.002) and geom.contype[0]
     assert where.sensor(b).capture(data, step=0, phase="x").rgb.any()
+
+
+def handled(kind="cylinder"):
+    """A round body, 7 cm wide, with a loop on one side: what a mug model looks like."""
+    from pipeline.training import scan_room
+    body = scan_room.prism_triangles((.07, .07, .085))
+    boxes = [((.010, .030, .010), (0, .045, .025)), ((.010, .030, .010), (0, .045, -.025)), ((.010, .010, .060), (0, .065, 0))]
+    corners = np.array([(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)])
+    faces = np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+    triangles = np.concatenate([body, *((corners * size + at)[faces] for size, at in boxes)]) - (0, .0175, 0)
+    return dict(shape=kind, dimensions=[.07, .105, .085], pictured=True, triangles=triangles)
+
+
+def test_a_mug_is_solid_only_where_its_model_is():
+    item = handled()
+    slices = room_manipulation.solid_slices(item)
+    points = np.concatenate(slices)
+    assert np.allclose(np.ptp(points, axis=0), item["dimensions"], atol=.001)       # still the measured size
+    beside = [s for s in slices if s[:, 1].min() > .025]                            # past the body there is only the handle
+    assert beside and all(np.ptp(s[:, 0]) < .011 for s in beside)
+    outside = points[points[:, 1] < .015]
+    assert np.linalg.norm(outside[:, :2] - (0, -.0175), axis=1).max() < .0355       # no solid beside the body where nothing is seen
+
+
+def test_only_a_round_thing_with_a_handle_is_cut():
+    assert room_manipulation.solid_slices(handled("box")) is None
+    assert room_manipulation.solid_slices(dict(handled(), pictured=False)) is None
+    assert room_manipulation.solid_slices(dict(handled(), dimensions=[.07, .07, .085])) is None
