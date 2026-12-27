@@ -962,7 +962,13 @@ def test_camera18_recording_is_preserved_at_zero_wrist_yaw(real_model):
     assert original["success"] and explicit_zero["success"]
     assert original["frames"]==explicit_zero["frames"]
     assert original["evidence"]==explicit_zero["evidence"]
-    with patch.object(s,"ManipulationBench",Camera18Bench):
+    class Reference(Camera18Bench):
+        """The frozen bench with the app's friction settings (dc75770), so that only the wrist joint is compared."""
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args,**kwargs)
+            self.model.opt.cone,self.model.opt.impratio = physics.mj.mjtCone.mjCONE_ELLIPTIC,10
+
+    with patch.object(s,"ManipulationBench",Reference):
         _,reference,_ = s._run("avocado",0,program=plan,allow_replan=False)
     assert reference["success"]
     evidence = explicit_zero["evidence"]
