@@ -20,6 +20,8 @@ Teach a robot in your own scan, at its real size. Simulation only: nothing here 
 
 Discover suggests only what the room allows and lists the reason for everything else. An object without a model is a plain coloured shape: the camera sees it but cannot tell what it is. The robot bends its knees in front of a low table. Its hand starts in front of the surface's edge, so that it hides nothing on the surface from the camera.
 
+The robot looks for an object by its name. If the name alone is not enough, it compares what it sees with pictures of the model you chose, and the result says so. Another object, or the same shape in another colour, does not count. Only the plain label works this way, not “the blue mug”.
+
 The robot, the camera, the policies, the checks and their thresholds are the same as in the demo kitchen. If the hand hits something fixed, the run stops counting (`fixture_contact`).
 
 In the replay the scan is a still picture: the scanned front of the door stays in place behind the door that opens. The robot is put in front of the door; it does not walk there, and opening a door works only on its own, not together with other steps.
