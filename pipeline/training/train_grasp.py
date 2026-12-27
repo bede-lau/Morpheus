@@ -496,7 +496,8 @@ def main():
     args = parser.parse_args()
     start = args.start and grasp_model.load(args.start).states()
     rig = ROBOTS[args.robot]().rig
-    final = args.out or grasp_model.path(rig)
+    # New weights never land on the file in use by the G1. Promotion decides about that.
+    final = args.out or (grasp_model.ROOT/"grasp-v2.pt" if args.robot=="g1" else grasp_model.path(rig))
     second = round(args.rollouts*args.mined)
     began = time.time()
     data,made = generate(args.data/"round-1",args.rollouts-second,args.workers,SEEDS,None,args.robot)

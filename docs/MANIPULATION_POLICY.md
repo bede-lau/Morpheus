@@ -64,10 +64,11 @@ After a failed grasp the hand lets go slowly: it opens at 16 mm/s and rises at 6
 round objects rolling. If the camera sees that the open hand has pushed the object away, the policy tries once more. A second push ends
 the request as `knocked`, and the service does not start it again by itself.
 
-**Another robot** needs a `Rig`, a bench and its own trained scorer. The SO-101 runs through this same interface:
-[results and differences](SO101_MANIPULATION.md), [how to add a robot](ADDING_A_ROBOT.md).
-The carry monitor reads how far the hand trails its command and which points lie on the hand from the `Rig`. Its other limits
-were measured on the G1 only.
+**Another robot** needs a `Rig`, a function that turns a `Setpoint` into its own command, a bench and its own trained
+scorer. `pipeline/training/policy_rig.py` is the G1 version. The SO-101 runs through this same interface:
+[results and differences](SO101_MANIPULATION.md), [how to add a robot](ADDING_A_ROBOT.md). The trained scorer assumes a
+parallel jaw of similar size, so a different hand also needs new training data. The carry monitor reads how far the hand
+trails its command and which points lie on the hand from the `Rig`. Its other limits were measured on the G1 only.
 
 **Verification is separate.** `LiftTelemetry` and `vision_verifier.manipulation_verdict` grade the finished episode.
 Neither was changed. `CameraRun`, the recorder in the same file, gained optional camera pose and backdrop arguments for
@@ -122,7 +123,8 @@ The older search resets the simulator for up to 48 trials and ranks them by that
 
 **Training.** `pipeline.training.train_grasp` lifts procedural shapes in MuJoCo and labels each grasp by whether the
 object stays still in the hand through a carry and a hold. A second round labels the first scorer's favourite grasps,
-because its mistakes there are the ones that reach the robot.
+because its mistakes there are the ones that reach the robot. New weights replace the old ones through
+[the promotion gate](POLICY_PROMOTION.md).
 
 **What counts as a placement.** The verifier needs a sustained grasp from both sides with no other support while the object
 is carried, then a release and a landing slower than 0.6 m/s. A pushed or dropped object fails as `carry_unverified`.
@@ -353,12 +355,16 @@ The rule for going on to the held-out scenes was committed before training (`che
 at least as many lifts, so the second scorer fails it by one. The held-out scenes were not run. The seven objects wider
 than 100 mm went from 4 lifts to 1. Fish went from 6 to 8 and avocado from 7 to 8.
 
-The code on this branch looks for the second scorer's weights, `grasp-v2.pt`, and cannot load the first scorer's.
+These numbers were measured on the old friction settings, so do not compare them with results from after that fix.
+
+Both scorers can be loaded. The weights file says which one it is, and each one is offered the kind of grasps it learned from.
+The first scorer, `grasp-v1.pt`, stays in use where it is installed. A newer one replaces it only by passing the gate in
+[policy promotion](POLICY_PROMOTION.md). Only the second kind can be trained further, because the two networks differ.
 The other results on this page belong to the first scorer.
 
 ## Grasp weights
 
-The G1 needs `grasp-v2.pt` for every lift, move and placement. It is not in Git. This command fetches it, checks its
+A fresh G1 installation uses `grasp-v2.pt` for lifts, moves and placements. It is not in Git. This command fetches it, checks its
 SHA-256 against `pipeline/training/vision_assets.json` and puts it in `.morpheus/assets/manipulation`:
 
 ```bash

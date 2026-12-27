@@ -31,9 +31,13 @@ ROOT = Path(__file__).resolve().parents[2]/".morpheus/assets/manipulation"
 
 
 def path(rig=None):
-    """Weights belong to one hand. The G1's file can be chosen by environment variable."""
+    """Weights belong to one hand. The G1's file can be chosen by environment variable.
+
+    The first scorer stays in use where it is installed. A newer one replaces it only by promotion (docs/POLICY_PROMOTION.md).
+    """
     if rig is None or rig.name=="g1-supported-hand":
-        return Path(os.environ.get("MORPHEUS_GRASP_MODEL",ROOT/"grasp-v2.pt"))
+        first = ROOT/"grasp-v1.pt"
+        return Path(os.environ.get("MORPHEUS_GRASP_MODEL",first if first.is_file() else ROOT/"grasp-v2.pt"))
     return ROOT/f"grasp-{rig.name}.pt"
 
 
@@ -297,6 +301,8 @@ def network():
 
 
 class GraspModel:
+    version = VERSION
+
     def __init__(self, states, digest, rig):
         import torch
         self.torch,self.digest,self.rig,self.members = torch,digest,rig,[]
@@ -332,11 +338,19 @@ def _load(filename, stamp, rig, expected):
     import torch
     data = Path(filename).read_bytes()
     digest = sha256(data).hexdigest()
-    if expected is not None and digest!=expected:
+    if expected not in (None,"legacy") and digest!=expected:
         raise _refusal("are not the tested ones",rig)
     try:
         saved = torch.load(io.BytesIO(data),map_location="cpu",weights_only=True)
-        version,trained = saved["version"],saved["rig"]
+        version = saved["version"]
+        if expected=="legacy" and version!=1:
+            raise ValueError("Expected a first-generation scorer")
+        trained = saved.get("rig","g1-supported-hand")
+        if version==1 and saved["members"] and trained==rig.name=="g1-supported-hand":
+            from . import grasp_model_v1
+            return grasp_model_v1.GraspModel(saved["members"],digest,saved.get("unit",1.))
+        if version==VERSION and (not saved["members"] or "rig" not in saved):
+            raise ValueError("Incomplete grasp scorer")
         if version==VERSION and trained==rig.name:
             return GraspModel(saved["members"],digest,rig)
     except Exception as exc:        # torch names a damaged file in many ways
@@ -354,8 +368,11 @@ def load(file=None, rig=None):
     """Without ``file``, the weights that the app uses. Those must be the tested ones, or be chosen by MORPHEUS_GRASP_MODEL."""
     if rig is None:
         from .policy_rig import G1 as rig
-    expected = None if file or os.environ.get("MORPHEUS_GRASP_MODEL") else TESTED.get(rig.name)
+    explicit = file is not None or bool(os.environ.get("MORPHEUS_GRASP_MODEL"))
     file = Path(file or path(rig))
+    expected = None if explicit else TESTED.get(rig.name)
+    if not explicit and file.name=="grasp-v1.pt":
+        expected = "legacy"
     if not file.is_file():
         raise _refusal("are missing",rig)
     return _load(str(file),file.stat().st_mtime_ns,rig,expected)

@@ -9,7 +9,7 @@ import math
 
 import numpy as np
 
-from . import grasp_model
+from . import grasp_model, grasp_model_v1
 from .carry_monitor import hand_color, hand_pose, in_hand
 from .policy_interface import Done, Episode, Look, Setpoint, Stop
 from .policy_perception import clusters, make_target, seen_past, visibility, without_hand
@@ -87,11 +87,16 @@ class GraspPolicy:
         self._withdraw_for("first",rig.home[2])
 
     def _replan(self):
-        rows = grasp_model.candidates(self.target,self.rig)
-        rows = rows[grasp_model.clear(rows,self.target,self.rig,margin=UNSEEN)] if len(rows) else rows
+        # Each scorer is only right about the kind of grasps it learned from, so the first one keeps its own.
+        first = getattr(self.model,"version",None)==grasp_model_v1.VERSION
+        rows = (grasp_model_v1 if first else grasp_model).candidates(self.target,self.rig)
+        for safe in (grasp_model.clear,grasp_model.squeezes_clear)[:1+first]:
+            rows = rows[safe(rows,self.target,self.rig,margin=UNSEEN)] if len(rows) else rows
         if not len(rows):
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
-        scores = grasp_model.steady(rows,self.model.score(self.target,rows),self.rig)
+        scores = self.model.score(self.target,rows)
+        if not first:
+            scores = grasp_model.steady(rows,scores,self.rig)
         room = .05*grasp_model.clear(rows,self.target,self.rig,margin=.030)
         # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
         top = np.quantile(self.target.points[:,2],.97)
@@ -112,10 +117,11 @@ class GraspPolicy:
                 break
             radius /= 2
         # Checking the target's own path while it is squeezed is slow, so only the grasps that would be chosen are checked.
-        for best in np.argsort(-ranked):
+        # The first scorer has far fewer grasps, all checked above.
+        for best in [int(np.argmax(ranked))] if first else np.argsort(-ranked):
             if scores[best]<MIN_SCORE:
                 return Stop("No grasp on the visible surface is likely to hold.","no_grasp")
-            if grasp_model.squeezes_clear(rows[best:best+1],self.target,self.rig,margin=UNSEEN)[0]:
+            if first or grasp_model.squeezes_clear(rows[best:best+1],self.target,self.rig,margin=UNSEEN)[0]:
                 break
         else:
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
