@@ -553,6 +553,25 @@ def test_real_live_semantic_skill_transfers_to_new_distractors_and_order(tmp_pat
     assert live["evidence"]["identity_verified"]
 
 
+def test_fresh_fish_search_holds_all_three_poses(tmp_path, real_model):
+    """A fresh search in this order previously slipped on the third start."""
+    scene = dict(seed=41, layout="tabletop", categories=["lantern", "fish", "truck"],
+                 skill_library=tmp_path / semantic_lift.LIBRARY_NAME)
+    skill, nominal, source = semantic_lift.nominal_lift(
+        "Pick up the fish", scene, None, new_discovery=True, record_attempts=True,
+        control_counter=semantic_lift.ControlCounter())
+    assert source == "search" and semantic_lift.verified_result(nominal), nominal.get("reason")
+    held = semantic_lift.revalidate(skill, scene=scene)
+    assert [case["pose_seed"] for case in held["cases"]] == [907, 908, 909]
+    assert held["passed"] == held["total"] == 3, held
+    for case in held["cases"]:
+        evidence = case["evidence"]
+        assert evidence["identity_verified"] and evidence["selected_fixture_category"] == "fish"
+        assert evidence["lift_terminal_hold_s"] >= .56 and evidence["lift_height_max"] > .08
+        assert evidence["bilateral_contact_s"] > 0 and evidence["unsupported_s"] > 0
+        assert not evidence["distractor_contact"] and evidence["distractor_max_motion_m"] < .015
+
+
 def test_unseen_start_failure_evidence_is_per_seed():
     recognition = dict(status="ambiguous",confidence=.2,runner_up=.19)
     failure = dict(success=False,mode="frozen",failure_code="ambiguous",

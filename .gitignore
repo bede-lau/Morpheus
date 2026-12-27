@@ -39,6 +39,7 @@ COORDINATION.md
 .morpheus/assets/
 .morpheus/training/
 .morpheus/*.jsonl
+.morpheus/qa/
 .venv-training/
 
 .hypothesis/

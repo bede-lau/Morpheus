@@ -15,7 +15,7 @@ import './discovery.css';
 
 const api='/api/training/discovery';
 /** Everyday objects used by “Fill in for me”, after any object the task names. */
-const everyday=['avocado','cup','apple','lemon','sponge','bottle'];
+const everyday=['cup','sponge','water bottle','tape roll','lemon','apple'];
 class ServiceDown extends Error{}
 const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
 type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
@@ -302,7 +302,7 @@ export default function Discovery(){
             <div className="field">
               <label htmlFor="discovery-task">What should the robot do?</label>
               <textarea id="discovery-task" aria-describedby="discovery-task-help" rows={2} maxLength={500} disabled={live}
-                placeholder={room==='kitchen'?'Pick up the avocado':allExamples[0]} value={task} onChange={e=>editTask(e.currentTarget.value)}/>
+                placeholder={room==='kitchen'?'Pick up the cup':allExamples[0]} value={task} onChange={e=>editTask(e.currentTarget.value)}/>
             </div>
             {stepsTask&&!run&&!live&&<div className="discover-plan">
               {plan?.steps.length?<><h3>The plan</h3><StepsList steps={plan.steps} plan/></>:plan?.message&&<Notice tone="warn" role="status">{plan.message}</Notice>}
