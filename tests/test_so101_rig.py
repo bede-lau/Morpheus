@@ -78,6 +78,45 @@ class Geometry(unittest.TestCase):
             self.assertTrue(R.within(joints))
 
 
+    def test_the_outline_follows_the_fingers_as_the_jaw_closes(self):
+        """What the camera sees of the fingers counts as hand, and what lies between the pads does not."""
+        m,d = self.bench.model,self.data
+        fingers = [i for i in self.bench.sides if m.geom_type[i]==mj.mjtGeom.mjGEOM_BOX]
+        corners = np.array(np.meshgrid(*[(-1.,0.,1.)]*3)).reshape(3,-1).T
+        for tool in ((.20,.05,-.05),(.27,-.12,0.),(.33,.04,-.02)):
+            for turn in (0.,1.,-1.2):
+                yaw = R.SO101.wind((*tool,turn+math.atan2(tool[1],tool[0]-R.PAN_X)))
+                self.assertTrue(R.within(R.solve(tool,yaw,R.width(0.))[0]))      # else the model stops short of the pose
+                c,s = math.cos(yaw),math.sin(yaw)
+                for jaw in (0.,.02,.035):
+                    self.put(tool,yaw,jaw)
+                    for i in fingers:
+                        points = d.geom_xpos[i]+(corners*m.geom_size[i])@d.geom_xmat[i].reshape(3,3).T
+                        q = np.array([B.to_base(p) for p in points])-tool
+                        q = np.column_stack((c*q[:,0]+s*q[:,1],c*q[:,1]-s*q[:,0],q[:,2]))
+                        self.assertTrue(R.SO101.on_hand(q,tool,yaw,jaw,.005).all(),(m.geom(i).name,tool,turn,jaw))
+                    if jaw<.03:
+                        self.assertFalse(R.SO101.on_hand([(-R.AHEAD,0.,0.)],tool,yaw,jaw,.003).any())
+
+    def test_the_hand_trails_its_command_by_what_the_rig_says(self):
+        """Lifting at full speed, one command per camera frame. A wrong value reads as an object that slides."""
+        frame,z = .05,-.07
+        ticks = round(frame/self.bench.dt)
+        data,_ = self.bench.reset()
+        at = lambda height: self.bench.command(Setpoint((.24,.03,height),R.SO101.wind((.24,.03,height,.3)),.02))
+        data.qpos[self.bench.q] = data.ctrl[self.bench.ctrl] = self.bench.signals(at(z))
+        mj.mj_forward(self.bench.model,data)
+        tip = self.bench.model.geom("fixed_jaw_sph_tip1").id
+        start,step = data.geom_xpos[tip][2],R.SO101.speed*frame
+        behind = []
+        for k in range(8):
+            for i in range(1,ticks+1):
+                self.bench.drive(data,at(z+step*(k+i/ticks)))
+                mj.mj_step(self.bench.model,data)
+            behind.append((step*(k+1)-(data.geom_xpos[tip][2]-start))/step)
+        self.assertLess(abs(np.mean(behind[3:])-R.SO101.trail),.25,behind)
+
+
 class Boundaries(unittest.TestCase):
     def test_the_rig_knows_nothing_of_the_simulator(self):
         tree = ast.parse((FILES/"so101_rig.py").read_text())

@@ -191,7 +191,7 @@ class VariationTests(unittest.TestCase):
 
 
 class HoldTests(unittest.TestCase):
-    def outcome(self, size, *, friction=1.6, height=.5, mass=.15):
+    def outcome(self, size, *, friction=1.6, height=.5, mass=.15, slick=False):
         from pipeline.training.semantic_scene import _piece
 
         robot = T.g1()
@@ -200,6 +200,8 @@ class HoldTests(unittest.TestCase):
                     parts=[_piece("box",(a,b,h),(0,0,h))])
         bench = robot.bench([item])
         bench.model.geom_friction[list(bench.jaws),0] = friction
+        if slick:                   # the simulator uses the higher friction of the two surfaces
+            bench.model.geom_friction[list(bench.parts[bench.props[0]]),0] = friction
         x,y,z = robot.to_base((1.15,.86,.67+max(.017,2*h*height)))
         return T.rollout(bench,(x+.011,y,z,0.),0,np.random.default_rng(3),robot)
 
@@ -207,10 +209,10 @@ class HoldTests(unittest.TestCase):
         # Sound grips count whatever the weight of the object, though all of them sink a little in the simulator.
         for size,mass in (((.03,.03,.04),.06),((.03,.03,.04),.2),((.02,.02,.05),.15)):
             self.assertEqual(self.outcome(size,mass=mass),(True,True,False))
-        # Surfaces too slippery to carry the weight at this grip force, about .03, do not hold it.
-        # The contact uses the larger friction of the two, so the object has to be slippery as well.
-        weak = [self.outcome((.03,.03,.04),friction=f) for f in (.01,.02,.025)]
-        self.assertFalse(any(lasting for lasting,_,_ in weak))
+        # About .031 carries this box between these pads, and the pushes need a little more. Below that it must fall, well above it must last.
+        weak = [self.outcome((.03,.03,.04),friction=f,slick=True) for f in (.01,.02,.03)]
+        self.assertFalse(any(lasting or held for lasting,held,_ in weak))
+        self.assertEqual(self.outcome((.03,.03,.04),friction=.08,slick=True),(True,True,False))
 
 
 class BudgetTests(unittest.TestCase):

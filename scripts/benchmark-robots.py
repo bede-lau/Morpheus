@@ -20,20 +20,22 @@ os.environ.setdefault("OMP_NUM_THREADS","1")
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 SPLIT = Path(__file__).with_name("robots-split.json")
 REFUSALS = {"absent","ambiguous","unsupported_description","unsupported","no_proposal"}
-KEY = ("robot","weights","track","seed","request")
+KEY = ("robot","weights","track","action","seed","request")
+SIDES = ("to the left","to the right","forward","back")
 
 
-def jobs(split, robots, weights, tracks):
-    """Every scene is used for each robot and each set of weights."""
+def jobs(split, robots, weights, tracks, actions=("lift",)):
+    """Every scene is used for each robot, each set of weights and each action."""
     plan = json.loads(SPLIT.read_text())[split]
     rows,seed = [],plan["first_seed"]
     for k in range(plan["repeats"]):
         for group in plan["scenes"]:
             for layout in ("tabletop","pantry"):
-                for request in (*group,plan["missing"][(seed-plan["first_seed"])%len(plan["missing"])]):
-                    rows.append(dict(seed=seed,layout=layout,categories=group,request=request,missing=request not in group))
+                for i,request in enumerate((*group,plan["missing"][(seed-plan["first_seed"])%len(plan["missing"])])):
+                    rows.append(dict(seed=seed,layout=layout,categories=group,request=request,missing=request not in group,
+                                     side=SIDES[(k+i+(layout=="pantry"))%4]))
                 seed += 1
-    return [dict(row,robot=r,weights=w,track=t,held=plan["held_starts"]) for t in tracks for row in rows
+    return [dict(row,robot=r,weights=w,track=t,action=a,held=plan["held_starts"]) for t in tracks for a in actions for row in rows
             for r in robots for w in weights if not (t=="given" and row["missing"]) and not (r=="g1" and w!="g1")]
 
 
@@ -82,8 +84,22 @@ def given(job, robot):
 
 
 def weights_file(name, robot):
+    """The policy refuses weights that were made for another hand. Only this script relabels them, to measure what transfers."""
     from pipeline.training import grasp_model
-    return grasp_model.path() if name=="g1" else grasp_model.path(robot.rig) if name=="own" else Path(name)
+    file = Path(grasp_model.path() if name=="g1" else grasp_model.path(robot.rig) if name=="own" else name)
+    if not file.is_file():
+        return file
+    import tempfile
+    import torch
+    saved = torch.load(file,map_location="cpu",weights_only=True)
+    if saved["rig"]==robot.rig.name:
+        return file
+    copy = Path(tempfile.gettempdir())/f"{hashlib.sha256(file.read_bytes()).hexdigest()[:16]}-on-{robot.rig.name}.pt"
+    if not copy.is_file():
+        part = copy.with_suffix(f".{os.getpid()}")
+        torch.save(dict(saved,rig=robot.rig.name),part)
+        part.replace(copy)
+    return copy
 
 
 def run(job):
@@ -98,7 +114,7 @@ def run(job):
         options["tracker_factory"] = given(job,robot)
     start = time.time()
     try:
-        result = V.run("Pick up the "+job["request"],**options)
+        result = V.run(f"Move the {job['request']} {job['side']}" if job["action"]=="move" else "Pick up the "+job["request"],**options)
         held = V.revalidate(result,first=job["held"],**options) if result["success"] and job["held"] else None
     except Exception as exc:
         import traceback
@@ -132,17 +148,17 @@ def wilson(k, n, z=1.96):
 
 def summarize(rows):
     out = {}
-    for key in sorted({(r["track"],r["robot"],r["weights"]) for r in rows}):
-        q = [r for r in rows if (r["track"],r["robot"],r["weights"])==key]
+    for key in sorted({(r["track"],r.get("action","lift"),r["robot"],r["weights"]) for r in rows}):
+        q = [r for r in rows if (r["track"],r.get("action","lift"),r["robot"],r["weights"])==key]
         real,missing = [r for r in q if not r["missing"]],[r for r in q if r["missing"]]
         ok = [r for r in real if r["success"]]
         chosen = [r for r in real if r["failure_code"] not in REFUSALS]
         right = [r for r in chosen if not r.get("wrong_object") and r["failure_code"]!="wrong_identity"]
         out["/".join(key)] = dict(
             requests=len(real),refused_by_recognition=len(real)-len(chosen),selected_correctly=len(right),
-            wrong_object=len(chosen)-len(right),lifted=len(ok),interval=wilson(len(ok),len(real)),
-            lifted_when_in_reach=[sum(r["success"] for r in real if r.get("in_reach")),sum(bool(r.get("in_reach")) for r in real)],
-            lifted_when_selected=[len(ok),len(right)],
+            wrong_object=len(chosen)-len(right),done=len(ok),interval=wilson(len(ok),len(real)),
+            done_when_in_reach=[sum(r["success"] for r in real if r.get("in_reach")),sum(bool(r.get("in_reach")) for r in real)],
+            done_when_selected=[len(ok),len(right)],
             three_of_three=sum(r.get("starts")==[3,3] for r in ok),
             missing_requests=len(missing),missing_refused_without_motion=sum(r["failure_code"] in REFUSALS and not r["steps"] for r in missing),
             touched_or_moved=sum(bool(r.get("touched")) or (r.get("moved") or 0)>=.015 for r in q),
@@ -155,18 +171,19 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","pilot","held_out"),default="development")
+    parser.add_argument("--split",choices=("development","pilot","check","held_out"),default="development")
     parser.add_argument("--robots",nargs="+",default=["g1","so101"])
     parser.add_argument("--weights",nargs="+",default=["g1"],help="g1, own, or a weights file")
     parser.add_argument("--tracks",nargs="+",default=["given"])
+    parser.add_argument("--actions",nargs="+",choices=("lift","move"),default=["lift"])
     parser.add_argument("--workers",type=int,default=1)
     parser.add_argument("--limit",type=int)
     parser.add_argument("--no-starts",action="store_true",help="Skip the three unseen starts after each lift")
     parser.add_argument("--out",type=Path,required=True)
     args = parser.parse_args()
     done = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
-    seen = {tuple(r[k] for k in KEY) for r in done}
-    todo = jobs(args.split,args.robots,args.weights,args.tracks)[:args.limit]
+    seen = {tuple(r.get(k,"lift") for k in KEY) for r in done}
+    todo = jobs(args.split,args.robots,args.weights,args.tracks,args.actions)[:args.limit]
     if args.no_starts:
         todo = [dict(j,held=0) for j in todo]
     todo = [j for j in todo if tuple(j[k] for k in KEY) not in seen]
@@ -175,7 +192,7 @@ def main():
             done.append(row)
             handle.write(json.dumps(row)+"\n")
             handle.flush()
-            print(row["robot"],row["weights"],row["seed"],row["request"],"ok" if row["success"] else row["failure_code"],row.get("starts"),row["seconds"],flush=True)
+            print(row["robot"],row["weights"],row["action"],row["seed"],row["request"],"ok" if row["success"] else row["failure_code"],row.get("starts"),row["seconds"],flush=True)
     print(json.dumps(summarize(done),indent=1))
 
 
