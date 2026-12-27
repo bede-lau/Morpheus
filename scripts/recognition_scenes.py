@@ -35,7 +35,7 @@ def props(kinds):
 
 
 def asset(kind):
-    return kind if kind in CATALOGUE or kind not in {**recognition_props.DEVELOPMENT,**recognition_props.HELD_OUT,**recognition_props.FRESH,
+    return kind if kind in CATALOGUE or kind not in {**recognition_props.DEVELOPMENT,**recognition_props.HELD_OUT,**recognition_props.FRESH,**recognition_props.THIRD,
                                                    **recognition_props.SIMREADY} else recognition_props.asset_id(kind)
 
 

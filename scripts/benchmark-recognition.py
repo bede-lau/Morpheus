@@ -42,6 +42,19 @@ LOOKALIKES_FRESH = {"pumpkin":"orange","crown":"bowl","boot":"sock","turtle":"fr
                     "fire hydrant":"faucet","chess pawn":"salt shaker","lollipop":"magnifying glass"}
 
 
+# The third held-out split. Written without looking at which names the selector's list contains.
+SPLIT_THIRD = Path(__file__).with_name("recognition-split-3.json")
+FIRST_THIRD = 95200000
+LOOKALIKES_THIRD = {"burger":"sandwich","pizza slice":"cheese wedge","chili pepper":"green bean","acorn":"hazelnut",
+                    "hourglass":"perfume bottle","watering can":"kettle","birdhouse":"lantern","toy tractor":"toy truck",
+                    "toy helicopter":"drone","school bus":"ambulance","penguin":"owl","elephant":"rhinoceros","whale":"dolphin",
+                    "butterfly":"dragonfly","ladybug":"beetle","spinning top":"yo-yo","treasure chest":"suitcase",
+                    "microphone":"hairbrush","binoculars":"camera","megaphone":"trumpet","rolling pin":"cucumber",
+                    "plunger":"broom","lighthouse":"chimney","horseshoe":"magnet"}
+SPLITS = {"held_out":(SPLIT,FIRST,LOOKALIKES),"fresh":(SPLIT_FRESH,FIRST_FRESH,LOOKALIKES_FRESH),
+          "third":(SPLIT_THIRD,FIRST_THIRD,LOOKALIKES_THIRD)}
+
+
 def write_split(path=SPLIT, first=FIRST, lookalikes=LOOKALIKES):
     """Uses rendered visibility only. No recognition model runs here."""
     scenes.props(lookalikes)
@@ -72,8 +85,8 @@ def write_split(path=SPLIT, first=FIRST, lookalikes=LOOKALIKES):
 
 
 def jobs(split):
-    if split in ("held_out","fresh"):
-        plan = json.loads((SPLIT if split=="held_out" else SPLIT_FRESH).read_text())
+    if split in SPLITS:
+        plan = json.loads(SPLITS[split][0].read_text())
         scenes.props(plan["lookalikes"])
         rows = []
         for job in plan["scenes"]:
@@ -266,7 +279,7 @@ def together(split):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","held_out","fresh","regression"),default="development")
+    parser.add_argument("--split",choices=("development",*SPLITS,"regression"),default="development")
     parser.add_argument("--selectors",nargs="+",choices=("cascade","calibrated"),default=["cascade","calibrated"])
     parser.add_argument("--out",type=Path,help="JSON lines file; finished cases are kept on restart")
     parser.add_argument("--name",help="label for these rows, when comparing checkouts")
@@ -274,7 +287,7 @@ def main():
     parser.add_argument("--write-split",action="store_true")
     args = parser.parse_args()
     if args.write_split:
-        return write_split(SPLIT_FRESH,FIRST_FRESH,LOOKALIKES_FRESH) if args.split=="fresh" else write_split()
+        return write_split(*SPLITS[args.split])
     if args.out is None:
         parser.error("--out is required")
     if args.together:
