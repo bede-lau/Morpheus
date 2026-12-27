@@ -59,9 +59,13 @@ The first four are handled in the rig. The last one is what adapting the weights
 
 ## Pilot results
 
-**These are development results, not the final comparison.** Issue 30 is still changing the trainer. Once its trainer is frozen, the
-arm is retrained with the same budget and the held-out split in `scripts/robots-split.json` (seeds 97000000 and up) is run once. Those
-scenes have not been run.
+**These are development results, not the final comparison, and they come from an older scorer.** The arm is being retrained with issue
+30's fixed trainer (`370f561`). The budget and the rule for using the held-out split (seeds 97000000 and up) were written in
+`scripts/robots-split.json` before training. Those scenes have not been run.
+
+**The G1's numbers on this page were measured with the old friction settings**, under which a held object could creep out of a firm grip.
+`dc75770` fixes that on the G1's bench. Do not compare these G1 numbers with later ones. The arm's bench always had the fixed settings, so
+its physics did not change.
 
 Scenes and requests are the same for every row. The pilot scenes (62500000 to 62500023) were reserved before any weights were compared on
 them. The first two were then used to find a stall, which was fixed, and the whole set was run again. Ranges are 95% Wilson intervals.
@@ -115,6 +119,21 @@ budget, so the useful part is the arm's own practice.
 - **A flaw in this pilot split.** "Bottle" was also meant to be missing in 4 scenes that hold a water bottle. In all 4 such requests per robot,
   recognition chose the water bottle. The verifier rejected any lift as the wrong identity. The held-out split has no such pair.
 
+## Creep in the arm's hand
+
+With elliptic cones and `impratio` 10, held objects still slide slowly in the arm's jaw. The arm lifted four objects and kept still:
+
+| Object | After 5 s | After 10 s |
+|---|---|---|
+| Lemon | 4.9 mm | 10.7 mm |
+| Cup | 3.3 mm | 6.7 mm |
+| Sponge | 2.9 mm | 5.2 mm |
+| Apple | 12.1 mm | fell |
+
+One grip per object. No grip that was tried lifted the avocado or the fish in this test. A verified lift holds for under a second, so
+this matters for long carries and not for lifts. MuJoCo's `noslip` pass removes it, but it costs about 56% more per physics step and is
+not switched on.
+
 ## Save, then replay in a fresh process
 
 `scripts/replay-robots.py` lifts once, tries three unseen starts, saves only at 3/3, then a new Python process loads the file and runs three
@@ -150,9 +169,11 @@ on the tabletop layout has been saved yet, on either robot.
 - Objects more than 31 cm from the pan axis are refused. 4 of the 72 pilot requests were centred out of reach.
 - An object that slips from the arm can roll out of view or out of reach.
 
-## The G1 is unchanged
+## The G1 was unchanged by the pilot code
 
-Every actuator command, body pose, phase and piece of evidence was hashed on `85ab628` and on this branch. **12 of 12 match byte for byte**:
+This was measured before issue 30's new policy and the friction fix were merged. Both change the G1 on purpose.
+
+Every actuator command, body pose, phase and piece of evidence was hashed on `85ab628` and on this branch at `211e85d`. **12 of 12 match byte for byte**:
 lifts on seeds 62000100 to 62000103, moves and lifts at both stations on 62000110 to 62000113, and the training examples of seeds 40000200
 to 40000203. `vision_verifier.py` and `semantic_evaluator.py` have no changes at all.
 
@@ -170,4 +191,6 @@ Each has a regression test that fails on the old code.
 - Pilot size only: 72 requests with the target supplied and 48 full requests per robot, on development objects.
 - The gripper's friction and torque are assumed, not measured. Its torque is set to half of the servo's stall torque.
 - The app's viewer does not draw the arm yet. It shows the counter, the block and the objects.
-- Placing an object uses the same code but was not evaluated on the arm.
+- Moving an object uses the same code but has not been evaluated on the arm yet. `scripts/benchmark-robots.py --actions move` measures it.
+- Issue 33's carry monitor must not be used on the arm yet. Its lag and hand outline are the G1's. The arm's own (`trail` and `on_hand` in
+  `so101_rig.py`) exist, but the monitor's other limits have not been checked on this hand.

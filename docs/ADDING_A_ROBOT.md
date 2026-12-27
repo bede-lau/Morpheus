@@ -17,7 +17,11 @@ bound the hand. A plain two-finger hand that points forward needs nothing else. 
 | `wind(grasp)` | The wrist cannot turn all the way round | An end stop leaves a gap of about 40° |
 | `aside(tool)` | Drawing back is not "toward the robot" | Toward the pan axis |
 | `pace(current, following, dt)` | A joint can be slower than the tool limit | No joint exceeds 3 rad/s |
+| `trail` | The hand follows its command at another rate than the G1's | Almost at once, so 0 |
+| `on_hand(points, tool, yaw, jaw, margin)` | The fingers do not close evenly from both sides | One finger rotates about its hinge, the rest shifts sideways |
 | `mirrored`, `depth`, `rise` | One finger moves, or the palm is above the object | One moving jaw, 4.4 cm under the palm, 10.5 cm lift |
+
+`trail` and `on_hand` are for issue 33's carry monitor, which is not in this branch.
 
 Keep this file free of simulator imports. It may use only what the real robot would know.
 

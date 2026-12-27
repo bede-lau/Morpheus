@@ -39,8 +39,15 @@
    "Adapted lifts are at least those with the G1's weights",
    "The adapted scorer disturbs a neighbour in at most one more request than the pilot",
    "No object loses 3 or more of its lifts against the pilot",
-   "It is settled whether issue 33's carry monitor reads this hand correctly"],
+   "It is settled whether issue 33's carry monitor reads this hand correctly",
+   "The extra condition under moves holds"],
   "otherwise": "Report the loss. The held-out scenes stay unused.",
+  "moves": {
+    "recorded": "2026-12-27, before any arm result with the new weights and before any move on these scenes",
+    "note": "The same scenes and objects, moved 8 cm or more in a fixed direction and set down. Correct target supplied. Graded by the unchanged verifier.",
+    "extra_go_condition": "Adapted verified moves are at least those of the pilot weights with their own code, and no more moves touch or shift a neighbour than with the pilot, give or take one"
+  },
+  "friction": "2026-12-27: the G1 bench now has elliptic cones and impratio 10 (dc75770). The SO-101 bench always had both. G1 results from before are not compared with later ones.",
   "first_seed": 62700000,
   "repeats": 4,
   "scenes": [["avocado", "lemon", "cup"], ["fish", "water bottle", "sponge"], ["apple", "water bottle", "lemon"]],
