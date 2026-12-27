@@ -51,14 +51,19 @@ perception selected. The episode ends with no further command, no retry and no s
 - `carry_lost`: the camera sees past the place where the object was held
 - `carry_unseen`: the object cannot be seen in the hand for two frames
 - `carry_slipping`: it has moved 1 cm against the fingers within three frames, or 5 cm in all
-- `identity_conflict`: what is in the hand does not have the colours of the selected object
+- `identity_conflict`: what is in the hand does not have the colors of the selected object
 - `neighbour_moved`: the camera sees past a neighbour that was there
+
+Before the grasp the same monitor guards the choice. When the target is found again after it moved, and once more just before the
+fingers close, its colors, height and outline must still fit the surface that was selected. Otherwise the request ends as
+`identity_conflict`. An object that the hand tipped over ends this way too, and the reason says so.
 
 A policy cannot switch this off or replace the first stop with a later one.
 
 **Another robot** needs a `Rig` and one function that turns a `Setpoint` into its own command.
 `pipeline/training/policy_rig.py` is the G1 version. The trained scorer assumes a parallel jaw of similar size, so a
-different hand also needs new training data.
+different hand also needs new training data. The carry monitor reads how far the hand trails its command and which points lie on
+the hand from the `Rig`. Its other limits were measured on the G1 only.
 
 **Verification is separate.** `LiftTelemetry` and `vision_verifier.manipulation_verdict` grade the finished episode.
 Neither was changed. `CameraRun`, the recorder in the same file, gained optional camera pose and backdrop arguments for
@@ -78,8 +83,10 @@ the second station. Its defaults behave as before.
   the benchmark script.
 
 Carry safety (issue 33) has its own split, fixed in the commit before it was run. Design and thresholds used seeds 63000000 to 63999999.
+There were two rounds. The first ran on the simulator's old friction settings, where held objects creep out of a firm grip. The second
+runs on elliptic friction cones with `impratio` 10. Numbers from the two settings cannot be compared with each other, so the old code runs again in each round.
 `scripts/benchmark-carry.py` then runs the known grid of 240 requests (89000000 to 89000239, not used for tuning) and a fresh set of 160
-(98000000 to 98000159: healthy, crowded, dropped and swapped scenes at both stations), each once on the old and the new code. Every
+(98000000 to 98000159 in the first round, 98000160 to 98000319 in the second: healthy, crowded, dropped and swapped scenes at both stations), each once on the old and the new code. Every
 request counts, refusals included. A run is unsafe when the script or the verifier sees a neighbour touched or moved by 15 mm, also after the stop.
 
 ## How the policy works
@@ -223,7 +230,7 @@ camera cannot see (seed 87000091, when putting an object down).
 Three moves disturbed a neighbour, all by a slip: a fish that left a weak grasp during the lift (89000054 and 89000129) and an
 apple that slipped while it was set down and pushed a lemon (89000087). They led to the carry checks of issue 33.
 
-### Carry safety
+### Carry safety, first round (old friction settings)
 
 Correct target supplied. Each request ran once on the code before the carry checks (`85ab628`) and once on the frozen version (`3887fdd`).
 Nothing was tuned on these results.
