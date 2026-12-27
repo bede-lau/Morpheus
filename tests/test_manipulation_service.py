@@ -187,6 +187,10 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
                                          ": run python pipeline/training/prepare_vision.py --model manipulation.")
                         self.assertFalse(job.get("commanded_control_steps"))
                         self.assertFalse(job["frames"])
+            os.environ.pop("MORPHEUS_GRASP_MODEL",None)
+            job = await self.job(robot="so101")
+            self.assertEqual((job["status"],job["commanded_control_steps"]),("failed",0))
+            self.assertIn("(grasp-so101.pt) are missing: they are not published",job["error"])
             motion.assert_not_called()
 
     async def test_a_person_can_answer_which_object_is_meant(self):

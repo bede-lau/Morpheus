@@ -1,13 +1,16 @@
 """Properties of the grasp trainer that need no trained weights."""
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from functools import partial
 import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
 import math
 from pathlib import Path
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -77,32 +80,52 @@ class RobotTests(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
-    """The checked download of the tested weights, from a local address instead of the network."""
-    def test_only_the_tested_file_is_installed_and_another_is_kept_aside(self):
+    """The checked download of the tested weights, from a server on this machine instead of the release page."""
+    def test_only_the_tested_file_is_installed_and_every_failure_is_one_sentence(self):
         from pipeline.training import prepare_vision as P
         with tempfile.TemporaryDirectory() as folder:
             source,root = Path(folder)/"published",Path(folder)/"assets"
             source.mkdir()
-            (source/"grasp-v2.pt").write_bytes(b"tested")
             target = root/"manipulation/grasp-v2.pt"
             listed = json.dumps({"manipulation/grasp-v2.pt":hashlib.sha256(b"tested").hexdigest()})
-            def fetch(address):
-                with mock.patch.object(P,"ROOT",root), mock.patch.object(P,"WEIGHTS",address), \
-                        mock.patch.object(P.Path,"read_text",return_value=listed), mock.patch("sys.argv",["x","--model","manipulation"]):
+            quiet = type("Quiet",(SimpleHTTPRequestHandler,),dict(log_message=lambda *a:None))
+            server = ThreadingHTTPServer(("127.0.0.1",0),partial(quiet,directory=source))
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            def fetch(port=server.server_port):
+                with mock.patch.object(P,"ROOT",root), mock.patch.object(P,"WEIGHTS",f"http://127.0.0.1:{port}/"), \
+                        mock.patch.object(P.Path,"read_text",return_value=listed), mock.patch("sys.argv",["x","--model","manipulation"]), \
+                        redirect_stdout(io.StringIO()):
                     P.main()
-            with self.assertRaisesRegex(SystemExit,"not published yet"):
-                fetch(None)
-            self.assertFalse(target.exists())
-            fetch(source.as_uri()+"/")
+            def refused(words):
+                before = target.read_bytes() if target.exists() else None
+                with self.assertRaises(SystemExit) as caught:
+                    fetch()
+                self.assertRegex(str(caught.exception),words)
+                self.assertNotIn("\n",str(caught.exception))
+                self.assertEqual(target.read_bytes() if target.exists() else None,before)
+                self.assertEqual([p.name for p in target.parent.iterdir()],[target.name] if before is not None else [])     # nothing partial
+            refused(r"^grasp-v2.pt could not be downloaded from http://\S+ \(.*404")
+            (source/"grasp-v2.pt").write_bytes(b"something else")
+            refused("^grasp-v2.pt was not installed, because the file at .* is not the tested one")
+            (source/"grasp-v2.pt").write_bytes(b"tested")
+            fetch()
             self.assertEqual(target.read_bytes(),b"tested")
             target.write_bytes(b"cut off")
-            fetch(source.as_uri()+"/")
-            self.assertEqual((target.read_bytes(),target.with_suffix(".replaced").read_bytes()),(b"tested",b"cut off"))
-            target.write_bytes(b"own")
             (source/"grasp-v2.pt").write_bytes(b"something else")
-            with self.assertRaisesRegex(ValueError,"Checksum mismatch"):
-                fetch(source.as_uri()+"/")
-            self.assertEqual(target.read_bytes(),b"own")
+            refused("is not the tested one")
+            (source/"grasp-v2.pt").write_bytes(b"tested")
+            fetch()
+            self.assertEqual((target.read_bytes(),target.with_suffix(".replaced").read_bytes()),(b"tested",b"cut off"))
+
+    def test_an_arm_without_published_weights_says_so(self):
+        from pipeline.training.so101_rig import SO101
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(grasp_model,"ROOT",Path(folder)):
+            with self.assertRaises(grasp_model.ModelMissing) as caught:
+                grasp_model.load(rig=SO101)
+        self.assertEqual(str(caught.exception),"The robot did not move, because its grasp weights (grasp-so101.pt) are missing: "
+                         "they are not published, and docs/ADDING_A_ROBOT.md says how to train them for so101.")
 
 
 def surface(width, length, height, yaw=0.):

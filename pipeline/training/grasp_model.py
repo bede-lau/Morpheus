@@ -346,7 +346,7 @@ def _load(filename, stamp, rig, expected):
 
 def _refusal(what, rig):
     """One sentence for the page. The weights load before anything moves."""
-    help = f"run {FETCH}" if rig.name in TESTED else "the documentation of this robot says how to make them"
+    help = f"run {FETCH}" if rig.name in TESTED else f"they are not published, and docs/ADDING_A_ROBOT.md says how to train them for {rig.name}"
     return ModelMissing(f"The robot did not move, because its grasp weights ({path(rig).name}) {what}: {help}.")
 
 

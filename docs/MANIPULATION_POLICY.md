@@ -365,8 +365,8 @@ SHA-256 against `pipeline/training/vision_assets.json` and puts it in `.morpheus
 python pipeline/training/prepare_vision.py --model manipulation
 ```
 
-The file is not published yet, so for now the command only says where to put it. If the file is missing, damaged or a
-different one, the request is refused before the arm moves, and the page says why.
+The file belongs to release v0.1.0. If it cannot be fetched or is not the tested one, the command says so and changes nothing.
+If the installed file is missing, damaged or a different one, the request is refused before the arm moves, and the page says why.
 
 `python -m pipeline.training.train_grasp` makes new weights. They are not the tested ones, so the app refuses them until
 `MORPHEUS_GRASP_MODEL=/full/path/grasp-v2.pt` names the file.
