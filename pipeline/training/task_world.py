@@ -74,7 +74,7 @@ class _Located(SemanticTracker):
     """All the usual checks on one name, with the choice already made for every name together."""
     located = None
 
-    def _select_calibrated(self, candidates, rgb, depth, camera):
+    def _select_calibrated(self, candidates, rgb, depth, camera, closer=None):
         selected,evidence = self.located
         if selected is None:
             raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
@@ -215,6 +215,19 @@ class SimulatedWorld:
             before = now
         raise Fault("target_moved","Something in view kept moving.")
 
+    def _closer(self, first):
+        """The same view at the same moment with twice the detail, or None if that picture is no good. The arm does not move."""
+        sensor = self.sensor.closer()
+        frame = sensor.capture(self.data,step=self.step,phase="look")
+        self.backdrops.append(sensor.backdrop_provenance())
+        camera = dict(sensor.calibration,work_volume=self.camera["work_volume"],pixel_scale=sensor.pixel_scale)
+        try:
+            check_frame(frame.rgb,frame.depth,first.t,shape=(camera["height"],camera["width"]),previous_t=None,now=first.t,
+                        limits=(camera["depth_min"],camera["depth_max"]))
+        except InvalidObservation:
+            return None
+        return None if integrity_reason(frame.rgb,frame.depth,camera) is not None else (frame.rgb,frame.depth,camera)
+
     def _view(self, points, rgb):
         """An encoding of the picture around a surface, to know it again after a restart."""
         t = np.asarray(self.camera["T_mount_camera"]).reshape(4,4)
@@ -236,7 +249,12 @@ class SimulatedWorld:
             views,query,bare,model=model,confirmer=semantic_owl.load())
         if name not in self.located:
             shown = {n:m["shown"] for n,m in self.memory.items() if m.get("shown")}
-            self.located = semantic_ranking.locate(found,[*self.pending,name],frame.rgb,frame.depth,self.camera,model,examples=shown)
+            find = partial(semantic_ranking.locate,found,[*self.pending,name],frame.rgb,frame.depth,self.camera,model,examples=shown)
+            self.located = find()
+            closer = self._closer(frame) if any(e.get("look_again") for _,e in self.located.values()) else None
+            if closer is not None:
+                self.located = find(closer=closer)
+            self.located = {n:(c,{k:v for k,v in e.items() if k!="look_again"}) for n,(c,e) in self.located.items()}
         tracker = _Located(self.camera,name,model.score,{},None,model.embed,
                                   (self.memory.get(name) or {}).get("view"),supports)
         tracker.located = self.located[name]

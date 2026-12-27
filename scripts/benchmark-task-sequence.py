@@ -74,7 +74,8 @@ def point_out(kind, session):
         for c in semantic_perception.discover_candidates(rgb,depth,camera):
             i = scenes.owner(c,shown,camera)
             if i>=0 and view["categories"][i]==scenes.asset(kind) and len(c.grasp_cloud[0])>=100:
-                return [semantic_ranking.example(c,rgb,depth,camera,semantic_model.load())]
+                fine = scenes.frame(view,8)
+                return [semantic_ranking.example(c,rgb,depth,camera,semantic_model.load(),closer=(fine[0],fine[1],fine[3]))]
     raise RuntimeError("No clear view of the "+kind)
 
 
@@ -149,6 +150,55 @@ def run(job):
                 seconds=round(time.time()-start,1),simulated_s=round(float(world.data.time),1))
 
 
+def look(job):
+    """Recognition and planning only: would the request start? No command is sent. Every name is then swapped, one at a time,
+    for each kind that is not in the scene. A swapped request that starts is a wrong start."""
+    from pipeline.training import task_plan, task_sequence
+    catalogue(job)
+    began,world,rows = time.time(),build(job),[]
+    present = [k for k in (*KINDS,"book") if scenes.asset(k) in job["categories"]]
+    named = [k for k in present if k in job["text"]]
+    if job["names"]=="shown":           # a person may also have shown an object that is not here now
+        for kind in (*KINDS,"book"):
+            world.memory.setdefault(kind,{}).setdefault("shown",point_out(kind,job["seed"]%6))
+    for old,new in [(None,None),*((n,a) for n in named for a in (*KINDS,"book") if a not in present)]:
+        text = job["text"] if old is None else job["text"].replace(old,new)
+        world.mine.clear(),world.expected.clear(),world.recognized.clear()      # nothing is known from the request before
+        with tempfile.TemporaryDirectory() as folder:
+            task = task_sequence.start(text,world,Path(folder)/"task.json")
+        picked = {}
+        for name,item in (task.seen.objects if task.seen is not None else {}).items():
+            picked[name] = item["status"]
+            if item["status"]=="seen":
+                at = np.asarray(item["position"])[:2]
+                gaps = [math.dist(at,world_to_base(world.data.xpos[b])[:2]) for b in world.bench.props]
+                got = min(range(len(gaps)),key=gaps.__getitem__)
+                right = world.items[got]["category"]==scenes.asset(name) and gaps[got]<.06
+                picked[name] = "right" if right else f"wrong: {world.items[got]['category'] if gaps[got]<.06 else 'clutter'}"
+        rows.append(dict(text=text,absent=new,instead_of=old,status=task.status,code=(task.record["stop"] or {}).get("code"),picked=picked))
+    assert world.commands==0
+    return dict(job,rows=rows,seconds=round(time.time()-began,1))
+
+
+def world_to_base(at):
+    from pipeline.training.policy_rig import to_base
+    return to_base(at)
+
+
+def summarize_looks(rows):
+    out = {}
+    for group in ("every object present","one object absent"):
+        part = [r for job in rows for r in job["rows"] if (r["absent"] is None)==(group=="every object present")]
+        found = [r for r in part if r["picked"] and all(v=="right" or v.startswith("wrong") for v in r["picked"].values())]
+        wrong = [r for r in part if any(v.startswith("wrong") for v in r["picked"].values())]
+        out[group] = dict(requests=len(part),every_name_matched=len(found),
+                          every_name_matched_rightly=sum(all(v=="right" for v in r["picked"].values()) for r in found),
+                          some_name_matched_wrongly=len(wrong),would_start=sum(r["status"]=="ready" for r in part),
+                          would_start_wrongly=sum(r["status"]=="ready" and (r["absent"] is not None or r in wrong) for r in part),
+                          codes=dict(Counter(str(r["code"]) for r in part)))
+    return out
+
+
 def summarize(rows):
     out = {}
     for station in ("all",*sorted({r["station"] for r in rows})):
@@ -191,6 +241,7 @@ def main():
     parser.add_argument("--count",type=int,default=24)
     parser.add_argument("--built-in",action="store_true",help="only the built-in catalogue, as in the app")
     parser.add_argument("--workers",type=int,default=1)
+    parser.add_argument("--look-only",action="store_true",help="recognise and plan, but never move; also with one object absent")
     parser.add_argument("--requests",action="store_true",help="only score how the listed requests are read")
     parser.add_argument("--out",type=Path,help="JSON lines file; finished cases are kept on restart")
     args = parser.parse_args()
@@ -204,12 +255,16 @@ def main():
     done = {r["seed"] for r in rows}
     todo = [dict(j,names=args.names,props=kinds,built_in=args.built_in) for j in jobs(args.set,args.first,args.count) if j["seed"] not in done]
     with ProcessPoolExecutor(args.workers) as pool, args.out.open("a") as stream:
-        for row in pool.map(run,todo):
+        for row in pool.map(look if args.look_only else run,todo):
             rows.append(row)
             stream.write(json.dumps(row)+"\n")
             stream.flush()
+            if args.look_only:
+                print(row["seed"],row["rows"][0]["status"],row["rows"][0]["picked"],"absent but started",
+                      sum(r["status"]=="ready" for r in row["rows"][1:]),row["seconds"],"s",flush=True)
+                continue
             print(row["seed"],row["station"],row["text"],"|",row["status"],row["code"],row.get("failed_step"),row["seconds"],"s",flush=True)
-    print(json.dumps(summarize(rows),indent=1))
+    print(json.dumps((summarize_looks if args.look_only else summarize)(rows),indent=1))
 
 
 if __name__=="__main__":

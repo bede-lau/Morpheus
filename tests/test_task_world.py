@@ -480,3 +480,36 @@ def test_shape_tells_a_moved_object_from_a_tipped_one():
     # A fish moved to one side is called changed although it still stands, probably because the hand hides its top.
     # That ends as "not confirmed", never as a wrong "done", so the limits stay as they are.
     assert {k for k,c in moved if c}<={"fish"}
+
+
+@pytest.mark.parametrize("station",["kitchen","workshop"])
+def test_an_unsure_name_gets_a_closer_picture_without_any_motion(tmp_path, station):
+    """The first picture settles nothing. The second look must be of the same moment, twice as fine, and for all names at once."""
+    asked = []
+    def locate(found, names, rgb, depth, camera, model, *, closer=None, examples=None):
+        asked.append((tuple(names),None if closer is None else closer[0].shape))
+        return {n:(None,dict(status="absent",query=n,look_again=True)) if closer is None else (None,dict(status="unsure",query=n)) for n in names}
+    items = semantic_scene.scene(82000000,categories=("cup","sponge"))
+    with mock.patch.object(grasp_model,"load",Centered):
+        room = SimulatedWorld(items,station=station)
+    model = mock.Mock(score=None,embed=None)
+    with (mock.patch.object(world_module.semantic_ranking,"locate",locate),mock.patch.object(world_module.semantic_ranking,"explain",lambda *a:"Not sure."),
+          mock.patch.object(world_module.semantic_model,"load",lambda:model)):
+        before = room.data.qpos.copy()
+        task = S.start("move the cup to the left, then move the sponge forward",room,tmp_path/"c.json")
+    assert task.status=="refused" and task.record["stop"]["code"]=="unsure" and room.commands==0
+    height,width = room.camera["height"],room.camera["width"]
+    assert asked==[(("cup","sponge","cup"),None),(("cup","sponge","cup"),(2*height,2*width,3))]
+    assert np.allclose(before,room.data.qpos,atol=.002)
+
+
+def test_a_dark_closer_picture_leaves_the_first_answer(tmp_path):
+    with mock.patch.object(grasp_model,"load",Centered):
+        room = SimulatedWorld(semantic_scene.scene(82000000,categories=("cup",)))
+    first = room._still()
+    shot = room._closer(first)
+    assert shot is not None and shot[2]["width"]==2*room.camera["width"]
+    twin = room.sensor.closer()
+    dark = lambda *a,**k:replace(type(twin).capture(twin,*a,**k),depth=np.zeros((2*room.camera["height"],2*room.camera["width"]),np.float32))
+    with mock.patch.object(twin,"capture",dark):
+        assert room._closer(first) is None

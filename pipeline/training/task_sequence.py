@@ -29,6 +29,7 @@ NEVER_RESUMED = {"not_confirmed","blind","stale_observation","invalid_observatio
                  "carry_lost","carry_unseen","carry_slipping","identity_conflict"}
 REASONS = {
     "absent":"I cannot find it in view.",
+    "unsure":"I am not sure which object that is.",
     "ambiguous":"More than one object in view could be it.",
     "same_object":"Two of the names seem to mean one object.",
     "unsupported_description":"A camera cannot check that description.",
@@ -310,7 +311,7 @@ class Run:
                 problem = self.world.preflight(self.plan,self.seen,done)
             if problem is not None:
                 code = problem[0]
-                if state["tries"] and code in ("absent","ambiguous"):
+                if state["tries"] and code in ("absent","ambiguous","unsure"):
                     target = self.seen.objects[step.target]["status"]!="seen"
                     code = ("target_lost" if code=="absent" else "target_ambiguous") if target else "reference_lost"
                 return self._stop(code,problem[1],i=i,state="failed" if state["tries"] else None)
