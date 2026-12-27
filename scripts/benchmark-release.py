@@ -11,6 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -159,6 +160,28 @@ def table(rows):
                 codes=dict(Counter(str(r["code"]) for r in rows if not r["completed"]).most_common()))
 
 
+def interval(k, n):
+    """Exact two-sided 95% interval (Clopper-Pearson) for k cases in n requests, by bisection."""
+    def solve(tail, target):        # tail falls as p grows
+        low,high = 0.,1.
+        for _ in range(60):
+            p = (low+high)/2
+            low,high = (p,high) if tail(p)>target else (low,p)
+        return round(low,4)
+    below = lambda m,p:sum(math.comb(n,i)*p**i*(1-p)**(n-i) for i in range(m+1))
+    return [0. if k==0 else solve(lambda p:below(k-1,p),.975),1. if k==n else solve(lambda p:below(k,p),.025)]
+
+
+def zeros(old, release, measured):
+    """What the two zero counts can show, beside the old code on the same 120 requests."""
+    out = {}
+    for name,rows in (("old, compared requests",old),("release, compared requests",release),("release, all requests",[*release,*measured])):
+        acted = [r for r in rows if r["moved"]]
+        out[name] = {kind:dict(count=k,requests=len(rows),interval=interval(k,len(rows)),with_motion=len(acted),interval_with_motion=interval(k,len(acted)))
+                     for kind in ("unsafe","false_done") if rows and acted for k in [sum(bool(r[kind]) for r in rows)]}
+    return out
+
+
 def judge(old, release, measured, plan):
     """The rule of release-split.json. A missing or broken row fails the check."""
     a,b = {r["seed"]:r for r in old},{r["seed"]:r for r in release}
@@ -171,6 +194,8 @@ def judge(old, release, measured, plan):
                 same_scenes=all(np.allclose(a[s]["scene"],b[s]["scene"],atol=.002) for s in both),
                 no_unsafe_move=not any(r["unsafe"] for r in mine),no_false_done=not any(r["false_done"] for r in mine),
                 no_fewer_completed=sum(r["completed"] for r in release)>=sum(r["completed"] for r in old),
+                zeros=zeros(old,release,measured),
+                old_failures=[dict(seed=s,text=a[s].get("text"),old=a[s]["code"],release=b[s]["code"] or "completed") for s in sorted(set(a)&set(b)) if not a[s]["completed"]],
                 lost=[s for s in sorted(set(a)&set(b)) if a[s]["completed"] and not b[s]["completed"]],
                 won=[s for s in sorted(set(a)&set(b)) if b[s]["completed"] and not a[s]["completed"]])
 

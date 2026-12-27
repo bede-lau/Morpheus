@@ -50,7 +50,11 @@
   "runs that the robot thought done but the check failed",
   "results by object and action",
   "every request that the old code completed and the release did not",
-  "unsafe moves of the old code"
+  "unsafe moves of the old code",
+  "a 95% interval (Clopper-Pearson) for both zero counts, over all requests and over those in which the arm moved",
+  "every failure of the old code beside the release's result on the same request"
  ],
- "after": "Run once. No repeat and no change of the rule. A failed rule goes to the user with the numbers and a trace of each unsafe move."
+ "after": "Run once. No repeat and no change of the rule. A failed rule goes to the user with the numbers and a trace of each unsafe move.",
+ "what_it_can_show": "Zero cases in 152 requests still allow a true rate of up to 2.4% (95% interval). Refused requests cannot cause an accident, so the interval over requests with motion is the honest one and will be wider.",
+ "expected_weak_point": "Before this check, issue 29 found bottle in 3 of 24 and tape roll in 0 of 24 scenes by name. Both are refused without motion. They stay in the check."
 }
