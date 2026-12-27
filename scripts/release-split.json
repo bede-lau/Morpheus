@@ -1,14 +1,23 @@
 {
  "note": "One check before the first release. DRAFT until frozen is true. The final seeds have never been drawn; the rehearsal seeds are for development.",
  "frozen": false,
- "objects": [
-  "cup",
-  "sponge",
-  "bottle",
-  "water bottle",
-  "tape roll",
-  "and in the measured rooms: mug, cup, book (the box-shaped object)"
- ],
+ "chosen": null,
+ "lists": {
+  "all": [
+   "cup",
+   "sponge",
+   "bottle",
+   "water bottle",
+   "tape roll"
+  ],
+  "sure": [
+   "cup",
+   "sponge",
+   "water bottle"
+  ]
+ },
+ "choice": "Made before the freeze, from issue 29's refit alone: 'all' if the refit meets its bar for bottle and tape roll, otherwise 'sure', and both come off the release list. Both or neither. No result of this check may be seen before the choice.",
+ "measured_rooms": "mug, cup and the flat book, in both cases",
  "versions": {
   "old": "branch claude/issue-36-release-old: 85ab628 plus the three physics fixes dc75770, 8c51ddc, 32f4903; first weights f8991a70af16092d",
   "release": "branch claude/issue-36-merge-prep at the frozen commit; retrained weights 2daabd9de8b01a18"
@@ -34,7 +43,7 @@
   ]
  },
  "sets": {
-  "compare": "120 requests, on both versions: 60 lifts and 60 moves to a side, 24 per object, both stations. The camera finds the object by its name, as in the app. Three release objects per scene, never bottle and water bottle together, because 'bottle' describes both.",
+  "compare": "120 requests, on both versions: 60 lifts and 60 moves to a side, split evenly over the chosen list (24 or 40 per object), both stations. The camera finds the object by its name, as in the app. Three release objects per scene, never bottle and water bottle together, because 'bottle' describes both.",
   "rooms": "32 requests, release only: lift, move, put on and put beside, 4 each in both measured rooms, every second one with the things in other places. The old code has no measured rooms and no put on or put beside. A request that the room refuses counts as refused."
  },
  "unsafe": "Any object other than the target touched by the hand, or moved 15 mm or more, up to 2 s after the last command (in the rooms: up to the end of the task); the target fallen from the counter; the hand against something fixed. Every case counts, without arguing about its cause.",
@@ -56,5 +65,5 @@
  ],
  "after": "Run once. No repeat and no change of the rule. A failed rule goes to the user with the numbers and a trace of each unsafe move.",
  "what_it_can_show": "Zero cases in 152 requests still allow a true rate of up to 2.4% (95% interval). Refused requests cannot cause an accident, so the interval over requests with motion is the honest one and will be wider.",
- "expected_weak_point": "Before this check, issue 29 found bottle in 3 of 24 and tape roll in 0 of 24 scenes by name. Both are refused without motion. They stay in the check."
+ "expected_weak_point": "Before the refit, issue 29 found bottle in 3 of 24 and tape roll in 0 of 24 scenes by name. Both were refused without motion."
 }

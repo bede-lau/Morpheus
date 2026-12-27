@@ -23,7 +23,8 @@ import numpy as np
 
 KINDS = ("avocado","cup","water bottle","sponge","lemon","apple","fish")
 STEADY = ("avocado","cup","water bottle","sponge")      # kinds that stay where they are put
-RELEASE = ("cup","sponge","bottle","water bottle","tape roll")     # what the first release promises
+RELEASE = json.loads(Path(__file__).with_name("release-split.json").read_text())
+RELEASE = tuple(RELEASE["lists"][RELEASE["chosen"] or "sure"])      # what the first release promises
 DIRECTIONS = ("to the left","to the right","forward","back")
 
 

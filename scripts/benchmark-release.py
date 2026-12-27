@@ -24,20 +24,19 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parents[1]
 SPLIT = Path(__file__).with_name("release-split.json")
-OBJECTS = ("cup","sponge","bottle","water bottle","tape roll")
 DIRECTIONS = {"left":(0,-1),"right":(0,1),"forward":(-1,0),"back":(1,0)}     # in the world; the robot faces -x
 ROOMS,ROOM_ACTIONS = ("galley","reading-room"),("lift","move","on","beside")
 FALLEN = .10        # meters below its start: the target has left the counter
 
 
-def compared(first, count):
+def compared(first, count, objects):
     """Every object equally often, half lifts and half moves, over both stations, layouts and ways of placing."""
     rows = []
     for i in range(count):
-        seed,target,k = first+i,OBJECTS[i%5],i//5
+        seed,target,k = first+i,objects[i%len(objects)],i//len(objects)
         rng = np.random.default_rng(seed)
         # "bottle" also describes the water bottle, so the two are never in one scene.
-        others = [o for o in OBJECTS if o!=target and not (o.endswith("bottle") and target.endswith("bottle"))]
+        others = [o for o in objects if o!=target and not (o.endswith("bottle") and target.endswith("bottle"))]
         while True:
             pair = [str(o) for o in rng.choice(others,2,replace=False)]
             if not all(o.endswith("bottle") for o in pair):
@@ -182,10 +181,10 @@ def zeros(old, release, measured):
     return out
 
 
-def judge(old, release, measured, plan):
+def judge(old, release, measured, plan, objects):
     """The rule of release-split.json. A missing or broken row fails the check."""
     a,b = {r["seed"]:r for r in old},{r["seed"]:r for r in release}
-    wanted = {j["seed"] for j in compared(*plan["compare"])}
+    wanted = {j["seed"] for j in compared(*plan["compare"],objects)}
     places = {j["seed"] for j in rooms(*plan["rooms"])}
     both = [s for s in sorted(set(a)&set(b)) if a[s].get("scene") and b[s].get("scene")]
     mine = [*release,*measured]
@@ -204,22 +203,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("part",choices=("compare","rooms","judge"))
     parser.add_argument("--seeds",choices=("final","rehearsal"),default="rehearsal")
+    parser.add_argument("--list",choices=("all","sure"),default="sure",help="which object list a rehearsal uses; the final one is in the split")
     parser.add_argument("--root",type=Path,default=HERE)
     parser.add_argument("--out",type=Path,help="JSON lines file; finished requests are kept on restart")
     parser.add_argument("--rows",type=Path,nargs=3,metavar=("OLD","RELEASE","ROOMS"))
     args = parser.parse_args()
     split = json.loads(SPLIT.read_text())
     plan = split[args.seeds]
+    if args.seeds=="final" and not (split["frozen"] and split["chosen"]):
+        raise SystemExit("The final requests are not frozen yet.")
+    objects = split["lists"][split["chosen"] if args.seeds=="final" else args.list]
     read = lambda path:[json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     if args.part=="judge":
         old,release,measured = map(read,args.rows)
-        print(json.dumps(dict(old=table(old),release=table(release),measured_rooms=table(measured),rule=judge(old,release,measured,plan)),indent=1))
+        print(json.dumps(dict(old=table(old),release=table(release),measured_rooms=table(measured),rule=judge(old,release,measured,plan,objects)),indent=1))
         return
-    if args.seeds=="final" and not split["frozen"]:
-        raise SystemExit("The final requests are not frozen yet.")
     rows = read(args.out)
     done = {r["seed"] for r in rows}
-    todo = [(str(args.root.resolve()),j) for j in (compared if args.part=="compare" else rooms)(*plan[args.part]) if j["seed"] not in done]
+    todo = [(str(args.root.resolve()),j) for j in (compared(*plan["compare"],objects) if args.part=="compare" else rooms(*plan["rooms"])) if j["seed"] not in done]
     with ProcessPoolExecutor(1) as pool, args.out.open("a") as out:
         for row in pool.map(run,todo):
             rows.append(row)
