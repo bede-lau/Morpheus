@@ -369,7 +369,7 @@ export default function Discovery(){
                   Choose one direction or axis where shown. Join complete goals with “and”.</p></>}
               {room==='kitchen'&&<p className="hint">For cupboard and lift goals, try “Open the cupboard to 55 degrees” or
                 “Pick up unfamiliar object 314”. Include “inside” with a cupboard-opening goal to lift from the shelf.</p>}
-              <p className="hint">Up to {run?.progress.budget??192} trials, with 12 control segments for pushing and 18 for
+              <p className="hint">Up to {run?.progress.budget??96} trials, with 12 control segments for pushing and 18 for
                 cupboard and lift tasks. New tasks may not converge; the verified examples are a starting point.</p>
             </Fold>}
           </div>

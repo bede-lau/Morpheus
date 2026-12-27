@@ -17,12 +17,13 @@ from .discovery_search import LIMITS, MAX_SEGMENTS, MAX_TICKS, MIN_TICKS, contac
 from .vision_policy import POLICY, Blind, Feedback, goal_labels, learn, valid_action
 from .vision_verifier import CameraRun
 
-DEFAULT_BUDGET = 192
+DEFAULT_BUDGET = 192            # tries of the offline search, which reads the state
+CAMERA_BUDGET = 96              # tries to learn any push from the camera. More found nothing new in 54 development pushes
 MAX_BUDGET = 384
 REPLAN_BUDGET = 48
 FRESH_REPLAN_BUDGET = 72
 _SCHEMA = 2
-_WALL_LIMIT = 16.
+_WALL_LIMIT = 90.               # s: only a safety stop, so that a busy computer gives the same result as a quiet one
 _MAX_STEPS = 200_000
 
 
@@ -162,13 +163,15 @@ def _exploration(bench, start_seed, seed):
                 extend=extend if multiple else None)
 
 
-def discover(room, goals, *, seed=0, budget=DEFAULT_BUDGET, check=None, progress=None,
+def discover(room, goals, *, seed=0, budget=None, check=None, progress=None,
              clock=time.monotonic, observation="camera", frame_hook=None) -> Skill | Failure:
     if observation not in ("state","camera") or frame_hook is not None and observation!="camera":
         raise ValueError("Expected camera observation or explicit offline state")
     room = get_room(room)
     normalized, active, excluded = compile_goals(room, goals)
     _seed(seed)
+    if budget is None:
+        budget = CAMERA_BUDGET if observation=="camera" else DEFAULT_BUDGET
     if type(budget) is not int or not 1 <= budget <= MAX_BUDGET:
         raise ValueError(f"budget must be between 1 and {MAX_BUDGET}")
     bench = Bench(room, normalized, active, excluded)

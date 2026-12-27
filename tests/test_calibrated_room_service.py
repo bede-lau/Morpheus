@@ -305,8 +305,23 @@ def test_a_push_says_why_its_search_ended_and_different_pushes_are_different(tmp
     assert len(texts) == len(set(texts)) > 8
     assert set(scan_room.examples(room)) <= set(texts)
     goals = parse_request(room, "Push the tin 10 cm to the left")
-    now = iter(range(0, 10_000, 5))
+    now = iter(range(0, 10_000, 40))
     late = discovery.discover(room, goals, clock=lambda: next(now))
     assert late["status"] == "failed" and late["metrics"]["search"]["stopped"] == "time"
+    assert discovery.CAMERA_BUDGET == 96 and discovery.REPLAN_BUDGET == 48 and discovery._WALL_LIMIT == 90.
     few = discovery.discover(room, goals, budget=1)
     assert few["metrics"]["search"]["stopped"] == "tries" and few["metrics"]["search"]["tries"] == 1
+
+
+def test_a_push_stopped_by_the_clock_is_not_called_a_failed_push(tmp_path, monkeypatch):
+    store = RoomStore(tmp_path / "rooms")
+    room = store.cell(saved(store, "galley"))
+    goals = parse_request(room, "Push the tin 10 cm to the left")
+
+    def ask(stopped):
+        monkeypatch.setattr(discovery, "discover", lambda *a, **k: dict(status="failed", reason="not_settled", frames=[], perception={}, metrics=dict(search=dict(stopped=stopped))))
+        result = {}
+        DiscoveryJobs._push(dict(room="galley", goals=goals, progress={}), result, 0, tmp_path / "skills.json", lambda: True, lambda: 0., lambda p: None, scene=(room, goals))
+        return result
+    assert ask("time")["failure_code"] == "ran_out_of_time" and "ran out of time" in ask("time")["error"]
+    assert "failure_code" not in ask("tries") and ask("tries")["error"] == "Not settled."
