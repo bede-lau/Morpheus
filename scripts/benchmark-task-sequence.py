@@ -96,6 +96,13 @@ def run(job):
     start = time.time()
     try:
         world = build(job)
+        way_back,park = [],world.park
+        def parked():                   # the count of wrong moves covers only the tries, so contact on the way home is kept apart
+            outcome = park()
+            if not outcome.ok:
+                way_back.append(dict(code=outcome.code,after_try=len(world.attempts),evidence=outcome.evidence))
+            return outcome
+        world.park = parked
         with tempfile.TemporaryDirectory() as folder:
             task = task_sequence.start(job["text"],world,Path(folder)/"task.json")
             final = task.go()
@@ -108,7 +115,7 @@ def run(job):
     return dict(job,status=final["status"],code=stop.get("code"),reason=stop.get("reason"),failed_step=stop.get("step"),
                 steps=[{k:s[k] for k in ("state","tries","failures","commands")} for s in final["steps"]],
                 commands=final["commands"],replans=final["replans"],attempts=world.attempts,truth=truth,
-                wrong_move=any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in world.attempts),
+                wrong_move_in_tries=any(a["evidence"]["touched"] or a["evidence"]["other_motion_m"]>=.015 for a in world.attempts),way_back=way_back,
                 false_done=final["status"]=="done" and not all(truth),
                 seconds=round(time.time()-start,1),simulated_s=round(float(world.data.time),1))
 
@@ -123,7 +130,8 @@ def summarize(rows):
                             stopped_after_motion=sum(r["commands"]>0 and r["status"]!="done" for r in part),first_step=len(first),
                             whole_task=len(both),second_after_first=[len(both),len(first)],
                             commands_on_refused=sum(r["commands"] for r in part if r["status"]=="refused"),
-                            wrong_moves=sum(r.get("wrong_move",False) for r in part),false_done=sum(r.get("false_done",False) for r in part),
+                            wrong_moves_in_tries_only=sum(r.get("wrong_move_in_tries",r.get("wrong_move",False)) for r in part),
+                            stopped_on_way_back=sum(any(w["code"] in ("distractor_contact","distractor_motion") for w in r["way_back"]) for r in part) if all("way_back" in r for r in part) else None,false_done=sum(r.get("false_done",False) for r in part),
                             retries=sum(r.get("replans",0) for r in part),
                             codes=dict(Counter(f"{r.get('failed_step') or 'check'}:{r['code']}" for r in part if r["code"])),
                             median_seconds=float(np.median([r["seconds"] for r in part])))
