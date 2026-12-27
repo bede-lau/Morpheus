@@ -60,6 +60,10 @@ fingers close, its colors, height and outline must still fit the surface that wa
 
 A policy cannot switch this off or replace the first stop with a later one.
 
+After a failed grasp the hand lets go slowly: it opens at 16 mm/s and rises at 60 mm/s for the first 5 cm, because leaving fast set
+round objects rolling. If the camera sees that the open hand has pushed the object away, the policy tries once more. A second push ends
+the request as `knocked`, and the service does not start it again by itself.
+
 **Another robot** needs a `Rig`, a bench and its own trained scorer. The SO-101 runs through this same interface:
 [results and differences](SO101_MANIPULATION.md), [how to add a robot](ADDING_A_ROBOT.md).
 The carry monitor reads how far the hand trails its command and which points lie on the hand from the `Rig`. Its other limits

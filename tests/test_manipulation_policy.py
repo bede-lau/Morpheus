@@ -14,6 +14,7 @@ import numpy as np
 
 from pipeline.training import grasp_model, policy_runner, semantic_scene, train_grasp, vision_manipulation as V
 from pipeline.training.carry_monitor import LOST
+from pipeline.training.discovery_service import RETRY_WITHOUT_SKILL
 from pipeline.training.grasp_policy import GraspPolicy
 from pipeline.training.kitchen_manipulation_physics import BASE, STATIONS, ManipulationBench
 from pipeline.training.policy_interface import InvalidObservation, PolicyInput, Setpoint, Target, check_frame, limit
@@ -552,6 +553,42 @@ class NeighbourTests(unittest.TestCase):
         self.assertEqual([r["kind"] for r in policy.episode.recoveries],["loose"])
         self.assertLess(policy.opened,.005)
         self.assertTrue(result["success"],result["stop"])
+
+    def test_a_failed_grasp_is_let_go_slowly(self):
+        """Opening or rising fast after a failed grasp flicked round objects into their neighbours."""
+        class Loose(GraspPolicy):
+            opening = rising = 0.
+
+            def _climbed(self, held):
+                return .03 if self.count==1 else super()._climbed(held)
+
+            def act(self, seen):
+                now,phase,action = seen.commands[-1],self.phase,super().act(seen)
+                if isinstance(action,Setpoint) and self.episode.recoveries and self.count==1:
+                    if phase=="lower_loose":
+                        self.opening = max(self.opening,now.jaw-action.jaw)
+                    elif phase=="withdraw" and now.tool[2]<self.plan[2]+.045:
+                        self.rising = max(self.rising,action.tool[2]-now.tool[2])
+                return action
+
+        result,policy = episode(policy=Loose(Centered()))
+        self.assertTrue(result["success"],result["stop"])
+        self.assertTrue(0<policy.opening<.0011,policy.opening)      # .8 mm a frame; the last millimeter goes in one
+        self.assertTrue(0<policy.rising<.0031,policy.rising)
+
+    def test_a_second_knock_ends_the_request_for_good(self):
+        """Trying a third time pushed the object into a neighbour (63000097, 63002047)."""
+        class Clumsy(GraspPolicy):
+            def _after_open_hand(self, seen, now):
+                with mock.patch("pipeline.training.grasp_policy.visibility",return_value=(0.,1.,0.)):
+                    return super()._after_open_hand(seen,now)
+
+        result,policy = episode(policy=Clumsy(Centered()))
+        self.assertEqual([r["kind"] for r in policy.episode.recoveries],["knocked","knocked"])
+        self.assertEqual(result["stop"].code,"knocked")
+        self.assertFalse(result["success"])
+        self.assertNotIn("knocked",RETRY_WITHOUT_SKILL)     # the service may not start over either
+        self.assertLess(result["evidence"]["distractor_max_motion_m"],.002)
 
     def test_a_lift_ends_at_once_when_the_object_stays_behind(self):
         tops = [0.]

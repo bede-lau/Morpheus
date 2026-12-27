@@ -71,6 +71,7 @@ class GraspPolicy:
         self.clutter = target.clutter
         self.failed = []
         self.count = 0
+        self.knocked = False
         self.last = None
         self.unseen = 0
         self.still = 0
@@ -262,9 +263,14 @@ class GraspPolicy:
     def _withdraw_for(self, purpose, height):
         """The hand hides whatever lies behind it, so every picture that a plan rests on is taken with it drawn back."""
         self.purpose,self.clear_height = purpose,height
+        self.low = None
         self._enter("withdraw")
 
     def _withdraw(self, seen, now):
+        if self.purpose=="release":         # after any failed grasp a round object may lean on a finger: pulling away fast sets it rolling
+            self.low = now.tool[2] if self.low is None else self.low
+            if now.tool[2]<min(self.low+.05,self.clear_height)-.001:
+                return self._to(*now.tool[:2],min(now.tool[2]+.003,self.clear_height),now.yaw,0.,"travel")
         x,y = self.rig.aside(now.tool)
         if not self._there(now,x,y,self.clear_height):
             up = now.tool[2]<self.clear_height-.004
@@ -351,8 +357,9 @@ class GraspPolicy:
         here,gone,_ = visibility(self.target.points,view.depth,view.calibration,margin=.012)
         if gone>GONE*(here+gone):
             self._failed("knocked",0.,seen.t)
-            if self.count>=self.attempts:
-                return Stop("The hand kept pushing the object instead of closing around it. Turn or move the object, then ask again.","loose")
+            if self.knocked or self.count>=self.attempts:       # each further try can push it into whatever stands beside it
+                return Stop("The hand pushed the object instead of closing around it. Turn or move the object, then ask again.","knocked")
+            self.knocked = True
             self._withdraw_for("release",self.travel)
             return None
         self.before = self._between(seen)
@@ -427,7 +434,7 @@ class GraspPolicy:
             return self._gentle(now,x,y,z,yaw,"lower")
         if now.jaw>.001:
             self.wait += 1
-            return self._to(*now.tool,now.yaw,self._ease(now),"lower")
+            return self._to(*now.tool,now.yaw,max(0.,now.jaw-.0008),"lower")     # slowly all the way, or it is flicked
         self._enter("release")
         return self._release(seen,now)
 
