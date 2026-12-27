@@ -30,6 +30,9 @@ from .vision_verifier import MAX_BYTES, MAX_FRAMES
 CONTROLLERS = ("search","vision")
 # Four whole camera episodes, each with several recognition passes, plus loading the models once.
 VISION_SECONDS = 240.
+# A manipulation job includes a nominal rollout and three independent checks.
+# Each search keeps its own step, trial and time limits, including on replans.
+MANIPULATION_SECONDS = 4 * manipulation.MAX_SECONDS
 PUSH_SECONDS = 240.             # learning and three unseen starts, each with its own safety stop
 # Only failures that left the object in its place. Losing it after that, whatever it was, is final.
 RETRY_WITHOUT_SKILL = {"missed","loose","grasp_miss","no_grasp"}
@@ -371,7 +374,16 @@ class DiscoveryJobs:
             with self.lock:
                 return (time.monotonic() if self.paused_at is None else self.paused_at)-self.paused_for
 
-        limit = task_service.SECONDS if run["kind"]=="steps" else PUSH_SECONDS if run["kind"]=="push" else 28. if run["kind"]!="semantic-lift" else VISION_SECONDS if run["controller"]=="vision" else 65.
+        if run["kind"] == "steps":
+            limit = task_service.SECONDS
+        elif run["kind"] == "push":
+            limit = PUSH_SECONDS
+        elif run["kind"] == "manipulation":
+            limit = MANIPULATION_SECONDS
+        elif run["kind"] == "semantic-lift":
+            limit = VISION_SECONDS if run["controller"] == "vision" else 65.
+        else:
+            raise ValueError("Unknown discovery job kind")
         deadline = active_clock()+limit
         library = self.storage / "camera-skills.json"
 
