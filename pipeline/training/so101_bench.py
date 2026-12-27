@@ -103,7 +103,8 @@ def build(variation):
     root.find("compiler").set("meshdir",str(path.parent/"assets"))
     root.find("option").set("timestep",str(DT))
     friction = f"{place.friction} .008 .001"
-    ET.SubElement(root.find("default"),"geom",condim="4",friction=friction,solref=".008 1")
+    # condim 6 turns on the rolling friction (third value, metres). The fingertips have contact settings of their own.
+    ET.SubElement(root.find("default"),"geom",condim="6",friction=friction,solref=".008 1")
     world = root.find("worldbody")
     arm = world.find("body")
     arm.set("pos","%f %f %f"%to_world((0.,0.,0.),place.counter))
