@@ -141,6 +141,44 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job["commanded_control_steps"],0)
         search.assert_not_called()
 
+    async def test_a_person_can_answer_which_object_is_meant(self):
+        """The answer repeats the same scene with the clicked point, and what was pointed at carries over to new starts."""
+        question = dict(picture="data:image/png;base64,",width=640,height=480,objects=[dict(box=[1,2,30,40],point=[9,9])],guess=0)
+        calls = []
+
+        def run(task, *, skill=None, pose_seed=None, point=None, progress=None, check=None, control_counter=None, **scene):
+            calls.append(dict(skill=skill,pose_seed=pose_seed,point=point,**scene))
+            if skill is None and point is None:
+                return dict(outcome("unsure",0,None),recognition=dict(status="unsure",question=question))
+            return dict(outcome(),shown=[[1.]])
+
+        with patch.object(V,"run",side_effect=run), patch.object(V,"load_skill",return_value=None) as load, \
+                patch.object(V,"save_skill") as save:
+            asked = await self.job("Move the cup to the left",station="workshop",seed=5,layout="pantry")
+            self.assertEqual((asked["status"],asked["failure_code"],asked["recognition"]["question"]),("failed","unsure",question))
+            url = PREFIX+"/"+asked["id"]+"/answer"
+            for wrong in ({},[320,200],dict(point=[320]),dict(point=[640,10]),dict(point=[-1,10]),dict(point=["1",2]),
+                          dict(point=[True,2]),dict(point=[1,2],task="Pick up the lemon")):
+                self.assertEqual((await self.client.post(url,json=wrong)).status,400,wrong)
+            self.assertEqual((await self.client.post(PREFIX+"/"+"0"*24+"/answer",json=dict(point=[1,2]))).status,404)
+            self.assertEqual(len(calls),1)
+            load.reset_mock()
+            response = await self.client.post(url,json=dict(point=[320.5,200]))
+            self.assertEqual(response.status,202,await response.text())
+            ident = (await response.json())["id"]
+            await self.jobs.task
+            done = await (await self.client.get(PREFIX+"/"+ident)).json()
+            load.assert_not_called()
+        self.assertNotEqual(ident,asked["id"])
+        self.assertEqual((done["status"],done["answers"],done["point"],done["task"]),("passed",asked["id"],[320.5,200],asked["task"]))
+        again,held = calls[1],calls[2:]
+        self.assertEqual(again["point"],[320.5,200])
+        self.assertEqual({k:again[k] for k in ("seed","layout","station")},dict(seed=5,layout="pantry",station="workshop"))
+        self.assertEqual(([c["point"] for c in held],[c["skill"]["shown"] for c in held]),([None]*3,[[[1.]]]*3))
+        save.assert_called_once()
+        response = await self.client.post(PREFIX+"/"+ident+"/answer",json=dict(point=[1,2]))
+        self.assertEqual((response.status,(await response.json())["error"]),(400,"This run did not ask which object is meant."))
+
     async def runs(self, *results, task="Pick up the cup", saved=True, save=None):
         """One job in which each simulated episode takes the next result. The last one repeats."""
         used = []

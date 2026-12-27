@@ -340,13 +340,16 @@ def outlines(candidates, camera):
     return rows
 
 
-def _shown(examples):
-    if not examples:
-        return None
+def check_examples(examples):
     values = np.asarray(examples,dtype=float)
-    if values.ndim!=2 or not np.isfinite(values).all() or not np.linalg.norm(values,axis=1).all():
+    if (values.ndim!=2 or values.shape[1]!=len(calibration()["centre"]) or not np.isfinite(values).all()
+            or not np.linalg.norm(values,axis=1).all()):
         raise ValueError("A shown object needs finite picture vectors from semantic_ranking.example.")
     return values
+
+
+def _shown(examples):
+    return check_examples(examples) if examples else None
 
 
 def _visible(candidates):

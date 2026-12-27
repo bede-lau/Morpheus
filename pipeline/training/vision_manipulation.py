@@ -174,6 +174,7 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     provenance_now = provenance(grasps)
     reference,prior,verified_reference = None,None,False
     if skill is not None:
+        examples = examples or skill.get("shown")
         reference,prior,verified_reference = _check_skill(skill,task,query,provenance_now)
         if not verified_reference:
             # A weakly evidenced view must not steer recognition. The request goes through the normal gate instead.
@@ -244,6 +245,9 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
         crop = views[0]
         final["grasp_memory"] = policy.memory()
         final["visual_reference"] = reference if reference is not None else model.embed([crop])[0].tolist()
+        shown = [recognition["example"]] if recognition and "example" in recognition else examples
+        if shown:
+            final["shown"] = shown          # a person pointed the object out, so later starts look for the same thing
         if skill is None and place is None:
             proof = semantic_lift._capture_reference_evidence(query,final["visual_reference"],crop,final)
             if proof is not None:
@@ -274,6 +278,8 @@ def _check_skill(skill, task, query, current):
             or not all(_finite(v,-1.00001,1.00001) for v in reference)
             or not math.isclose(math.hypot(*reference),1.,abs_tol=1e-5)):
         raise ValueError("Invalid vision-policy skill.")
+    if "shown" in skill:
+        semantic_ranking.check_examples(skill["shown"])
     return reference,memory,semantic_lift._valid_reference_evidence(query,reference,skill.get("visual_reference_evidence"))
 
 
@@ -339,7 +345,7 @@ def save_skill(path, skill, held, *, check=None, control_counter=None):
     if not skill.get("success") or held["total"]<3 or held["passed"]!=held["total"]:
         raise ValueError("Only skills that pass every held start can be saved.")
     entry = {k:skill[k] for k in SAVED}
-    for key in ("visual_reference_evidence","prop_revisions"):
+    for key in ("visual_reference_evidence","prop_revisions","shown"):
         if key in skill:
             entry[key] = skill[key]
     entry = json.loads(json.dumps(entry,allow_nan=False))
