@@ -21,12 +21,13 @@ def _json(status, value):
 
 class TaskStore:
     def __init__(self, rollouts=ROLLOUTS, replays=REPLAYS, environment=None, builtin_rollouts=None,
-                 prepare_plan=None):
+                 prepare_plan=None, steps_info=None):
         self.rollouts = rollouts
         self.replays = replays
         self.environment = environment or EnvironmentStore()
         self.builtin_rollouts = builtin_rollouts
         self.prepare_plan = prepare_plan
+        self.steps_info = steps_info
 
     def rollout_file(self, slug, robot):
         if self.builtin_rollouts is not None:
@@ -104,7 +105,8 @@ class TaskStore:
         with PLAN_LOCK:
             results = {}
             if pending:
-                slug, results = plan_and_write(task, pending, rollouts=self.rollouts, replays=self.replays)
+                options = {"steps_info": self.steps_info} if self.steps_info is not None else {}
+                slug, results = plan_and_write(task, pending, rollouts=self.rollouts, replays=self.replays, **options)
             for robot_id, envelope in recorded.items():
                 write_json(self.replays / f"{robot_id}.json", envelope)
             results.update(recorded)

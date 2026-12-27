@@ -10,7 +10,7 @@ import threading
 import urllib.request
 from urllib.parse import urlparse
 
-from . import landmarks, object_server, server
+from . import gateway, landmarks, object_server, server
 from .read_api import EnvironmentStore, ROBOTS, validate_replay
 from .task_api import TaskStore
 
@@ -86,7 +86,7 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
 
     def end_headers(self):
         path = urlparse(self.path).path
-        if path == "/api/health":
+        if path.startswith("/api/"):
             revision = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
             if re.fullmatch(r"[0-9a-f]{40}", revision):
                 self.send_header("X-Morpheus-Revision", revision)
@@ -109,11 +109,13 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
             return False
 
     def prepare_visitor(self):
-        token = self.headers.get("X-Morpheus-Visitor", "")
-        if not re.fullmatch(r"[0-9a-f]{64}", token):
-            self._json(401, {"error": "A valid visitor session is required"})
-            return False
-        visitor = self.visitor_path(hashlib.sha256(token.encode()).hexdigest())
+        visitor = getattr(self, "request_directory", None)
+        if visitor is None:
+            token = self.headers.get("X-Morpheus-Visitor", "")
+            if not re.fullmatch(r"[0-9a-f]{64}", token):
+                self._json(401, {"error": "A valid visitor session is required"})
+                return False
+            visitor = self.visitor_path(hashlib.sha256(token.encode()).hexdigest())
         rollouts = visitor / "rollouts"
         self.scene_path = visitor / "scene.json"
         baseline = Path("/seed-output/simready/scene.json")
@@ -122,7 +124,7 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         self.task_store = TaskStore(rollouts=rollouts, replays=visitor / "replays",
                                     environment=self.environment_store,
                                     builtin_rollouts=ROOT / "rollouts" / "kitchen",
-                                    prepare_plan=self.prepare_plan)
+                                    prepare_plan=self.prepare_plan, steps_info=getattr(self, "plan_steps", None))
         return True
 
     def do_GET(self):
@@ -136,6 +138,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         return SimpleHTTPRequestHandler.do_GET(self)
 
     def do_POST(self):
+        if self.path == gateway.ENDPOINT:
+            return gateway.dispatch(self)
         path = urlparse(self.path).path
         if (path == "/api/objects/scene" or path == "/api/tasks/plan") and not self.prepare_visitor():
             return
