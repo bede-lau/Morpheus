@@ -18,9 +18,10 @@ Start the worker and the app as in [TRAINING.md](TRAINING.md). Open **Teach → 
 | | |
 |---|---|
 | Actions | Move, put, place, or pick up one named object. "Pick up and hold" can only come last |
+| Pushing | "Push", "slide", "shove" or "nudge" to the left, to the right, forward or back. The open hand slides the object about 10 to 12 cm and never lifts it |
 | Places | On, beside, left of, right of, in front of or behind another object. Or to the left, to the right, forward, back |
 | Joining | "then", "and then", "after that", new sentences. "It" means the last object |
-| Not supported | In, under, between, amounts, conditions, "or", more than 6 steps |
+| Not supported | In, under, between, amounts, conditions, "or", pull, push onto or beside something, more than 6 steps. A door can only be a request of its own |
 
 No paid key is needed. `pipeline/training/task_plan.py` reads the request.
 
@@ -32,6 +33,15 @@ No paid key is needed. `pipeline/training/task_plan.py` reads the request.
 - Unsafe contact, unexpected motion and camera faults end the task for good.
 - A step is written to disk as running before the first command. After an interruption, finished steps are looked at again, never repeated blindly. A partly finished task is never saved as a skill.
 - Another policy may continue a task only if an operator names it and it is an approved version. Such a task is never saved as a skill.
+
+### Before a push
+
+The robot must have seen all of the surface that the object and the hand will pass over. One unseen spot is enough to refuse, with two exceptions:
+
+- **Hidden only by its own waiting hand.** The first look may count on it. The hand then draws back and the robot looks again before it goes down. If something was hidden there, or part of the way still cannot be seen, it stops without touching anything.
+- **The object's own shadow, where it is too small to hide anything.** `task_hiding.py` tries every built-in catalogue object, at its smallest scale, in 720 poses. A spot counts as clear only if none of them could cover it while staying wholly out of sight. This says nothing about things outside the catalogue: something flat or thin could still lie there.
+
+A refused push offers a lift when the lift would pass the same check. It never turns into a lift unasked.
 
 Discover starts a fresh scene for every run, so it does not offer to continue an interrupted task. `task_sequence.resume` does that from code.
 
@@ -53,11 +63,21 @@ These seeds were used to improve the code, so they are not held-out evidence. "G
 - Rehearsal of the full proof, given names: 3 requests in 2 demo rooms, each with a first run, three unseen starts and a replay in a new process. 1 of 6 passed all of it (cup on book, sponge beside it, at the workshop bench). Single starts: 14 of 24 done, 7 refused, 3 stopped. One of the 3 stopped for safety because the arm touched another object.
 - Reading requests: 41 of 42 unseen ones on the only fair run.
 
+### Pushing
+
+24 development requests that start with a push (seeds 66400000 to 66400023), given names: 1 done, 23 refused before motion, 0 stopped after motion. On pictures of the same scenes, 47 of 192 possible pushes pass the second look. Without the two rules above it was 124, but those pushes crossed surface that the robot had not seen.
+
+### Objects pointed out first
+
+Not in the app yet. Each object was shown to the robot once in another scene, and then found by that picture. 48 development requests: 25 refused before motion, 6 done, 17 stopped after motion, 11 of them because the object slipped in the hand.
+
 ## Limits
+
+- **Pushing is often refused.** The camera is fixed, so the far side of an object and the counter's edge often stay unseen.
 
 - **Recognition.** All objects must be recognised in one view, so misses multiply. In 400 development scenes the best match for a name was the right object in about 9 of 10 cases, but the score is often too low to tell it from a missing object. Using more evidence from the same picture gained at most 4 points, so nothing was changed. A second view would need the robot to move its body: its camera is fixed.
 - **Round things.** Lemons, apples and fish slip or roll.
-- **Rooms you measured.** The robot can only push there. It cannot pick up or place, so Discover refuses these requests with that reason. The two measured rooms in the tests are synthetic. A task sequence in two measured rooms has therefore not been shown.
+- **Rooms you measured.** Lifting and placing in measured rooms were merged from issue 34. A task sequence in two measured rooms has not been shown yet.
 
 ## Commands
 
@@ -65,9 +85,10 @@ These seeds were used to improve the code, so they are not held-out evidence. "G
 python scripts/benchmark-task-sequence.py --requests
 python scripts/benchmark-task-sequence.py --set places --names given --first 66000000 --count 36 --out places.jsonl
 python scripts/benchmark-task-sequence.py --set pairs --names camera --first 66000000 --count 24 --out pairs.jsonl
+python scripts/benchmark-task-sequence.py --set pushes --names given --first 66400000 --count 24 --out pushes.jsonl
 python scripts/stress-task-sequence.py --names given --seeds 66100001 66100002 --out stress.jsonl
 python scripts/demonstrate-task-sequence.py --names camera --first 66200000 --out demo.jsonl
-python -m pytest -q tests/test_task_plan.py tests/test_task_sequence.py tests/test_task_world.py tests/test_task_service.py
+python -m pytest -q tests/test_task_plan.py tests/test_task_hiding.py tests/test_task_sequence.py tests/test_task_world.py tests/test_task_service.py
 ```
 
 ## Code
@@ -77,5 +98,6 @@ python -m pytest -q tests/test_task_plan.py tests/test_task_sequence.py tests/te
 | `task_plan.py` | Reads the request into typed steps |
 | `task_sequence.py` | Runs the steps, keeps the checkpoint, saves whole tasks |
 | `task_world.py`, `task_placement.py` | Camera, arm and free space |
+| `task_push.py`, `task_hiding.py` | Pushing, and what a shadow could hide |
 | `task_grader.py` | Checks against simulator truth |
 | `task_service.py`, `src/discovery-steps*.ts*` | Discover |

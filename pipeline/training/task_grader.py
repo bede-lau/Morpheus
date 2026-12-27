@@ -127,6 +127,12 @@ class TaskGrader:
                        and carry["landing_speed_mps"] is not None and carry["landing_speed_mps"]<LANDING_SPEED)
         relation = self.true(step,data)
         released = not any(r[3] for r in rows[-tail:])
+        if step.action=="push":
+            # Pushed means: the hand touched it, it never left the surface, and it lies still on it without the hand.
+            pushed = bool(any(r[3] for r in rows) and evidence["lift_height_max"]<HEIGHT/2 and self._contacts(data,i,-1))
+            evidence.update(pushed=pushed,relation=relation,released=released)
+            ok = pushed and relation and released and evidence["settle_m"]<.003
+            return ok,None if ok else "push_unverified" if relation else "push_short",evidence
         evidence.update(carried=carried,relation=relation,released=released)
         ok = carried and relation and released and evidence["settle_m"]<.003
         return ok,None if ok else "carry_unverified" if relation else "place_short",evidence

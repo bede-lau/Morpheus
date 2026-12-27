@@ -14,7 +14,9 @@ SIDES = ("left","right","front","behind")
 DIRECTIONS = ("left","right","forward","back")
 REASONS = {
     "not_understood":"I could not read that as a list of moves. Try: put the cup on the book, then put the lemon beside it.",
-    "unsupported_action":"I can only pick things up and put them down.",
+    "unsupported_action":"I can pick things up, put them down, or push them to one side.",
+    "unsupported_push":"I can only push something left, right, forward or back. To put it on or beside something, say put.",
+    "stands_on_another":"An earlier step put that object on something, so a push could make it fall.",
     "unsupported_relation":"I can put things on something, beside something, or to one side. Not in, under or between.",
     "unsupported_quantity":"Name each object on its own.",
     "unsupported_condition":"I cannot follow conditions, exceptions or choices. Say exactly what to move.",
@@ -58,7 +60,7 @@ class To:
 @dataclass(frozen=True)
 class Step:
     id: int
-    action: str                 # move or hold
+    action: str                 # move, push or hold
     target: str
     to: To | None = None
     said: dict = field(default_factory=dict,compare=False)     # the word that stood for a name
@@ -93,7 +95,7 @@ def describe(step):
         return f"Pick up the {step.target} and hold it"
     to = step.to
     if to.relation=="direction":
-        return f"Move the {step.target} "+(to.side if to.side in ("forward","back") else "to the "+to.side)
+        return f"{step.action.capitalize()} the {step.target} "+(to.side if to.side in ("forward","back") else "to the "+to.side)
     where = dict(left="to the left of",right="to the right of",front="in front of",behind="behind").get(to.side,to.relation)
     return f"Put the {step.target} {where} the {to.reference}"
 
@@ -121,12 +123,13 @@ _MOVE = {"put":"putting","place":"placing","set":"setting","move":"moving","shif
          "bring":"bringing","lay":"laying","stack":"stacking","take":"taking","position":"positioning","rest":"resting"}
 _PICK = {"pick up":"picking up","lift up":"lifting up","lift":"lifting","grab":"grabbing","take":"taking","pick":"picking",
          "raise":"raising","hold":"holding"}
-_OTHER = set("open close shut push pull slide drag pour wipe clean wash rinse dry fill empty throw toss drop turn rotate flip spin "
+_PUSH = {"push":"pushing","slide":"sliding","shove":"shoving","nudge":"nudging"}
+_OTHER = set("open close shut pull drag pour wipe clean wash rinse dry fill empty throw toss drop turn rotate flip spin "
              "tip shake cut slice chop peel stir mix press squeeze hand give pass fetch find go walk drive navigate look tell "
              "show swap switch exchange hide cover fold break cook heat eat drink kick hit poke touch tap build make sort "
              "arrange tidy return release let insert remove stop start wait".split())
-_GERUND = {v:k for k,v in {**_PICK,**_MOVE}.items()}
-_VERBS = "|".join(sorted((*_MOVE,*_PICK),key=len,reverse=True))
+_GERUND = {v:k for k,v in {**_PICK,**_MOVE,**_PUSH}.items()}
+_VERBS = "|".join(sorted((*_MOVE,*_PICK,*_PUSH),key=len,reverse=True))
 _POLITE = re.compile(r"(?:please|kindly|now|ok|okay|hey|hi|hello|robot|(?:can|could|would|will) you|i (?:want|need|would like|d like) you to|"
                      r"first(?:ly)?|second(?:ly)?|third(?:ly)?|then|next|also|just|finally|lastly|and|afterwards|after that|go ahead and)\b[ ,]*")
 _TAIL = re.compile(r"[ ,]*\b(?:please|for me|thanks|thank you|now|too|as well)$")
@@ -269,7 +272,7 @@ def _clauses(text):
             thing,to = _destination(rest)
             kind = None
             if match:
-                kind = "pick" if match[0] in _PICK and to is None else "move"
+                kind = "push" if match[0] in _PUSH else "pick" if match[0] in _PICK and to is None else "move"
             rows.append((kind,thing.strip(),to))
     return rows
 
@@ -290,12 +293,12 @@ def parse(text):
         if kind is None and not phrase and to is not None and front is None:
             front = to                          # "on the book, put the cup"
             continue
-        if kind is None and verb!="move" or kind is None and to is None:
+        if kind is None and verb not in ("move","push") or kind is None and to is None:
             _no("not_understood")               # "..., the lemon onto the book" borrows the verb before it
         if front is not None:
             if to is not None:
                 _no("not_understood")
-            to,front,kind = front,None,"move"
+            to,front,kind = front,None,kind or "move"
         said = {}
         if kind!="pick" and not phrase:
             _no("missing_object")
@@ -318,8 +321,11 @@ def parse(text):
                 if reference==target or was is not None:
                     _no("ambiguous_reference")
             to = To(to.relation,reference,to.side)
-        steps.append(Step(len(steps)+1,"move",target,to,said))
-        holding,latest,verb = None,target,"move"
+        action = "push" if (kind or verb)=="push" else "move"
+        if action=="push" and holding is not None:
+            _no("hand_full")
+        steps.append(Step(len(steps)+1,action,target,to,said))
+        holding,latest,verb = None,target,action
     if front is not None:
         _no("missing_object")
     if holding is not None:
@@ -338,6 +344,10 @@ def _check(steps):
             _no("self_reference")
         if s.target in on.values():
             _no("supports_another",f"That is the {s.target}.")
+        if s.action=="push" and s.to.relation!="direction":
+            _no("unsupported_push")
+        if s.action=="push" and s.target in on:
+            _no("stands_on_another")
         on.pop(s.target,None)
         if s.to is not None and s.to.relation=="on":
             on[s.target] = s.to.reference
@@ -357,10 +367,10 @@ def validate(proposal, text):
     for i,row in enumerate(proposal,1):
         if not isinstance(row,dict) or set(row)-{"id","action","target","to","said"} or row.get("id")!=i:
             _no("not_understood")
-        if row.get("action") not in ("move","hold"):
+        if row.get("action") not in ("move","push","hold"):
             _no("unsupported_action")
         to,row_to = None,row.get("to")
-        if row["action"]=="move":
+        if row["action"]!="hold":
             if not isinstance(row_to,dict) or set(row_to)-{"relation","reference","side"}:
                 _no("missing_destination")
             relation,reference,side = (row_to.get(k) for k in ("relation","reference","side"))

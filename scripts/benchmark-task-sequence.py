@@ -33,6 +33,13 @@ def jobs(which, first, count):
             kinds = [str(k) for k in rng.choice(KINDS,3,replace=False)]
             ways = rng.choice(DIRECTIONS,2)
             text = f"move the {kinds[0]} {ways[0]}, then move the {kinds[1]} {ways[1]}"
+        elif which=="pushes":           # every other request ends with a lift, a move or a placement
+            kinds = [str(k) for k in rng.choice(KINDS,2,replace=False)]+["book"]
+            ways = rng.choice(DIRECTIONS,2)
+            text = (f"push the {kinds[0]} {ways[0]}, then push the {kinds[1]} {ways[1]}",
+                    f"push the {kinds[0]} {ways[0]}, then put the {kinds[1]} on the book",
+                    f"push the {kinds[0]} {ways[0]}, then put the {kinds[1]} beside it",
+                    f"push the {kinds[0]} {ways[0]}, then pick up the {kinds[1]}")[n//2%4]
         else:
             kinds = [str(k) for k in rng.choice(STEADY,2,replace=False)]+["book"]
             text = (f"put the {kinds[0]} on the book, then put the {kinds[1]} beside it",
@@ -97,7 +104,8 @@ def summarize(rows):
         part = [r for r in rows if station in ("all",r["station"])]
         first = [r for r in part if r["steps"] and r["steps"][0]["state"]=="verified"]
         both = [r for r in first if all(s["state"]=="verified" for s in r["steps"])]
-        out[station] = dict(requests=len(part),refused=sum(r["status"]=="refused" for r in part),first_step=len(first),
+        out[station] = dict(requests=len(part),refused_before_motion=sum(r["commands"]==0 and r["status"]!="done" for r in part),
+                            stopped_after_motion=sum(r["commands"]>0 and r["status"]!="done" for r in part),first_step=len(first),
                             whole_task=len(both),second_after_first=[len(both),len(first)],
                             commands_on_refused=sum(r["commands"] for r in part if r["status"]=="refused"),
                             wrong_moves=sum(r.get("wrong_move",False) for r in part),false_done=sum(r.get("false_done",False) for r in part),
@@ -125,7 +133,7 @@ def score_requests():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--set",choices=("pairs","places"),default="pairs")
+    parser.add_argument("--set",choices=("pairs","places","pushes"),default="pairs")
     parser.add_argument("--names",choices=("given","camera"),default="camera")
     parser.add_argument("--first",type=int,default=66000000)
     parser.add_argument("--count",type=int,default=24)

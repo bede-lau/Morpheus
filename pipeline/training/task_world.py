@@ -16,12 +16,13 @@ from .discovery_physics import Cancelled, poll
 from .grasp_policy import VERSION, _close_to
 from .kitchen_manipulation_physics import BASE, HOME, ROOT_Z, ManipulationBench, station as place_of
 from .policy_interface import InvalidObservation, Setpoint, Stop, Target, check_frame, limit
-from .policy_perception import make_target, visibility
+from .policy_perception import _against, make_target, visibility, without_hand
 from .policy_rig import G1, command, to_base
 from .policy_runner import _Eyes, _issued, run_episode
 from .semantic_perception import LABEL, SelectionError, SemanticTracker, discover_candidates
 from .sensor_integrity import integrity_reason
 from .task_grader import TaskGrader
+from .task_push import PushPolicy
 from .task_sequence import NEVER_RESUMED, REASONS, Fault, Outcome, Seen
 from .vision_camera import HeadCamera, merge_backdrops, mount
 from .vision_perception import WORK_VOLUMES, Estimate
@@ -67,6 +68,19 @@ class _Chosen(SemanticTracker):
         self.selection = dict(status="selected",query=self.query,branch="task")
         self.selected_views,self.grasp_cloud = (pick.crop,*pick.context),pick.grasp_cloud
         self.estimates[LABEL] = pick.estimate
+
+
+def behind_hand(depth, camera, support, hand):
+    """Spots on the work surface that only the robot's own waiting hand hides. Something could stand there unseen, so a
+    plan may count on them, but the policy looks again with the hand drawn back before it touches anything."""
+    x,y = (np.arange(G1.low[i],G1.high[i]+.12*i,.012) for i in (0,1))
+    spots = np.stack(np.meshgrid(x,y),axis=-1).reshape(-1,2)
+    spots = np.column_stack((spots,np.full(len(spots),support)))
+    _,_,covered,(local,seen,z,t) = _against(spots,depth,camera,.010)
+    rays = np.flatnonzero(covered)
+    front = (local[rays]*(seen[rays]/z[rays])[:,None])@t[:3,:3].T+t[:3,3]
+    away = {p.tobytes() for p in without_hand(front,hand.tool,hand.yaw,G1)}
+    return spots[rays[[p.tobytes() not in away for p in front]]] if len(rays) else spots[:0]
 
 
 class _Blank:
@@ -303,19 +317,25 @@ class SimulatedWorld:
                     clutter = np.concatenate((clutter[~_close_to(clutter,old,.010)],new))
             if self.mine[step.target][0] is not points:
                 clutter = clutter[~_close_to(clutter,self.mine[step.target][0],.010)]
-            target = replace(target,clutter=clutter)
+            target = replace(target,clutter=clutter,surface=np.concatenate((target.surface,behind_hand(frame.depth,self.camera,support,home))))
             low,high = np.subtract(G1.low,.02),np.add(G1.high,.02)
             if np.any(np.median(points,axis=0)[:2]<low[:2]) or np.any(np.median(points,axis=0)[:2]>high[:2]):
                 return "unreachable",f'The "{step.target}" is out of reach.'
             policy = self._policy(step,surfaces)
             policy.reset(target,G1)
+            if step.action=="push" and self.mine[step.target][0] is points:
+                policy.view = frame.depth,self.camera,(home.tool,home.yaw,G1)
             stop = policy._replan()
-            if stop is not None and stop.code!="no_space":
+            if stop is not None and stop.code!="no_space" and step.action!="push":
                 return "no_grasp",f'"{step.target}": {stop.reason}'
             if step.to is None:
                 continue
             spot = None if stop is not None else policy._spot(target.surface)
             if spot is None:
+                if step.action=="push":
+                    side = step.to.side if step.to.side in ("forward","back") else "to the "+step.to.side
+                    other = f' I can lift it instead. Say: move the {step.target} {side}.' if self._could_lift(step,target,surfaces) else ""
+                    return stop.code,f'"{step.target}": {stop.reason}{other}'
                 where = step.to.reference
                 if where and np.any(np.median(surfaces[where][0],axis=0)[:2]>high[:2]):
                     return "unreachable",f'The "{where}" is out of reach.'
@@ -323,6 +343,12 @@ class SimulatedWorld:
                     f'{step.to.relation} the "{where}".' if where else "on that side.")
             surfaces[step.target] = points+np.array((*(spot[:2]-policy.plan[:2]),spot[2]-policy.plan[2])),support+spot[2]-policy.plan[2]
         return None
+
+    def _could_lift(self, step, target, surfaces):
+        """Whether the same move would pass this check by lifting. It is only offered: a push never turns into a lift unasked."""
+        policy = self._policy(replace(step,action="move"),surfaces)
+        policy.reset(target,G1)
+        return policy._replan() is None and policy._spot(target.surface) is not None
 
     def holds(self, step, seen, start):
         if step.to is None:
@@ -337,6 +363,8 @@ class SimulatedWorld:
 
     # Acting ----------------------------------------------------------------------------------------------------------
     def _policy(self, step, surfaces):
+        if step.action=="push":
+            return PushPolicy(self.model,step.to.side)
         prior = (self.memory.get(step.target) or {}).get("grasp")
         destination = places.Destination("hold") if step.to is None else self._destination(step,surfaces)
         policy = places.PlacePolicy(self.model,destination,prior=prior)
@@ -379,7 +407,8 @@ class SimulatedWorld:
         self.backdrops.append(camera.backdrop_provenance())
         commands = self.commands-before
         ok,code,evidence = self.grader.grade(step,self.data)
-        self.attempts.append(dict(step=step.id,stop=stop and stop.code,verdict=code,ok=ok,commands=commands,evidence=evidence,
+        planned = dict(planned_m=policy.distance,slack_m=policy.slack) if step.action=="push" and policy.plan is not None else {}
+        self.attempts.append(dict(step=step.id,how="pushed" if step.action=="push" else "lifted",**planned,stop=stop and stop.code,verdict=code,ok=ok,commands=commands,evidence=evidence,
                                   tries=len(policy.episode.attempts),recoveries=policy.episode.recoveries))
         if commands and code in NEVER_RESUMED and (stop is None or stop.code not in NEVER_RESUMED):
             return Outcome(False,code,REASONS[code]+" The arm touched or moved something else.",commands,evidence)
@@ -387,7 +416,7 @@ class SimulatedWorld:
             return Outcome(False,stop.code,stop.reason,commands,evidence)
         if not ok:
             return Outcome(False,"grader_disagrees","The arm finished, but the check in simulation did not confirm the move.",commands,evidence)
-        self.learned[step.target] = dict(grasp=policy.memory(),view=seen.objects[step.target]["view"])
+        self.learned[step.target] = dict(grasp=(self.learned.get(step.target) or {}).get("grasp") if step.action=="push" else policy.memory(),view=seen.objects[step.target]["view"])
         if step.to is None:
             self.holding = step.id
             return Outcome(True,None,None,commands,evidence)

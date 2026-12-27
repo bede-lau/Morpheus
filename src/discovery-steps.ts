@@ -6,10 +6,11 @@ export type Step={text:string;state:StepState;tries:number};
 export type StepStop={code:string;reason:string;step:number|null};
 export type Plan={task:string;steps:Step[];message:string|null;question:boolean};
 
-/** Requests with more than one step, or with a place that is named by another object. Pushing on the board is not one. */
+/** Requests with more than one step, or with a place that is named by another object. Pushing blocks on the board is not one. */
 export function isStepsTask(text:string){
-  if(/\d/.test(text)||/^\s*(?:push|separate|line\s+up|open)\b/i.test(text)||/\bblocks?\b|\b(?:left|right)\s+of\s+.*\bby\b/i.test(text))return false;
-  return /[;,.]\s*(?:and\s+)?(?:then|next|after\s+that|finally)\b|\b(?:and\s+then|then|afterwards|after\s+that)\b/i.test(text)
+  if(/\d/.test(text)||/\bpush\b.*\binto\b/i.test(text)||/^\s*(?:separate|line\s+up|open)\b/i.test(text)||/\bblocks?\b|\b(?:left|right)\s+of\s+.*\bby\b/i.test(text))return false;
+  return /^\s*(?:please\s+)?(?:push|slide)\b.*\b(?:left|right|forwards?|back|backwards?)\s*[.!]?\s*$/i.test(text)
+    ||/[;,.]\s*(?:and\s+)?(?:then|next|after\s+that|finally)\b|\b(?:and\s+then|then|afterwards|after\s+that)\b/i.test(text)
     ||/^\s*(?:please\s+)?(?:put|place|set|move|stack|pick\s+up|lift|take)\b.*\s(?:on|onto|on\s+top\s+of|beside|next\s+to|in\s+front\s+of|behind|left\s+of|right\s+of)\s+(?:the|a|an|it)\b/i.test(text)
       &&!/\bon\s+(?:the\s+)?(?:counter|table|board|bench)\b/i.test(text);
 }
