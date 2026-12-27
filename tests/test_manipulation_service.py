@@ -1,5 +1,6 @@
 """Discover Skills with the vision policy: routing, progress, held starts and saved skills."""
 import asyncio
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -159,6 +160,33 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((job["status"],job["error"]),("failed","Grasp weights are missing."))
         self.assertEqual(job["commanded_control_steps"],0)
         search.assert_not_called()
+
+    async def test_missing_or_wrong_weights_refuse_every_lift_move_and_placement_in_one_sentence(self):
+        """The real loader with the app's own path. The scene may be built, but no command is sent."""
+        folder = Path(self.temp.name)/"weights"
+        folder.mkdir()
+        file,old = folder/"grasp-v2.pt",folder/"old.pt"
+        import torch
+        torch.save(dict(version=1,members=[],rig=G1.name),old)
+        with patch.object(V.grasp_model,"ROOT",folder), patch.dict("os.environ"), patch.object(V,"run_episode") as motion:
+            for content,chosen,words in ((None,False,"are missing"),(b"cut off",False,"are not the tested ones"),
+                                         (old.read_bytes(),False,"are not the tested ones"),
+                                         (b"cut off",True,"are damaged"),(old.read_bytes(),True,"belong to an older version")):
+                file.unlink(missing_ok=True)
+                if content is not None:
+                    file.write_bytes(content)
+                os.environ.pop("MORPHEUS_GRASP_MODEL",None)
+                if chosen:
+                    os.environ["MORPHEUS_GRASP_MODEL"] = str(file)
+                V.grasp_model._load.cache_clear()
+                for task in ("Pick up the cup","Move the cup to the left","Put the cup beside the sponge","Move the cup to the left, then pick up the sponge"):
+                    with self.subTest(words=words,task=task):
+                        job = await self.job(task)
+                        self.assertEqual(job["status"],"failed")
+                        self.assertIn("The robot did not move, because its grasp weights (grasp-v2.pt) "+words,job["error"])
+                        self.assertFalse(job.get("commanded_control_steps"))
+                        self.assertFalse(job["frames"])
+            motion.assert_not_called()
 
     async def test_a_person_can_answer_which_object_is_meant(self):
         """The answer repeats the same scene with the clicked point, and what was pointed at carries over to new starts."""

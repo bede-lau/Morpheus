@@ -5,6 +5,7 @@ scores each from height maps in the grasp frame. Training uses procedural shapes
 """
 from functools import lru_cache
 from hashlib import sha256
+import io
 import json
 import math
 import os
@@ -317,29 +318,46 @@ class GraspModel:
         return p.mean(axis=0)-p.std(axis=0)
 
 
+# The weights that were tested. The app accepts no other file unless MORPHEUS_GRASP_MODEL names one.
+TESTED = {"g1-supported-hand":"2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190"}
+
+
 class ModelMissing(RuntimeError):
     pass
 
 
 @lru_cache(maxsize=2)
-def _load(filename, stamp, rig):
+def _load(filename, stamp, rig, expected):
     import torch
     data = Path(filename).read_bytes()
-    saved = torch.load(filename,map_location="cpu",weights_only=True)
-    if saved.get("version")!=VERSION:
-        raise ModelMissing("Unsupported grasp model version. Retrain it.")
-    if saved["rig"]!=rig.name:
-        raise ModelMissing(f"These weights were trained for {saved['rig']}, not {rig.name}.")
-    return GraspModel(saved["members"],sha256(data).hexdigest(),rig)
+    digest = sha256(data).hexdigest()
+    if expected is not None and digest!=expected:
+        raise _refusal("are not the tested ones",rig)
+    try:
+        saved = torch.load(io.BytesIO(data),map_location="cpu",weights_only=True)
+        version,trained = saved["version"],saved["rig"]
+        if version==VERSION and trained==rig.name:
+            return GraspModel(saved["members"],digest,rig)
+    except Exception as exc:        # torch names a damaged file in many ways
+        raise _refusal("are damaged",rig) from exc
+    raise _refusal("belong to an older version" if version!=VERSION else f"belong to another hand, {trained}",rig)
+
+
+def _refusal(what, rig):
+    """One sentence for the page. The weights load before anything moves."""
+    return ModelMissing(f"The robot did not move, because its grasp weights ({path(rig).name}) {what}. "
+                        "See “Grasp weights” in docs/MANIPULATION_POLICY.md.")
 
 
 def load(file=None, rig=None):
+    """Without ``file``, the weights that the app uses. Those must be the tested ones, or be chosen by MORPHEUS_GRASP_MODEL."""
     if rig is None:
         from .policy_rig import G1 as rig
+    expected = None if file or os.environ.get("MORPHEUS_GRASP_MODEL") else TESTED.get(rig.name)
     file = Path(file or path(rig))
     if not file.is_file():
-        raise ModelMissing("Missing grasp model. Run python -m pipeline.training.train_grasp first.")
-    return _load(str(file),file.stat().st_mtime_ns,rig)
+        raise _refusal("are missing",rig)
+    return _load(str(file),file.stat().st_mtime_ns,rig,expected)
 
 
 def save(states, report, file, rig):

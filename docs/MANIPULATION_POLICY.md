@@ -352,6 +352,18 @@ than 100 mm went from 4 lifts to 1. Fish went from 6 to 8 and avocado from 7 to 
 The code on this branch looks for the second scorer's weights, `grasp-v2.pt`, and cannot load the first scorer's.
 The other results on this page belong to the first scorer.
 
+## Grasp weights
+
+The G1 needs `grasp-v2.pt` for every lift, move and placement. It is not in Git. Put the tested file here:
+
+    .morpheus/assets/manipulation/grasp-v2.pt
+
+Its SHA-256 is `2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190`. If the file is missing, damaged or a
+different one, the request is refused before the arm moves, and the page says why.
+
+`python -m pipeline.training.train_grasp` makes new weights. They are not the tested ones, so the app refuses them until
+`MORPHEUS_GRASP_MODEL=/full/path/grasp-v2.pt` names the file.
+
 ## Reproduce
 
 Weights, datasets and run files stay under `.morpheus`, outside Git.
