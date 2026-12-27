@@ -258,11 +258,13 @@ def together(split):
             return {n:c for n,(c,_) in ranking.locate(view["found"],names,*view["seen"],model,**view["closer"]).items()}
         return {n:ranking.select(view["found"],n,*view["seen"],model)[0] for n in names}
 
+    # Old comparison checkouts predate the selector-specific discovery path.
+    discover = getattr(semantic_perception,"calibrated_candidates",semantic_perception.discover_candidates)
     for (seed,kind),job in sorted(plan.items()):
         if kind!="present":
             continue
         rgb,depth,shown,camera,truth = scenes.frame(job)
-        found = semantic_perception.discover_candidates(rgb,depth,camera)
+        found = discover(rgb,depth,camera)
         closer = {}
         if hasattr(ranking,"closer_views"):
             fine = scenes.frame(job,8)

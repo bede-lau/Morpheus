@@ -122,7 +122,9 @@ def test_a_foreground_patch_cannot_be_its_own_occluder():
     depth[:,1] = .97
     points = np.stack((x*depth/300,y*depth/300,depth),axis=-1)
     parts = (np.nonzero(x<=1),np.nonzero(x==2))
-    assert len(tuple(perception.proposal_components(parts,points,1,np.zeros(3))))==2
+    assert len(tuple(perception.proposal_components(parts,points,1,np.zeros(3),calibrated=True)))==2
+    # The cascade was trained with a merged foreground silhouette.
+    assert len(tuple(perception.proposal_components(parts,points,1,np.zeros(3))))==1
 
 
 def test_a_clear_surface_outranks_a_tiny_fragment_only_after_the_closer_look():
@@ -185,6 +187,24 @@ def tracker(query, matches, **options):
     model = Model(query,matches)
     return perception.SemanticTracker(camera=CAMERA,query=query,score=model.score,cache={},confirm=None,
                                       embed=model.embed,reference=options.pop("reference",None),**options)
+
+
+@pytest.mark.parametrize("selector",["calibrated","cascade"])
+def test_tracker_uses_its_selectors_proposals_without_mutating_camera(monkeypatch,selector):
+    rgb,depth,found = scene(1)
+    calls = []
+    def proposals(rgb,depth,camera):
+        calls.append(camera.get("calibrated_proposals",False))
+        return found
+    monkeypatch.setattr(perception,"SELECTOR",selector)
+    monkeypatch.setattr(perception,"discover_candidates",proposals)
+    chosen = perception.SemanticTracker(CAMERA,"teapot",None,{},None,None,None)
+    chosen.competition = object()  # A calibrated model is available. This test only observes discovery.
+    monkeypatch.setattr(chosen,"_choose",lambda *args:None)
+    chosen.recognize(rgb,depth,0.,CAMERA)
+    chosen.update(rgb,depth,.1)
+    assert calls==[selector=="calibrated"]*2
+    assert "calibrated_proposals" not in CAMERA
 
 
 def test_the_tracker_uses_the_calibrated_selector_and_refuses_with_its_reason(monkeypatch):

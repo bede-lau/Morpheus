@@ -57,7 +57,7 @@ def embed(jobs, model):
         if not path.exists():
             rgb,depth,shown,camera,truth = scenes.frame(job)
             fine_rgb,fine_depth,_,fine_camera,_ = scenes.frame(job,8)
-            found = semantic_perception.discover_candidates(rgb,depth,camera)
+            found = semantic_perception.calibrated_candidates(rgb,depth,camera)
             crops = [v for c in found for v in (*ranking.views(c,rgb,depth,camera),
                                                 *ranking.closer_views(c,depth,camera,(fine_rgb,fine_depth,fine_camera)))]
             vectors = np.concatenate([model.embed(crops[i:i+16]) for i in range(0,len(crops),16)]) if crops else np.zeros((0,768))
