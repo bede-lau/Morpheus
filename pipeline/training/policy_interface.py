@@ -55,10 +55,6 @@ class Rig:
         """Where the hand draws back to, level, so that it hides as little as possible."""
         return self.low[0],tool[1]
 
-    def route(self, start, goal):
-        """Level points to pass on the way from one position to another, ending at the goal."""
-        return (tuple(goal[:2]),)
-
     def detour(self, start, goal):
         """Meters of extra way worth taking rather than setting a held object down with the hand here."""
         return 0.

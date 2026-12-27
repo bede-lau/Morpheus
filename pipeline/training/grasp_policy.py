@@ -66,7 +66,7 @@ class GraspPolicy:
         self.unseen = 0
         self.still = 0
         self.plan = None
-        self.goal_spot = self.landing = self.way = None
+        self.goal_spot = self.landing = None
         self.aside = False
         self.pending = None
         self.verdict = None
@@ -336,12 +336,6 @@ class GraspPolicy:
         yaw = now.yaw+min(TURN_STEP,max(-TURN_STEP,yaw-now.yaw)) if abs(yaw-now.yaw)>TURN_STEP else yaw
         return self._to(*np.add(now.tool,delta),yaw,self.rig.jaw_max,phase)
 
-    def _via(self, now, points, near=.012):
-        """The next point of a way that is not yet passed."""
-        while len(points)>1 and np.linalg.norm(np.subtract(now.tool[:2],points[0]))<near:
-            points.pop(0)
-        return points[0]
-
     def _lift(self, seen, now):
         x,y,z,yaw = self.plan
         if self._loose(seen,now):
@@ -505,28 +499,21 @@ class GraspPolicy:
 
     def _highest_on_the_way(self):
         """Top of the surroundings that the carried object or the hand passes over."""
-        near = np.zeros(len(self.clutter),bool)
-        start = self.plan[:2]
-        for point in self.way:
-            way = np.asarray(point)-start
-            d = self.clutter[:,:2]-start
-            along = np.clip(d@way/max(way@way,1e-9),0.,1.)
-            near |= np.linalg.norm(d-along[:,None]*way,axis=1)<.15
-            start = np.asarray(point)
+        start,way = self.plan[:2],self.goal_spot[:2]-self.plan[:2]
+        d = self.clutter[:,:2]-start
+        along = np.clip(d@way/max(way@way,1e-9),0.,1.)
+        near = np.linalg.norm(d-along[:,None]*way,axis=1)<.15
         return float(np.max(self.clutter[near,2],initial=self.target.support))
 
     def _carry(self, seen, now):
         x,y,_,yaw = self.goal_spot
-        if self.way is None:
-            self.way = list(self.rig.route(self.plan,self.goal_spot))
-            self.high_way = self._highest_on_the_way()
         # The object hangs below the hand and can sag, so it needs the room above whatever it passes.
         hang = self.plan[2]-self.target.support
-        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise,self.high_way+hang+.045)))
+        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise,self._highest_on_the_way()+hang+.045)))
         if now.tool[2]<height-.003 and np.linalg.norm(np.subtract(now.tool[:2],(x,y)))>.01:
             return self._gentle(now,now.tool[0],now.tool[1],height,yaw,"carry")
         if not self._there(now,x,y,height,yaw):
-            return self._gentle(now,*self._via(now,self.way),height,yaw,"carry",.014)
+            return self._gentle(now,x,y,height,yaw,"carry",.014)
         self._enter("lower")
         return self._lower(seen,now)
 
@@ -568,7 +555,6 @@ class GraspPolicy:
             return Done()
         if not self.aside:
             self.aside = True
-            self.way = None
             self._enter("step_aside")
             return self._step_aside(seen,now)
         return Stop("The camera did not find the object where it was placed.","placement_unverified")
@@ -576,11 +562,9 @@ class GraspPolicy:
     def _step_aside(self, seen, now):
         """The hand can hide what it just put down. Go back the way it came, open, then look once more."""
         x,y,_,yaw = self.plan
-        if self.way is None:
-            self.way = list(self.rig.route(self.goal_spot,self.plan))
         height = max(self.travel+.02,self.plan[2]+self.rig.rise)
         if not self._there(now,x,y,height):
-            goal = (*self._via(now,self.way),height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
+            goal = (x,y,height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
             delta = np.subtract(goal,now.tool)
             delta *= min(1.,.02/max(np.linalg.norm(delta),1e-9))
             return self._to(*np.add(now.tool,delta),yaw,0.,"retreat")

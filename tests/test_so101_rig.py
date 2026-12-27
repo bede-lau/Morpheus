@@ -86,7 +86,9 @@ class Geometry(unittest.TestCase):
         x,y = (v.ravel() for v in np.meshgrid(np.arange(-.05,.42,.005),np.arange(-.33,.27,.005)))
         counter = np.column_stack((x,y,np.full(len(x),-R.MOUNT)))
         for place,plan,turns in (("back",(.221,.189,-.077,-3.491),True),("forward",(.179,.255,-.036,2.094),True),
-                                 ("forward",(.225,-.232,-.078,-1.885),False)):
+                                 ("forward",(.225,-.232,-.078,-1.885),False),
+                                 # Two that were carried toward a spot past the wrist's end stop until time ran out.
+                                 ("right",(.211,.024,-.036,1.047),None),("left",(.21,.006,-.079,-4.189),None)):
             plan = np.array(plan)
             self.assertTrue(rig.reaches(plan[None])[0])
             block = np.stack(np.meshgrid(plan[0]+side,plan[1]+side,np.linspace(-.09,-.05,5)),axis=-1).reshape(-1,3)
@@ -98,7 +100,8 @@ class Geometry(unittest.TestCase):
             self.assertTrue(rig.reaches(spot[None])[0])
             self.assertAlmostEqual(rig.wind(spot),spot[3],places=6)
             turn = spot[3]-plan[3]
-            self.assertEqual(abs(turn)>.2,turns)
+            if turns is not None:
+                self.assertEqual(abs(turn)>.2,turns)
             self.assertLessEqual(abs(turn),math.pi/2+1e-9)
             # The object goes where the policy will look for it, and the hand keeps its place on it.
             arm = plan[:2]-np.median(block[:,:2],axis=0)
