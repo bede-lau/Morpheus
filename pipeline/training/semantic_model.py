@@ -141,6 +141,19 @@ class Siglip:
             features = self.model.get_text_features(**inputs)
             return self.torch.nn.functional.normalize(features, dim=-1)
 
+    def describe(self, label, templates):
+        """One text vector for a name: the mean over the given prompts."""
+        return self._cache.get(("describe",label,templates),lambda:self._describe((label,),templates)[0])
+
+    def _describe(self, labels, templates):
+        words = [template.format(label) for label in labels for template in templates]
+        inputs = self.tokenizer(words, padding="max_length", max_length=TEXT_TOKENS,
+                                truncation=True, return_tensors="pt").to(self.device)
+        with self.torch.inference_mode():
+            features = self.torch.nn.functional.normalize(self.model.get_text_features(**inputs), dim=-1)
+        pooled = features.reshape(len(labels),len(templates),-1).mean(dim=1)
+        return np.asarray(pooled.float().cpu(),dtype=float)
+
     def fits_phrase(self, phrase):
         prompts = [template.format(phrase) for template in TEMPLATES]
         return all(len(ids)<=TEXT_TOKENS for ids in self.tokenizer(prompts,truncation=False)["input_ids"])

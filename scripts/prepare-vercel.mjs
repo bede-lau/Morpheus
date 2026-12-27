@@ -14,6 +14,8 @@ await writeFile(new URL('../output/kitchen/collider.glb',import.meta.url),asset)
 const prepared=new URL('../output/simready/prepared/',import.meta.url);
 for(const asset of await readdir(prepared,{withFileTypes:true})){
   if(!asset.isDirectory())continue;
+  // The measured book already ships as visual.obj.gz, without a visual.obj to compress.
+  if(!(await readdir(new URL(`${asset.name}/`,prepared))).includes('visual.obj'))continue;
   const mesh=new URL(`${asset.name}/visual.obj`,prepared);
   await writeFile(new URL(`${mesh.href}.gz`),gzipSync(await readFile(mesh)));
 }

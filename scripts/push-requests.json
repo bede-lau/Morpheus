@@ -1,0 +1,1029 @@
+{
+ "rule": "Written on 27 December 2026 before any of them was run. Kinds, directions and stations are balanced by rule; nothing was removed or changed for being hard. Development, not held out.",
+ "requests": [
+  {
+   "seed": 66410000,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "push the avocado to the left"
+  },
+  {
+   "seed": 66410001,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "slide the avocado to the left"
+  },
+  {
+   "seed": 66410002,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "slide the avocado to the right"
+  },
+  {
+   "seed": 66410003,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "nudge the avocado to the right"
+  },
+  {
+   "seed": 66410004,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "nudge the avocado forward"
+  },
+  {
+   "seed": 66410005,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "shove the avocado forward"
+  },
+  {
+   "seed": 66410006,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "shove the avocado back"
+  },
+  {
+   "seed": 66410007,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "avocado"
+   ],
+   "text": "push the avocado back"
+  },
+  {
+   "seed": 66410008,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "cup"
+   ],
+   "text": "slide the cup to the left"
+  },
+  {
+   "seed": 66410009,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "cup"
+   ],
+   "text": "nudge the cup to the left"
+  },
+  {
+   "seed": 66410010,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "cup"
+   ],
+   "text": "nudge the cup to the right"
+  },
+  {
+   "seed": 66410011,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "cup"
+   ],
+   "text": "shove the cup to the right"
+  },
+  {
+   "seed": 66410012,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "cup"
+   ],
+   "text": "shove the cup forward"
+  },
+  {
+   "seed": 66410013,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "cup"
+   ],
+   "text": "push the cup forward"
+  },
+  {
+   "seed": 66410014,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "cup"
+   ],
+   "text": "push the cup back"
+  },
+  {
+   "seed": 66410015,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "cup"
+   ],
+   "text": "slide the cup back"
+  },
+  {
+   "seed": 66410016,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "nudge the water bottle to the left"
+  },
+  {
+   "seed": 66410017,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "shove the water bottle to the left"
+  },
+  {
+   "seed": 66410018,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "shove the water bottle to the right"
+  },
+  {
+   "seed": 66410019,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "push the water bottle to the right"
+  },
+  {
+   "seed": 66410020,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "push the water bottle forward"
+  },
+  {
+   "seed": 66410021,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "slide the water bottle forward"
+  },
+  {
+   "seed": 66410022,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "slide the water bottle back"
+  },
+  {
+   "seed": 66410023,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "water bottle"
+   ],
+   "text": "nudge the water bottle back"
+  },
+  {
+   "seed": 66410024,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "shove the sponge to the left"
+  },
+  {
+   "seed": 66410025,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "push the sponge to the left"
+  },
+  {
+   "seed": 66410026,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "push the sponge to the right"
+  },
+  {
+   "seed": 66410027,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "slide the sponge to the right"
+  },
+  {
+   "seed": 66410028,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "slide the sponge forward"
+  },
+  {
+   "seed": 66410029,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "nudge the sponge forward"
+  },
+  {
+   "seed": 66410030,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "nudge the sponge back"
+  },
+  {
+   "seed": 66410031,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "sponge"
+   ],
+   "text": "shove the sponge back"
+  },
+  {
+   "seed": 66410032,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "push the lemon to the left"
+  },
+  {
+   "seed": 66410033,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "slide the lemon to the left"
+  },
+  {
+   "seed": 66410034,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "slide the lemon to the right"
+  },
+  {
+   "seed": 66410035,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "nudge the lemon to the right"
+  },
+  {
+   "seed": 66410036,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "nudge the lemon forward"
+  },
+  {
+   "seed": 66410037,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "shove the lemon forward"
+  },
+  {
+   "seed": 66410038,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "shove the lemon back"
+  },
+  {
+   "seed": 66410039,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "lemon"
+   ],
+   "text": "push the lemon back"
+  },
+  {
+   "seed": 66410040,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "apple"
+   ],
+   "text": "slide the apple to the left"
+  },
+  {
+   "seed": 66410041,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "apple"
+   ],
+   "text": "nudge the apple to the left"
+  },
+  {
+   "seed": 66410042,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "apple"
+   ],
+   "text": "nudge the apple to the right"
+  },
+  {
+   "seed": 66410043,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "apple"
+   ],
+   "text": "shove the apple to the right"
+  },
+  {
+   "seed": 66410044,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "apple"
+   ],
+   "text": "shove the apple forward"
+  },
+  {
+   "seed": 66410045,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "apple"
+   ],
+   "text": "push the apple forward"
+  },
+  {
+   "seed": 66410046,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "apple"
+   ],
+   "text": "push the apple back"
+  },
+  {
+   "seed": 66410047,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "apple"
+   ],
+   "text": "slide the apple back"
+  },
+  {
+   "seed": 66410048,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "fish"
+   ],
+   "text": "nudge the fish to the left"
+  },
+  {
+   "seed": 66410049,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "fish"
+   ],
+   "text": "shove the fish to the left"
+  },
+  {
+   "seed": 66410050,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "fish"
+   ],
+   "text": "shove the fish to the right"
+  },
+  {
+   "seed": 66410051,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "fish"
+   ],
+   "text": "push the fish to the right"
+  },
+  {
+   "seed": 66410052,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "fish"
+   ],
+   "text": "push the fish forward"
+  },
+  {
+   "seed": 66410053,
+   "group": "alone",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "fish"
+   ],
+   "text": "slide the fish forward"
+  },
+  {
+   "seed": 66410054,
+   "group": "alone",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "fish"
+   ],
+   "text": "slide the fish back"
+  },
+  {
+   "seed": 66410055,
+   "group": "alone",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "fish"
+   ],
+   "text": "nudge the fish back"
+  },
+  {
+   "seed": 66410056,
+   "group": "others",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "apple",
+    "water bottle",
+    "lemon"
+   ],
+   "text": "slide the apple to the left"
+  },
+  {
+   "seed": 66410057,
+   "group": "others",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "avocado",
+    "fish",
+    "cup"
+   ],
+   "text": "push the avocado to the left"
+  },
+  {
+   "seed": 66410058,
+   "group": "others",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "avocado",
+    "cup",
+    "apple"
+   ],
+   "text": "slide the avocado to the right"
+  },
+  {
+   "seed": 66410059,
+   "group": "others",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "water bottle",
+    "avocado",
+    "cup"
+   ],
+   "text": "slide the water bottle to the right"
+  },
+  {
+   "seed": 66410060,
+   "group": "others",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "lemon",
+    "water bottle",
+    "fish"
+   ],
+   "text": "slide the lemon forward"
+  },
+  {
+   "seed": 66410061,
+   "group": "others",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "fish",
+    "avocado",
+    "lemon"
+   ],
+   "text": "nudge the fish forward"
+  },
+  {
+   "seed": 66410062,
+   "group": "others",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "cup",
+    "fish",
+    "avocado"
+   ],
+   "text": "nudge the cup back"
+  },
+  {
+   "seed": 66410063,
+   "group": "others",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "avocado",
+    "fish",
+    "lemon"
+   ],
+   "text": "shove the avocado back"
+  },
+  {
+   "seed": 66410064,
+   "group": "others",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "cup",
+    "apple",
+    "fish"
+   ],
+   "text": "nudge the cup to the left"
+  },
+  {
+   "seed": 66410065,
+   "group": "others",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "water bottle",
+    "cup",
+    "fish"
+   ],
+   "text": "shove the water bottle to the left"
+  },
+  {
+   "seed": 66410066,
+   "group": "others",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "sponge",
+    "apple",
+    "water bottle"
+   ],
+   "text": "shove the sponge to the right"
+  },
+  {
+   "seed": 66410067,
+   "group": "others",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "fish",
+    "lemon",
+    "avocado"
+   ],
+   "text": "nudge the fish to the right"
+  },
+  {
+   "seed": 66410068,
+   "group": "others",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "cup",
+    "sponge",
+    "avocado"
+   ],
+   "text": "nudge the cup forward"
+  },
+  {
+   "seed": 66410069,
+   "group": "others",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "water bottle",
+    "cup",
+    "fish"
+   ],
+   "text": "slide the water bottle forward"
+  },
+  {
+   "seed": 66410070,
+   "group": "others",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "cup",
+    "apple",
+    "sponge"
+   ],
+   "text": "shove the cup back"
+  },
+  {
+   "seed": 66410071,
+   "group": "others",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "apple",
+    "water bottle",
+    "sponge"
+   ],
+   "text": "nudge the apple back"
+  },
+  {
+   "seed": 66410072,
+   "group": "others",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "sponge",
+    "water bottle",
+    "apple"
+   ],
+   "text": "slide the sponge to the left"
+  },
+  {
+   "seed": 66410073,
+   "group": "others",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "apple",
+    "lemon",
+    "sponge"
+   ],
+   "text": "push the apple to the left"
+  },
+  {
+   "seed": 66410074,
+   "group": "others",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "water bottle",
+    "sponge",
+    "avocado"
+   ],
+   "text": "push the water bottle to the right"
+  },
+  {
+   "seed": 66410075,
+   "group": "others",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "avocado",
+    "fish",
+    "sponge"
+   ],
+   "text": "push the avocado to the right"
+  },
+  {
+   "seed": 66410076,
+   "group": "others",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "cup",
+    "avocado",
+    "lemon"
+   ],
+   "text": "nudge the cup forward"
+  },
+  {
+   "seed": 66410077,
+   "group": "others",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "cup",
+    "water bottle",
+    "lemon"
+   ],
+   "text": "slide the cup forward"
+  },
+  {
+   "seed": 66410078,
+   "group": "others",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "avocado",
+    "apple",
+    "lemon"
+   ],
+   "text": "nudge the avocado back"
+  },
+  {
+   "seed": 66410079,
+   "group": "others",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "avocado",
+    "water bottle",
+    "cup"
+   ],
+   "text": "nudge the avocado back"
+  },
+  {
+   "seed": 66410080,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "cup",
+    "lemon"
+   ],
+   "text": "push the cup to the left, then push the lemon to the left"
+  },
+  {
+   "seed": 66410081,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "avocado",
+    "apple"
+   ],
+   "text": "push the avocado to the left, then push the apple to the right"
+  },
+  {
+   "seed": 66410082,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "sponge",
+    "avocado"
+   ],
+   "text": "push the sponge to the right, then push the avocado to the left"
+  },
+  {
+   "seed": 66410083,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "sponge",
+    "water bottle"
+   ],
+   "text": "push the sponge to the right, then push the water bottle back"
+  },
+  {
+   "seed": 66410084,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "lemon",
+    "apple"
+   ],
+   "text": "push the lemon forward, then move the apple to the right"
+  },
+  {
+   "seed": 66410085,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "water bottle",
+    "fish"
+   ],
+   "text": "push the water bottle forward, then move the fish to the right"
+  },
+  {
+   "seed": 66410086,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "avocado",
+    "cup"
+   ],
+   "text": "push the avocado back, then move the cup to the right"
+  },
+  {
+   "seed": 66410087,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "apple",
+    "lemon"
+   ],
+   "text": "push the apple back, then move the lemon back"
+  },
+  {
+   "seed": 66410088,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "water bottle",
+    "avocado"
+   ],
+   "text": "push the water bottle to the left, then put the avocado beside it"
+  },
+  {
+   "seed": 66410089,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "sponge",
+    "lemon"
+   ],
+   "text": "push the sponge to the left, then put the lemon beside it"
+  },
+  {
+   "seed": 66410090,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "apple",
+    "sponge"
+   ],
+   "text": "push the apple to the right, then put the sponge beside it"
+  },
+  {
+   "seed": 66410091,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "water bottle",
+    "sponge"
+   ],
+   "text": "push the water bottle to the right, then put the sponge beside it"
+  },
+  {
+   "seed": 66410092,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": false,
+   "kinds": [
+    "water bottle",
+    "fish"
+   ],
+   "text": "push the water bottle forward, then pick up the fish"
+  },
+  {
+   "seed": 66410093,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": false,
+   "kinds": [
+    "lemon",
+    "water bottle"
+   ],
+   "text": "push the lemon forward, then pick up the water bottle"
+  },
+  {
+   "seed": 66410094,
+   "group": "two steps",
+   "station": "kitchen",
+   "wide": true,
+   "kinds": [
+    "apple",
+    "avocado"
+   ],
+   "text": "push the apple back, then pick up the avocado"
+  },
+  {
+   "seed": 66410095,
+   "group": "two steps",
+   "station": "workshop",
+   "wide": true,
+   "kinds": [
+    "water bottle",
+    "apple"
+   ],
+   "text": "push the water bottle back, then pick up the apple"
+  }
+ ]
+}

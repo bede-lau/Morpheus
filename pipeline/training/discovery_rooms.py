@@ -57,6 +57,8 @@ ROOMS = {
 
 
 def get_room(room):
+    if isinstance(room, Room):          # a work area made from a calibrated scan
+        return room
     if not isinstance(room, str) or room not in ROOMS:
         raise ValueError("unknown discovery room")
     return ROOMS[room]

@@ -55,7 +55,7 @@ const gated=(kind:LocalView,load:()=>Promise<{default:ComponentType}>)=>{
   if(HOSTED){void import('./local-worker').then(({WorkerHandoff})=>createRoot(root()).render(<WorkerHandoff kind={kind}/>));return;}
   void load().then(({default:View})=>createRoot(root()).render(<View/>));
 };
-// `/` (and the `?view=demo` alias) is the showpiece demo; the full workspace lives at `?view=workspace`.
+// `/` is home; the page map is in docs/DESIGN.md.
 if (view === 'robots') {
   void import('./robot-library').then(({ default: RobotLibrary }) => {
     createRoot(root()).render(<RobotLibrary/>);
@@ -79,6 +79,10 @@ if (view === 'robots') {
 } else if (view === 'workspace') {
   void import('./workspace').then(({ default: Workspace }) => {
     createRoot(document.getElementById('root')!).render(<Workspace/>);
+  });
+} else if (view !== 'demo') {
+  void import('./home').then(({ default: Home }) => {
+    createRoot(document.getElementById('root')!).render(<Home/>);
   });
 } else {
   void import('./demo').then(({ default: Demo }) => {

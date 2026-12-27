@@ -83,6 +83,13 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
     async def launch(self,task=EXAMPLES["kitchen"][0],*,room="kitchen"):
         return await self.client.post(PREFIX,json={"room":room,"task":task})
 
+    async def test_every_kitchen_example_names_only_things_in_the_scene_that_the_page_opens(self):
+        shown = await (await self.client.get(PREFIX+"/examples?room=kitchen")).json()
+        there = {item["category"] for item in semantic_scene.scene(0)}
+        for text in (*shown["language_examples"],*shown["policy_examples"],*shown["step_examples"]):
+            named = {kind for kind in semantic_scene.catalogue() if kind in text.lower().replace("water bottle","" if kind=="bottle" else "water bottle")}
+            self.assertTrue(named and named<=there and named<={"cup","sponge","water bottle"},(text,there))
+
     async def test_custom_prop_validation_and_stationary_preview(self):
         props = ["lantern","fish","truck"]
         body = dict(room="kitchen",task="Pick up the fish",props=props,seed=41)

@@ -1,19 +1,3 @@
-.arm-training .train-body{padding-top:24px;gap:3vw}
-.arm-training .train-view{height:clamp(470px,calc(100dvh - 140px),880px)}
-.arm-training .progress{margin-top:17px;padding-top:16px}
-.arm-training .progress progress{display:block;accent-color:#167653;width:100%;height:9px;margin:12px 0}
-.arm-training .arm-verdict{background:#edf5f0;padding:12px 14px;border-radius:12px;font-size:13px}
-.arm-scores{margin-top:18px}
-.arm-scores>div{display:flex;justify-content:space-between;font-size:14px}
-.arm-scores svg{display:block;width:100%;height:82px;margin:6px 0}
-.arm-compare{display:flex;position:absolute;left:20px;top:77px;gap:5px;background:#ffffffde;padding:4px;border-radius:12px}
-.arm-compare button{font-size:12px;min-height:32px;padding:6px 10px;border:0;border-radius:9px;background:transparent}
-.arm-compare button[aria-pressed=true]{background:#203b30;color:white}
-.arm-training .train-controls label{margin-top:15px}
-.arm-training .train-controls textarea{min-height:66px}
-@media(max-width:850px){
- .arm-training .train-view{height:clamp(310px,42dvh,435px)}
- .arm-compare{top:58px;left:12px}
- .arm-compare button{font-size:11px;padding:5px 8px;min-height:28px}
- .arm-training .view-bottom span{font-size:10px}
-}
+.arm-scores{display:grid;gap:6px}
+.arm-scores svg{display:block;width:100%}
+.app .arm-verdict{font-size:var(--t-lead)}

@@ -282,3 +282,73 @@ export function proposeColliders(points: Float32Array, options: ProposalOptions 
   });
   return result;
 }
+
+/** The lowest height that a clear part of a surface has, and a box for each thing standing on it. Null when there is no such surface. */
+function standing(points: number[][], cell = 0.02, step = 0.012): { level: number; things: { low: number[]; high: number[] }[] } | null {
+  const [xs, ys, zs] = points, x0 = xs[0], y0 = ys[0];
+  const grid = new Map<string, { top: number; at: [number, number]; members: number[] }>();
+  for (let i = 0; i < zs.length; i++) {
+    const at: [number, number] = [Math.floor((xs[i] - x0) / cell), Math.floor((ys[i] - y0) / cell)], key = at.join();
+    const c = grid.get(key); if (!c) grid.set(key, { top: zs[i], at, members: [i] }); else { c.top = Math.max(c.top, zs[i]); c.members.push(i); }
+  }
+  const tops = [...grid.values()].map(c => c.top).sort((a, b) => a - b);
+  let first = 0, count = 0;
+  for (let i = 0, j = 0; i < tops.length; i++) { while (j < tops.length && tops[j] <= tops[i] + step) j++;
+    if (j - i >= Math.max(20, .2 * tops.length) && j - i > count && (!count || tops[i] <= tops[first] + step)) { count = j - i; first = i; } }
+  if (!count) return null;
+  const level = tops[first + Math.floor(count / 2)], left = new Map([...grid].filter(([, c]) => c.top > level + step)), things: { low: number[]; high: number[] }[] = [];
+  while (left.size) {
+    const [start] = left.keys(), queue = [left.get(start)!], members: number[] = []; left.delete(start);
+    for (const c of queue) { members.push(...c.members.filter(i => zs[i] > level + step / 2));
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const key = `${c.at[0] + dx},${c.at[1] + dy}`, next = left.get(key); if (next) { left.delete(key); queue.push(next); } } }
+    if (members.length < 4) continue;
+    const sides = [xs, ys, zs].map(v => members.map(i => v[i]));
+    things.push({ low: [sides[0].reduce((a, b) => Math.min(a, b)), sides[1].reduce((a, b) => Math.min(a, b)), level], high: sides.map(v => v.reduce((a, b) => Math.max(a, b))) });
+  }
+  return { level, things };
+}
+
+/**
+ * Proposed boxes are whole grid cells, rounded up. Pull their tops and free sides in to where the scan really ends, so a table top is as
+ * high as the table and pieces of one surface are level. Something standing on a surface gets a box of its own instead of lifting all of it. Boxes only shrink, and a side moves only when it hangs over by more than 3 cm.
+ */
+export function fitToScan(boxes: Collider[], points: ArrayLike<number>, hang = 0.03): Collider[] {
+  const quantile = (v: number[], q: number) => v[Math.min(v.length - 1, Math.max(0, Math.round(q * (v.length - 1))))];
+  const tops: { box: Collider; top: number; area: number }[] = [];
+  const extra: Collider[] = [];
+  const next = boxes.map(box => {
+    if (box.role === 'floor' || (box.quaternion && Math.abs(box.quaternion[0]) < 1 - 1e-9)) return box;
+    const low = box.position.map((v, i) => v - box.size[i] / 2), high = box.position.map((v, i) => v + box.size[i] / 2), inside: number[][] = [[], [], []];
+    for (let i = 0; i + 2 < points.length; i += 3) {
+      if (points[i + 2] < low[2] + 0.02 || [0, 1, 2].some(k => points[i + k] < low[k] - 1e-6 || points[i + k] > high[k] + 1e-6)) continue;
+      for (let k = 0; k < 3; k++) inside[k].push(points[i + k]);
+    }
+    if (inside[0].length < 24) return box;
+    const seen = standing(inside);
+    inside.forEach((v, k) => { inside[k] = [...v].sort((a, b) => a - b); });
+    for (const k of [0, 1]) {
+      const a = quantile(inside[k], .002), b = quantile(inside[k], .998);
+      if (b - a > .02) { if (a - low[k] > hang) low[k] = a; if (high[k] - b > hang) high[k] = b; }
+    }
+    let top = quantile(inside[2], .99);
+    if (seen && seen.things.length && seen.things.length <= 12 && seen.level - low[2] > .02) {
+      top = seen.level;
+      seen.things.forEach((t, n) => { const size = t.high.map((v, i) => Math.max(v - t.low[i], .01)) as Vec3;
+        extra.push({ ...box, id: `${box.id}_on${n + 1}`, name: `${box.name}, thing ${n + 1}`, position: t.low.map((v, i) => v + size[i] / 2) as Vec3, size }); });
+    }
+    if (top - low[2] > .02) high[2] = Math.min(high[2], top);
+    const fitted: Collider = { ...box, position: low.map((v, i) => (v + high[i]) / 2) as Vec3, size: low.map((v, i) => high[i] - v) as Vec3 };
+    tops.push({ box: fitted, top: high[2], area: fitted.size[0] * fitted.size[1] });
+    return fitted;
+  });
+  tops.sort((a, b) => a.top - b.top);
+  for (let i = 0; i < tops.length;) {
+    let j = i + 1; while (j < tops.length && tops[j].top - tops[i].top < .012) j++;
+    const same = tops.slice(i, j), level = same.reduce((best, t) => t.area > best.area ? t : best).top;
+    for (const { box, top } of same) { const bottom = box.position[2] - box.size[2] / 2; if (top !== level) { box.size[2] = level - bottom; box.position[2] = (level + bottom) / 2; } }
+    for (const thing of extra) for (const { box } of same) if (thing.id.startsWith(box.id + '_on')) {
+      const top = thing.position[2] + thing.size[2] / 2; thing.size[2] = Math.max(.01, top - level); thing.position[2] = level + thing.size[2] / 2; }
+    i = j;
+  }
+  return [...next, ...extra];
+}

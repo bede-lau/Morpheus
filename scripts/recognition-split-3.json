@@ -1,0 +1,4953 @@
+{
+"recorded": "before any recognition model scored these objects or scenes",
+"objects": "scripts/recognition_props.py",
+"duplicates": "both copies at least half visible and 100 pixels, judged from the render",
+"lookalikes": {
+"burger": "sandwich",
+"pizza slice": "cheese wedge",
+"chili pepper": "green bean",
+"acorn": "hazelnut",
+"hourglass": "perfume bottle",
+"watering can": "kettle",
+"birdhouse": "lantern",
+"toy tractor": "toy truck",
+"toy helicopter": "drone",
+"school bus": "ambulance",
+"penguin": "owl",
+"elephant": "rhinoceros",
+"whale": "dolphin",
+"butterfly": "dragonfly",
+"ladybug": "beetle",
+"spinning top": "yo-yo",
+"treasure chest": "suitcase",
+"microphone": "hairbrush",
+"binoculars": "camera",
+"megaphone": "trumpet",
+"rolling pin": "cucumber",
+"plunger": "broom",
+"lighthouse": "chimney",
+"horseshoe": "magnet"
+},
+"scenes": [
+{
+"seed": 95200000,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-toy-tractor",
+"local-burger"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "horseshoe"
+},
+{
+"seed": 95200001,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-burger",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "horseshoe"
+},
+{
+"seed": 95200002,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-burger",
+"local-whale"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "watering can"
+},
+{
+"seed": 95200003,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-chili-pepper",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "toy tractor"
+},
+{
+"seed": 95200004,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-butterfly",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200005,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-hourglass",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "spinning top"
+},
+{
+"seed": 95200006,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-rolling-pin",
+"local-burger"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "penguin"
+},
+{
+"seed": 95200007,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-burger",
+"local-plunger",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "rolling pin"
+},
+{
+"seed": 95200008,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-burger",
+"local-penguin"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "butterfly"
+},
+{
+"seed": 95200009,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-burger",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "burger",
+"absent": "toy tractor"
+},
+{
+"seed": 95200010,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-whale",
+"local-hourglass"
+],
+"duplicate": "burger",
+"object": "burger"
+},
+{
+"seed": 95200011,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-school-bus",
+"local-acorn"
+],
+"duplicate": "burger",
+"object": "burger"
+},
+{
+"seed": 95200012,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-microphone",
+"local-treasure-chest"
+],
+"duplicate": "burger",
+"object": "burger"
+},
+{
+"seed": 95200013,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-burger",
+"local-plunger"
+],
+"duplicate": "burger",
+"object": "burger"
+},
+{
+"seed": 95200014,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-rolling-pin",
+"local-burger"
+],
+"duplicate": "burger",
+"object": "burger"
+},
+{
+"seed": 95200015,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-pizza-slice",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "penguin"
+},
+{
+"seed": 95200016,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-pizza-slice",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "whale"
+},
+{
+"seed": 95200017,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-whale",
+"local-microphone"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200018,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-burger",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "butterfly"
+},
+{
+"seed": 95200019,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-toy-tractor",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "burger"
+},
+{
+"seed": 95200020,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-pizza-slice",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "rolling pin"
+},
+{
+"seed": 95200021,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-pizza-slice",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "hourglass"
+},
+{
+"seed": 95200022,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-megaphone",
+"local-pizza-slice",
+"local-plunger"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "school bus"
+},
+{
+"seed": 95200023,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-plunger",
+"local-penguin"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "whale"
+},
+{
+"seed": 95200024,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-pizza-slice",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "pizza slice",
+"absent": "penguin"
+},
+{
+"seed": 95200025,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-lighthouse",
+"local-burger"
+],
+"duplicate": "pizza slice",
+"object": "pizza slice"
+},
+{
+"seed": 95200026,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-lighthouse",
+"local-watering-can"
+],
+"duplicate": "pizza slice",
+"object": "pizza slice"
+},
+{
+"seed": 95200027,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-pizza-slice",
+"local-horseshoe"
+],
+"duplicate": "pizza slice",
+"object": "pizza slice"
+},
+{
+"seed": 95200028,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-toy-helicopter",
+"local-acorn"
+],
+"duplicate": "pizza slice",
+"object": "pizza slice"
+},
+{
+"seed": 95200029,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-birdhouse",
+"local-pizza-slice"
+],
+"duplicate": "pizza slice",
+"object": "pizza slice"
+},
+{
+"seed": 95200030,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-chili-pepper",
+"local-school-bus"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "plunger"
+},
+{
+"seed": 95200031,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-lighthouse",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "treasure chest"
+},
+{
+"seed": 95200032,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-chili-pepper",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "ladybug"
+},
+{
+"seed": 95200033,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-birdhouse",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "lighthouse"
+},
+{
+"seed": 95200034,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-rolling-pin",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "megaphone"
+},
+{
+"seed": 95200035,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-toy-helicopter",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "plunger"
+},
+{
+"seed": 95200036,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-spinning-top",
+"local-penguin"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "birdhouse"
+},
+{
+"seed": 95200037,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-rolling-pin",
+"local-chili-pepper",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "penguin"
+},
+{
+"seed": 95200038,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-plunger",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "watering can"
+},
+{
+"seed": 95200039,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-microphone",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "chili pepper",
+"absent": "plunger"
+},
+{
+"seed": 95200040,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-chili-pepper",
+"local-school-bus"
+],
+"duplicate": "chili pepper",
+"object": "chili pepper"
+},
+{
+"seed": 95200042,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-chili-pepper",
+"local-acorn"
+],
+"duplicate": "chili pepper",
+"object": "chili pepper"
+},
+{
+"seed": 95200044,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-chili-pepper",
+"local-birdhouse"
+],
+"duplicate": "chili pepper",
+"object": "chili pepper"
+},
+{
+"seed": 95200046,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-lighthouse",
+"local-rolling-pin"
+],
+"duplicate": "chili pepper",
+"object": "chili pepper"
+},
+{
+"seed": 95200047,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-chili-pepper",
+"local-burger",
+"local-rolling-pin"
+],
+"duplicate": "chili pepper",
+"object": "chili pepper"
+},
+{
+"seed": 95200048,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-acorn",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "lighthouse"
+},
+{
+"seed": 95200049,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-butterfly",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "treasure chest"
+},
+{
+"seed": 95200050,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-acorn",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "microphone"
+},
+{
+"seed": 95200051,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-acorn",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "watering can"
+},
+{
+"seed": 95200052,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-acorn",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "burger"
+},
+{
+"seed": 95200053,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-binoculars",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "hourglass"
+},
+{
+"seed": 95200054,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-acorn",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "ladybug"
+},
+{
+"seed": 95200055,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-acorn",
+"local-ladybug",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "burger"
+},
+{
+"seed": 95200056,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-school-bus",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "spinning top"
+},
+{
+"seed": 95200057,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-acorn",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "acorn",
+"absent": "toy tractor"
+},
+{
+"seed": 95200058,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-acorn",
+"local-spinning-top"
+],
+"duplicate": "acorn",
+"object": "acorn"
+},
+{
+"seed": 95200059,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-acorn",
+"local-treasure-chest"
+],
+"duplicate": "acorn",
+"object": "acorn"
+},
+{
+"seed": 95200061,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-burger",
+"local-acorn"
+],
+"duplicate": "acorn",
+"object": "acorn"
+},
+{
+"seed": 95200062,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-plunger",
+"local-megaphone"
+],
+"duplicate": "acorn",
+"object": "acorn"
+},
+{
+"seed": 95200063,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-penguin",
+"local-microphone"
+],
+"duplicate": "acorn",
+"object": "acorn"
+},
+{
+"seed": 95200064,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-hourglass",
+"local-elephant"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "microphone"
+},
+{
+"seed": 95200065,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-lighthouse",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200066,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-butterfly",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "lighthouse"
+},
+{
+"seed": 95200067,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-hourglass",
+"local-horseshoe"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "birdhouse"
+},
+{
+"seed": 95200068,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-butterfly",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200069,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-acorn",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "burger"
+},
+{
+"seed": 95200070,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-pizza-slice",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "treasure chest"
+},
+{
+"seed": 95200071,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-pizza-slice",
+"local-hourglass",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200072,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-school-bus",
+"local-acorn"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "birdhouse"
+},
+{
+"seed": 95200073,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-microphone",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "hourglass",
+"absent": "binoculars"
+},
+{
+"seed": 95200074,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-school-bus",
+"local-toy-helicopter"
+],
+"duplicate": "hourglass",
+"object": "hourglass"
+},
+{
+"seed": 95200075,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-hourglass",
+"local-microphone"
+],
+"duplicate": "hourglass",
+"object": "hourglass"
+},
+{
+"seed": 95200076,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-pizza-slice",
+"local-lighthouse"
+],
+"duplicate": "hourglass",
+"object": "hourglass"
+},
+{
+"seed": 95200078,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-hourglass",
+"local-pizza-slice"
+],
+"duplicate": "hourglass",
+"object": "hourglass"
+},
+{
+"seed": 95200079,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-hourglass",
+"local-binoculars"
+],
+"duplicate": "hourglass",
+"object": "hourglass"
+},
+{
+"seed": 95200080,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-chili-pepper",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "plunger"
+},
+{
+"seed": 95200081,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-toy-tractor",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "plunger"
+},
+{
+"seed": 95200082,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-lighthouse",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "hourglass"
+},
+{
+"seed": 95200083,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-watering-can",
+"local-elephant"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "treasure chest"
+},
+{
+"seed": 95200084,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-watering-can",
+"local-acorn"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "toy tractor"
+},
+{
+"seed": 95200085,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-watering-can",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "chili pepper"
+},
+{
+"seed": 95200086,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-birdhouse",
+"local-penguin"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "chili pepper"
+},
+{
+"seed": 95200087,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-watering-can",
+"local-treasure-chest",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "plunger"
+},
+{
+"seed": 95200088,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-spinning-top",
+"local-burger"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "toy tractor"
+},
+{
+"seed": 95200089,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-watering-can",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "watering can",
+"absent": "penguin"
+},
+{
+"seed": 95200090,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-megaphone",
+"local-lighthouse"
+],
+"duplicate": "watering can",
+"object": "watering can"
+},
+{
+"seed": 95200091,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-microphone",
+"local-rolling-pin"
+],
+"duplicate": "watering can",
+"object": "watering can"
+},
+{
+"seed": 95200093,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-butterfly",
+"local-watering-can"
+],
+"duplicate": "watering can",
+"object": "watering can"
+},
+{
+"seed": 95200094,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-rolling-pin",
+"local-watering-can"
+],
+"duplicate": "watering can",
+"object": "watering can"
+},
+{
+"seed": 95200095,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-binoculars",
+"local-watering-can"
+],
+"duplicate": "watering can",
+"object": "watering can"
+},
+{
+"seed": 95200096,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-acorn",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "chili pepper"
+},
+{
+"seed": 95200097,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-spinning-top",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "lighthouse"
+},
+{
+"seed": 95200098,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-treasure-chest",
+"local-plunger"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "butterfly"
+},
+{
+"seed": 95200099,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-acorn",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "lighthouse"
+},
+{
+"seed": 95200100,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-birdhouse",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "butterfly"
+},
+{
+"seed": 95200101,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-spinning-top",
+"local-penguin"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "binoculars"
+},
+{
+"seed": 95200102,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-whale",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "ladybug"
+},
+{
+"seed": 95200103,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-butterfly",
+"local-plunger",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "hourglass"
+},
+{
+"seed": 95200104,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-school-bus",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "whale"
+},
+{
+"seed": 95200105,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-birdhouse",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "birdhouse",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200106,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-whale",
+"local-ladybug"
+],
+"duplicate": "birdhouse",
+"object": "birdhouse"
+},
+{
+"seed": 95200110,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-birdhouse",
+"local-rolling-pin"
+],
+"duplicate": "birdhouse",
+"object": "birdhouse"
+},
+{
+"seed": 95200111,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-microphone",
+"local-birdhouse"
+],
+"duplicate": "birdhouse",
+"object": "birdhouse"
+},
+{
+"seed": 95200112,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-whale",
+"local-toy-tractor"
+],
+"duplicate": "birdhouse",
+"object": "birdhouse"
+},
+{
+"seed": 95200113,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-birdhouse",
+"local-school-bus",
+"local-horseshoe"
+],
+"duplicate": "birdhouse",
+"object": "birdhouse"
+},
+{
+"seed": 95200114,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-school-bus",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "whale"
+},
+{
+"seed": 95200115,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-megaphone",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "chili pepper"
+},
+{
+"seed": 95200116,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-toy-helicopter",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "acorn"
+},
+{
+"seed": 95200117,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-burger",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "ladybug"
+},
+{
+"seed": 95200118,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-butterfly",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "chili pepper"
+},
+{
+"seed": 95200119,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-toy-tractor",
+"local-whale"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200120,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-birdhouse",
+"local-whale"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "elephant"
+},
+{
+"seed": 95200121,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-burger",
+"local-acorn",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "butterfly"
+},
+{
+"seed": 95200122,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-spinning-top",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "treasure chest"
+},
+{
+"seed": 95200123,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-toy-tractor",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "toy tractor",
+"absent": "horseshoe"
+},
+{
+"seed": 95200124,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-pizza-slice",
+"local-butterfly"
+],
+"duplicate": "toy tractor",
+"object": "toy tractor"
+},
+{
+"seed": 95200126,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-burger",
+"local-toy-tractor"
+],
+"duplicate": "toy tractor",
+"object": "toy tractor"
+},
+{
+"seed": 95200128,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-penguin",
+"local-toy-tractor"
+],
+"duplicate": "toy tractor",
+"object": "toy tractor"
+},
+{
+"seed": 95200130,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-toy-tractor",
+"local-microphone"
+],
+"duplicate": "toy tractor",
+"object": "toy tractor"
+},
+{
+"seed": 95200131,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-whale",
+"local-toy-tractor",
+"local-horseshoe"
+],
+"duplicate": "toy tractor",
+"object": "toy tractor"
+},
+{
+"seed": 95200132,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-elephant",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "school bus"
+},
+{
+"seed": 95200133,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-toy-helicopter",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "burger"
+},
+{
+"seed": 95200134,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-acorn",
+"local-burger"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "whale"
+},
+{
+"seed": 95200135,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-school-bus",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "butterfly"
+},
+{
+"seed": 95200136,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-ladybug",
+"local-rolling-pin"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "butterfly"
+},
+{
+"seed": 95200137,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-megaphone",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "rolling pin"
+},
+{
+"seed": 95200138,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-toy-tractor",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "microphone"
+},
+{
+"seed": 95200139,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-birdhouse",
+"local-butterfly",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "plunger"
+},
+{
+"seed": 95200140,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-birdhouse",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "burger"
+},
+{
+"seed": 95200141,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-toy-helicopter",
+"local-microphone"
+],
+"duplicate": null,
+"object": "toy helicopter",
+"absent": "school bus"
+},
+{
+"seed": 95200142,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-whale",
+"local-toy-helicopter"
+],
+"duplicate": "toy helicopter",
+"object": "toy helicopter"
+},
+{
+"seed": 95200143,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-toy-helicopter",
+"local-lighthouse"
+],
+"duplicate": "toy helicopter",
+"object": "toy helicopter"
+},
+{
+"seed": 95200145,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-toy-helicopter",
+"local-watering-can"
+],
+"duplicate": "toy helicopter",
+"object": "toy helicopter"
+},
+{
+"seed": 95200146,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-whale",
+"local-horseshoe"
+],
+"duplicate": "toy helicopter",
+"object": "toy helicopter"
+},
+{
+"seed": 95200148,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-watering-can",
+"local-whale"
+],
+"duplicate": "toy helicopter",
+"object": "toy helicopter"
+},
+{
+"seed": 95200149,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-school-bus",
+"local-penguin"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "birdhouse"
+},
+{
+"seed": 95200150,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-whale",
+"local-acorn"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "hourglass"
+},
+{
+"seed": 95200151,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-school-bus",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "binoculars"
+},
+{
+"seed": 95200152,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-pizza-slice",
+"local-elephant"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "rolling pin"
+},
+{
+"seed": 95200153,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-birdhouse",
+"local-school-bus"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "whale"
+},
+{
+"seed": 95200154,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-spinning-top",
+"local-elephant"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "butterfly"
+},
+{
+"seed": 95200155,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-school-bus",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "microphone"
+},
+{
+"seed": 95200156,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-toy-tractor",
+"local-school-bus",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "spinning top"
+},
+{
+"seed": 95200157,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-school-bus",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "binoculars"
+},
+{
+"seed": 95200158,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-school-bus",
+"local-microphone"
+],
+"duplicate": null,
+"object": "school bus",
+"absent": "penguin"
+},
+{
+"seed": 95200159,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-school-bus",
+"local-ladybug"
+],
+"duplicate": "school bus",
+"object": "school bus"
+},
+{
+"seed": 95200160,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-school-bus",
+"local-pizza-slice"
+],
+"duplicate": "school bus",
+"object": "school bus"
+},
+{
+"seed": 95200161,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-burger",
+"local-binoculars"
+],
+"duplicate": "school bus",
+"object": "school bus"
+},
+{
+"seed": 95200163,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-pizza-slice",
+"local-megaphone"
+],
+"duplicate": "school bus",
+"object": "school bus"
+},
+{
+"seed": 95200164,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-toy-helicopter",
+"local-school-bus"
+],
+"duplicate": "school bus",
+"object": "school bus"
+},
+{
+"seed": 95200165,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-penguin",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "microphone"
+},
+{
+"seed": 95200166,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-penguin",
+"local-acorn"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "horseshoe"
+},
+{
+"seed": 95200167,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-megaphone",
+"local-penguin"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "acorn"
+},
+{
+"seed": 95200168,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-horseshoe",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "rolling pin"
+},
+{
+"seed": 95200169,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-toy-helicopter",
+"local-penguin"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "butterfly"
+},
+{
+"seed": 95200170,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-lighthouse",
+"local-penguin"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "burger"
+},
+{
+"seed": 95200171,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-penguin",
+"local-horseshoe"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "lighthouse"
+},
+{
+"seed": 95200172,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-rolling-pin",
+"local-penguin",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "plunger"
+},
+{
+"seed": 95200173,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-butterfly",
+"local-acorn"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "toy tractor"
+},
+{
+"seed": 95200174,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-school-bus",
+"local-penguin"
+],
+"duplicate": null,
+"object": "penguin",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200175,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-penguin",
+"local-toy-helicopter"
+],
+"duplicate": "penguin",
+"object": "penguin"
+},
+{
+"seed": 95200176,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-horseshoe",
+"local-penguin"
+],
+"duplicate": "penguin",
+"object": "penguin"
+},
+{
+"seed": 95200177,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-penguin",
+"local-lighthouse"
+],
+"duplicate": "penguin",
+"object": "penguin"
+},
+{
+"seed": 95200178,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-plunger",
+"local-penguin"
+],
+"duplicate": "penguin",
+"object": "penguin"
+},
+{
+"seed": 95200179,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-burger",
+"local-penguin"
+],
+"duplicate": "penguin",
+"object": "penguin"
+},
+{
+"seed": 95200180,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-toy-tractor",
+"local-elephant"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "lighthouse"
+},
+{
+"seed": 95200181,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-elephant",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "chili pepper"
+},
+{
+"seed": 95200182,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-treasure-chest",
+"local-elephant"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "hourglass"
+},
+{
+"seed": 95200183,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-elephant",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "school bus"
+},
+{
+"seed": 95200184,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-birdhouse",
+"local-elephant"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "toy tractor"
+},
+{
+"seed": 95200185,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-elephant",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "plunger"
+},
+{
+"seed": 95200186,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-acorn",
+"local-elephant"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "horseshoe"
+},
+{
+"seed": 95200187,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-horseshoe",
+"local-elephant",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "microphone"
+},
+{
+"seed": 95200188,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-ladybug",
+"local-elephant"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "megaphone"
+},
+{
+"seed": 95200189,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-hourglass",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "elephant",
+"absent": "microphone"
+},
+{
+"seed": 95200190,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-birdhouse",
+"local-toy-helicopter"
+],
+"duplicate": "elephant",
+"object": "elephant"
+},
+{
+"seed": 95200191,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-megaphone",
+"local-spinning-top"
+],
+"duplicate": "elephant",
+"object": "elephant"
+},
+{
+"seed": 95200193,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-pizza-slice",
+"local-rolling-pin"
+],
+"duplicate": "elephant",
+"object": "elephant"
+},
+{
+"seed": 95200194,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-whale",
+"local-burger"
+],
+"duplicate": "elephant",
+"object": "elephant"
+},
+{
+"seed": 95200195,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-elephant",
+"local-binoculars"
+],
+"duplicate": "elephant",
+"object": "elephant"
+},
+{
+"seed": 95200196,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-chili-pepper",
+"local-whale"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "toy tractor"
+},
+{
+"seed": 95200197,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-whale",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "butterfly"
+},
+{
+"seed": 95200198,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-whale",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "binoculars"
+},
+{
+"seed": 95200199,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-acorn",
+"local-whale"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "elephant"
+},
+{
+"seed": 95200200,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-megaphone",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "chili pepper"
+},
+{
+"seed": 95200201,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-treasure-chest",
+"local-whale"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "chili pepper"
+},
+{
+"seed": 95200202,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-toy-tractor",
+"local-plunger"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "acorn"
+},
+{
+"seed": 95200203,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-chili-pepper",
+"local-binoculars",
+"local-whale"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "ladybug"
+},
+{
+"seed": 95200204,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-whale",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "toy tractor"
+},
+{
+"seed": 95200205,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-whale",
+"local-burger"
+],
+"duplicate": null,
+"object": "whale",
+"absent": "toy tractor"
+},
+{
+"seed": 95200206,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-hourglass",
+"local-plunger"
+],
+"duplicate": "whale",
+"object": "whale"
+},
+{
+"seed": 95200207,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-acorn",
+"local-whale"
+],
+"duplicate": "whale",
+"object": "whale"
+},
+{
+"seed": 95200208,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-plunger",
+"local-whale"
+],
+"duplicate": "whale",
+"object": "whale"
+},
+{
+"seed": 95200209,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-butterfly",
+"local-microphone"
+],
+"duplicate": "whale",
+"object": "whale"
+},
+{
+"seed": 95200210,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-whale",
+"local-chili-pepper"
+],
+"duplicate": "whale",
+"object": "whale"
+},
+{
+"seed": 95200211,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-elephant",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "plunger"
+},
+{
+"seed": 95200212,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-butterfly",
+"local-lighthouse"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "whale"
+},
+{
+"seed": 95200213,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-butterfly",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "watering can"
+},
+{
+"seed": 95200214,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-toy-tractor",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "megaphone"
+},
+{
+"seed": 95200215,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-penguin",
+"local-burger"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "rolling pin"
+},
+{
+"seed": 95200216,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-butterfly",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "birdhouse"
+},
+{
+"seed": 95200217,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-megaphone",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "treasure chest"
+},
+{
+"seed": 95200218,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-rolling-pin",
+"local-butterfly",
+"local-acorn"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "elephant"
+},
+{
+"seed": 95200219,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-butterfly",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "megaphone"
+},
+{
+"seed": 95200220,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-ladybug",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "butterfly",
+"absent": "toy tractor"
+},
+{
+"seed": 95200221,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-binoculars",
+"local-butterfly"
+],
+"duplicate": "butterfly",
+"object": "butterfly"
+},
+{
+"seed": 95200223,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-burger",
+"local-horseshoe"
+],
+"duplicate": "butterfly",
+"object": "butterfly"
+},
+{
+"seed": 95200225,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-hourglass",
+"local-butterfly"
+],
+"duplicate": "butterfly",
+"object": "butterfly"
+},
+{
+"seed": 95200227,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-butterfly",
+"local-chili-pepper"
+],
+"duplicate": "butterfly",
+"object": "butterfly"
+},
+{
+"seed": 95200228,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-pizza-slice",
+"local-penguin",
+"local-butterfly"
+],
+"duplicate": "butterfly",
+"object": "butterfly"
+},
+{
+"seed": 95200229,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-plunger",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "birdhouse"
+},
+{
+"seed": 95200230,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-penguin",
+"local-acorn"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "watering can"
+},
+{
+"seed": 95200231,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-whale",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "megaphone"
+},
+{
+"seed": 95200232,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-school-bus",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "elephant"
+},
+{
+"seed": 95200233,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-ladybug",
+"local-burger"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "lighthouse"
+},
+{
+"seed": 95200234,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-ladybug",
+"local-elephant"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "microphone"
+},
+{
+"seed": 95200235,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-watering-can",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "acorn"
+},
+{
+"seed": 95200236,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-ladybug",
+"local-rolling-pin",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "butterfly"
+},
+{
+"seed": 95200237,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-watering-can",
+"local-horseshoe"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "spinning top"
+},
+{
+"seed": 95200238,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-ladybug",
+"local-penguin"
+],
+"duplicate": null,
+"object": "ladybug",
+"absent": "chili pepper"
+},
+{
+"seed": 95200239,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-ladybug",
+"local-penguin"
+],
+"duplicate": "ladybug",
+"object": "ladybug"
+},
+{
+"seed": 95200240,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-burger",
+"local-megaphone"
+],
+"duplicate": "ladybug",
+"object": "ladybug"
+},
+{
+"seed": 95200241,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-lighthouse",
+"local-acorn"
+],
+"duplicate": "ladybug",
+"object": "ladybug"
+},
+{
+"seed": 95200243,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-spinning-top",
+"local-horseshoe"
+],
+"duplicate": "ladybug",
+"object": "ladybug"
+},
+{
+"seed": 95200244,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-elephant",
+"local-ladybug"
+],
+"duplicate": "ladybug",
+"object": "ladybug"
+},
+{
+"seed": 95200245,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-microphone",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "binoculars"
+},
+{
+"seed": 95200246,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-pizza-slice",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "toy tractor"
+},
+{
+"seed": 95200247,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-toy-helicopter",
+"local-elephant"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "school bus"
+},
+{
+"seed": 95200248,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-elephant",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200249,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-spinning-top",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200250,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-spinning-top",
+"local-microphone"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "rolling pin"
+},
+{
+"seed": 95200251,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-treasure-chest",
+"local-spinning-top"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "whale"
+},
+{
+"seed": 95200252,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-chili-pepper",
+"local-spinning-top",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "hourglass"
+},
+{
+"seed": 95200253,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-spinning-top",
+"local-acorn"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "watering can"
+},
+{
+"seed": 95200254,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-horseshoe",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "spinning top",
+"absent": "whale"
+},
+{
+"seed": 95200255,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-pizza-slice",
+"local-horseshoe"
+],
+"duplicate": "spinning top",
+"object": "spinning top"
+},
+{
+"seed": 95200256,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-watering-can",
+"local-spinning-top"
+],
+"duplicate": "spinning top",
+"object": "spinning top"
+},
+{
+"seed": 95200257,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-butterfly",
+"local-spinning-top"
+],
+"duplicate": "spinning top",
+"object": "spinning top"
+},
+{
+"seed": 95200259,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-spinning-top",
+"local-horseshoe"
+],
+"duplicate": "spinning top",
+"object": "spinning top"
+},
+{
+"seed": 95200260,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-spinning-top",
+"local-microphone"
+],
+"duplicate": "spinning top",
+"object": "spinning top"
+},
+{
+"seed": 95200261,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-whale",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "microphone"
+},
+{
+"seed": 95200262,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-lighthouse",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "spinning top"
+},
+{
+"seed": 95200263,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-butterfly",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "elephant"
+},
+{
+"seed": 95200264,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-ladybug",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "hourglass"
+},
+{
+"seed": 95200265,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-school-bus",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "watering can"
+},
+{
+"seed": 95200266,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-microphone",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "whale"
+},
+{
+"seed": 95200267,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-treasure-chest",
+"local-lighthouse"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "school bus"
+},
+{
+"seed": 95200268,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-butterfly",
+"local-horseshoe",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "megaphone"
+},
+{
+"seed": 95200269,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-treasure-chest",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "spinning top"
+},
+{
+"seed": 95200270,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-treasure-chest",
+"local-penguin"
+],
+"duplicate": null,
+"object": "treasure chest",
+"absent": "megaphone"
+},
+{
+"seed": 95200271,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-butterfly",
+"local-birdhouse"
+],
+"duplicate": "treasure chest",
+"object": "treasure chest"
+},
+{
+"seed": 95200272,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-toy-tractor",
+"local-treasure-chest"
+],
+"duplicate": "treasure chest",
+"object": "treasure chest"
+},
+{
+"seed": 95200274,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-rolling-pin",
+"local-treasure-chest"
+],
+"duplicate": "treasure chest",
+"object": "treasure chest"
+},
+{
+"seed": 95200275,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-watering-can",
+"local-treasure-chest"
+],
+"duplicate": "treasure chest",
+"object": "treasure chest"
+},
+{
+"seed": 95200276,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-acorn",
+"local-treasure-chest"
+],
+"duplicate": "treasure chest",
+"object": "treasure chest"
+},
+{
+"seed": 95200277,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-elephant",
+"local-microphone"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "burger"
+},
+{
+"seed": 95200278,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-microphone",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "birdhouse"
+},
+{
+"seed": 95200279,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-watering-can",
+"local-horseshoe"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "binoculars"
+},
+{
+"seed": 95200280,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-binoculars",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "spinning top"
+},
+{
+"seed": 95200281,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-megaphone",
+"local-microphone"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "rolling pin"
+},
+{
+"seed": 95200282,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-microphone",
+"local-whale"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "birdhouse"
+},
+{
+"seed": 95200283,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-microphone",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "hourglass"
+},
+{
+"seed": 95200284,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-microphone",
+"local-hourglass",
+"local-whale"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "ladybug"
+},
+{
+"seed": 95200285,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-microphone",
+"local-elephant"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200286,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-toy-tractor",
+"local-rolling-pin"
+],
+"duplicate": null,
+"object": "microphone",
+"absent": "spinning top"
+},
+{
+"seed": 95200287,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-watering-can",
+"local-microphone"
+],
+"duplicate": "microphone",
+"object": "microphone"
+},
+{
+"seed": 95200290,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-acorn",
+"local-microphone"
+],
+"duplicate": "microphone",
+"object": "microphone"
+},
+{
+"seed": 95200291,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-treasure-chest",
+"local-ladybug"
+],
+"duplicate": "microphone",
+"object": "microphone"
+},
+{
+"seed": 95200293,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-pizza-slice",
+"local-microphone"
+],
+"duplicate": "microphone",
+"object": "microphone"
+},
+{
+"seed": 95200295,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-school-bus",
+"local-microphone"
+],
+"duplicate": "microphone",
+"object": "microphone"
+},
+{
+"seed": 95200296,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-school-bus",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "acorn"
+},
+{
+"seed": 95200297,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-binoculars",
+"local-horseshoe"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200298,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-elephant",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "lighthouse"
+},
+{
+"seed": 95200299,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-microphone",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "birdhouse"
+},
+{
+"seed": 95200300,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-lighthouse",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "burger"
+},
+{
+"seed": 95200301,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-whale",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "megaphone"
+},
+{
+"seed": 95200302,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-watering-can",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "horseshoe"
+},
+{
+"seed": 95200303,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-elephant",
+"local-binoculars",
+"local-whale"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200304,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-binoculars",
+"local-school-bus"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "plunger"
+},
+{
+"seed": 95200305,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-binoculars",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "binoculars",
+"absent": "whale"
+},
+{
+"seed": 95200306,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-microphone",
+"local-whale"
+],
+"duplicate": "binoculars",
+"object": "binoculars"
+},
+{
+"seed": 95200308,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-microphone",
+"local-ladybug",
+"local-binoculars"
+],
+"duplicate": "binoculars",
+"object": "binoculars"
+},
+{
+"seed": 95200309,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-toy-helicopter",
+"local-penguin"
+],
+"duplicate": "binoculars",
+"object": "binoculars"
+},
+{
+"seed": 95200310,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-acorn",
+"local-school-bus"
+],
+"duplicate": "binoculars",
+"object": "binoculars"
+},
+{
+"seed": 95200312,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-binoculars",
+"local-toy-tractor",
+"local-hourglass"
+],
+"duplicate": "binoculars",
+"object": "binoculars"
+},
+{
+"seed": 95200313,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-plunger",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "hourglass"
+},
+{
+"seed": 95200314,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-butterfly",
+"local-penguin"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "ladybug"
+},
+{
+"seed": 95200315,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-lighthouse",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "binoculars"
+},
+{
+"seed": 95200316,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-penguin",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "horseshoe"
+},
+{
+"seed": 95200317,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-birdhouse",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "school bus"
+},
+{
+"seed": 95200318,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-penguin",
+"local-toy-tractor"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "acorn"
+},
+{
+"seed": 95200319,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-megaphone",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200320,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-elephant",
+"local-megaphone",
+"local-toy-helicopter"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "pizza slice"
+},
+{
+"seed": 95200321,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-megaphone",
+"local-horseshoe"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200322,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-microphone",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "megaphone",
+"absent": "ladybug"
+},
+{
+"seed": 95200323,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-megaphone",
+"local-pizza-slice"
+],
+"duplicate": "megaphone",
+"object": "megaphone"
+},
+{
+"seed": 95200325,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-ladybug",
+"local-megaphone"
+],
+"duplicate": "megaphone",
+"object": "megaphone"
+},
+{
+"seed": 95200326,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-birdhouse",
+"local-pizza-slice"
+],
+"duplicate": "megaphone",
+"object": "megaphone"
+},
+{
+"seed": 95200327,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-hourglass",
+"local-plunger"
+],
+"duplicate": "megaphone",
+"object": "megaphone"
+},
+{
+"seed": 95200328,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-elephant",
+"local-megaphone",
+"local-plunger"
+],
+"duplicate": "megaphone",
+"object": "megaphone"
+},
+{
+"seed": 95200329,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-rolling-pin",
+"local-treasure-chest"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "burger"
+},
+{
+"seed": 95200330,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-horseshoe",
+"local-plunger"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "treasure chest"
+},
+{
+"seed": 95200331,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-pizza-slice",
+"local-plunger",
+"local-rolling-pin"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "toy helicopter"
+},
+{
+"seed": 95200332,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-pizza-slice",
+"local-rolling-pin"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "megaphone"
+},
+{
+"seed": 95200333,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-birdhouse",
+"local-rolling-pin",
+"local-acorn"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "binoculars"
+},
+{
+"seed": 95200334,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-hourglass",
+"local-rolling-pin",
+"local-penguin"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "binoculars"
+},
+{
+"seed": 95200335,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-treasure-chest",
+"local-toy-tractor",
+"local-rolling-pin"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "whale"
+},
+{
+"seed": 95200336,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-ladybug",
+"local-toy-tractor",
+"local-rolling-pin"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "burger"
+},
+{
+"seed": 95200337,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-butterfly",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "microphone"
+},
+{
+"seed": 95200338,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-megaphone",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "rolling pin",
+"absent": "school bus"
+},
+{
+"seed": 95200339,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-plunger",
+"local-rolling-pin"
+],
+"duplicate": "rolling pin",
+"object": "rolling pin"
+},
+{
+"seed": 95200340,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-birdhouse",
+"local-rolling-pin"
+],
+"duplicate": "rolling pin",
+"object": "rolling pin"
+},
+{
+"seed": 95200341,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-rolling-pin",
+"local-toy-tractor"
+],
+"duplicate": "rolling pin",
+"object": "rolling pin"
+},
+{
+"seed": 95200342,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-whale",
+"local-rolling-pin"
+],
+"duplicate": "rolling pin",
+"object": "rolling pin"
+},
+{
+"seed": 95200343,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-rolling-pin",
+"local-plunger"
+],
+"duplicate": "rolling pin",
+"object": "rolling pin"
+},
+{
+"seed": 95200344,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-burger",
+"local-plunger",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "toy tractor"
+},
+{
+"seed": 95200345,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-acorn",
+"local-penguin"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "birdhouse"
+},
+{
+"seed": 95200346,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-plunger",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "acorn"
+},
+{
+"seed": 95200347,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-whale",
+"local-school-bus"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "pizza slice"
+},
+{
+"seed": 95200348,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-penguin",
+"local-rolling-pin",
+"local-plunger"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "whale"
+},
+{
+"seed": 95200349,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-binoculars",
+"local-megaphone"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "chili pepper"
+},
+{
+"seed": 95200350,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-plunger",
+"local-microphone"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "rolling pin"
+},
+{
+"seed": 95200351,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-ladybug",
+"local-plunger",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "spinning top"
+},
+{
+"seed": 95200352,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-spinning-top",
+"local-pizza-slice"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "treasure chest"
+},
+{
+"seed": 95200353,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-whale",
+"local-plunger",
+"local-ladybug"
+],
+"duplicate": null,
+"object": "plunger",
+"absent": "hourglass"
+},
+{
+"seed": 95200354,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-plunger",
+"local-pizza-slice"
+],
+"duplicate": "plunger",
+"object": "plunger"
+},
+{
+"seed": 95200355,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-megaphone",
+"local-horseshoe",
+"local-plunger"
+],
+"duplicate": "plunger",
+"object": "plunger"
+},
+{
+"seed": 95200356,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-whale",
+"local-penguin"
+],
+"duplicate": "plunger",
+"object": "plunger"
+},
+{
+"seed": 95200358,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-watering-can",
+"local-plunger",
+"local-treasure-chest"
+],
+"duplicate": "plunger",
+"object": "plunger"
+},
+{
+"seed": 95200359,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-plunger",
+"local-ladybug",
+"local-burger"
+],
+"duplicate": "plunger",
+"object": "plunger"
+},
+{
+"seed": 95200360,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-plunger",
+"local-lighthouse"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "binoculars"
+},
+{
+"seed": 95200361,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-spinning-top",
+"local-microphone"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "treasure chest"
+},
+{
+"seed": 95200362,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-penguin",
+"local-whale"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "butterfly"
+},
+{
+"seed": 95200363,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-burger",
+"local-lighthouse"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "school bus"
+},
+{
+"seed": 95200364,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-helicopter",
+"local-ladybug",
+"local-lighthouse"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "pizza slice"
+},
+{
+"seed": 95200365,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-birdhouse",
+"local-elephant"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "toy tractor"
+},
+{
+"seed": 95200366,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-penguin",
+"local-binoculars"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "microphone"
+},
+{
+"seed": 95200367,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-lighthouse",
+"local-hourglass",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "horseshoe"
+},
+{
+"seed": 95200368,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-rolling-pin",
+"local-lighthouse",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "plunger"
+},
+{
+"seed": 95200369,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-lighthouse",
+"local-plunger"
+],
+"duplicate": null,
+"object": "lighthouse",
+"absent": "pizza slice"
+},
+{
+"seed": 95200370,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-elephant",
+"local-school-bus"
+],
+"duplicate": "lighthouse",
+"object": "lighthouse"
+},
+{
+"seed": 95200371,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-lighthouse",
+"local-horseshoe"
+],
+"duplicate": "lighthouse",
+"object": "lighthouse"
+},
+{
+"seed": 95200372,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-ladybug",
+"local-lighthouse",
+"local-watering-can"
+],
+"duplicate": "lighthouse",
+"object": "lighthouse"
+},
+{
+"seed": 95200374,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-lighthouse",
+"local-chili-pepper",
+"local-burger"
+],
+"duplicate": "lighthouse",
+"object": "lighthouse"
+},
+{
+"seed": 95200375,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-spinning-top",
+"local-rolling-pin",
+"local-lighthouse"
+],
+"duplicate": "lighthouse",
+"object": "lighthouse"
+},
+{
+"seed": 95200376,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-rolling-pin",
+"local-hourglass"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "binoculars"
+},
+{
+"seed": 95200377,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-microphone",
+"local-watering-can"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "lighthouse"
+},
+{
+"seed": 95200378,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-treasure-chest",
+"local-chili-pepper"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "acorn"
+},
+{
+"seed": 95200379,
+"layout": "pantry",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-microphone",
+"local-plunger"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "lighthouse"
+},
+{
+"seed": 95200380,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-school-bus",
+"local-butterfly"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "megaphone"
+},
+{
+"seed": 95200381,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-penguin",
+"local-birdhouse"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "burger"
+},
+{
+"seed": 95200382,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-chili-pepper",
+"local-microphone"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "megaphone"
+},
+{
+"seed": 95200383,
+"layout": "pantry",
+"wide": true,
+"station": "workshop",
+"categories": [
+"local-horseshoe",
+"local-ladybug",
+"local-school-bus"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "penguin"
+},
+{
+"seed": 95200384,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-chili-pepper",
+"local-elephant"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "plunger"
+},
+{
+"seed": 95200385,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-chili-pepper",
+"local-horseshoe",
+"local-whale"
+],
+"duplicate": null,
+"object": "horseshoe",
+"absent": "binoculars"
+},
+{
+"seed": 95200386,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-toy-tractor",
+"local-penguin",
+"local-horseshoe"
+],
+"duplicate": "horseshoe",
+"object": "horseshoe"
+},
+{
+"seed": 95200387,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-school-bus",
+"local-treasure-chest",
+"local-horseshoe"
+],
+"duplicate": "horseshoe",
+"object": "horseshoe"
+},
+{
+"seed": 95200388,
+"layout": "tabletop",
+"wide": true,
+"station": "kitchen",
+"categories": [
+"local-acorn",
+"local-horseshoe",
+"local-spinning-top"
+],
+"duplicate": "horseshoe",
+"object": "horseshoe"
+},
+{
+"seed": 95200390,
+"layout": "tabletop",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-butterfly",
+"local-horseshoe",
+"local-whale"
+],
+"duplicate": "horseshoe",
+"object": "horseshoe"
+},
+{
+"seed": 95200391,
+"layout": "pantry",
+"wide": false,
+"station": "kitchen",
+"categories": [
+"local-horseshoe",
+"local-rolling-pin",
+"local-burger"
+],
+"duplicate": "horseshoe",
+"object": "horseshoe"
+}
+]
+}

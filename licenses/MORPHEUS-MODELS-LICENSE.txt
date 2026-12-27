@@ -1,0 +1,5 @@
+Object models made for Morpheus by scripts/make-room-models.py
+SPDX-License-Identifier: CC0-1.0
+
+These models are dedicated to the public domain under CC0 1.0 Universal.
+Full text: https://creativecommons.org/publicdomain/zero/1.0/legalcode

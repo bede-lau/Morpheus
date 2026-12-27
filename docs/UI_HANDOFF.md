@@ -1,6 +1,6 @@
 # Robot workspace UI
 
-The default `/` entry connects to the saved environment backend. The preparation app remains at `/?view=builder`; the SimReady editor is at `/?view=objects`.
+See [Design](DESIGN.md) for the page map and shared styles. The workspace is at `/?view=workspace` and connects to the saved environment backend. The preparation app remains at `/?view=builder`; the SimReady editor is at `/?view=objects`.
 
 ## Stack and launch
 

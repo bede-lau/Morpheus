@@ -1,5 +1,7 @@
 # G1 camera skills · developer handoff
 
+**Picking up the first release? Read [where it stands](FIRST_RELEASE_HANDOFF.md) first.**
+
 **Start with [the dependency tree and acceptance criteria](GENERAL_PURPOSE_ROADMAP.md).** Mattlo0546 owns the 12 issues tracked in [#38](https://github.com/bede-lau/Morpheus/issues/38). Verify #27 and #28 on PR #26 first, then prove safe transport in #33. Calibrated room integration in #34 can proceed in parallel. Use the issues for live status. The instructions below cover the manipulation milestone.
 
 **Mattlo0546 owns general-purpose manipulation end to end in [issue #25](https://github.com/bede-lau/Morpheus/issues/25).** Drive design, implementation, training, Discover Skills integration, simulation, replay and review fixes through a merge-ready PR. The issue’s full acceptance checklist governs completion. Keep it open beyond the first milestone.

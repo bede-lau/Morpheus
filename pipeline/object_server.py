@@ -16,10 +16,21 @@ import xml.etree.ElementTree as ET
 import zipfile
 import threading
 
-from .simready import CACHE, ROOT, catalogue, prepared_assets, asset_entry
+from .simready import CACHE, ROOT, catalogue, prepared_assets
 from .export import validate_manifest, export_files
 
 SCENE_LOCK = threading.Lock()
+
+def axis_scale(item, asset):
+    """Mesh scale per axis: one number, three numbers, or a finished size in metres. The size wins when both are given."""
+    scale = item.get('scale')
+    if item.get('dimensions') is not None:
+        size = vector(item['dimensions'],3,'object dimensions')
+        if any(not .003 <= v <= 6 for v in size): raise ValueError('Object dimensions must be 0.003–6 metres')
+        return [s/d for s,d in zip(size,asset['dimensions'])]
+    scales = vector(scale,3,'object scale') if isinstance(scale,list) else vector([scale],1,'object scale')*3
+    if any(not .01 <= v <= 100 for v in scales): raise ValueError('Object scale must be 0.01–100')
+    return scales
 
 def normalize_object_scene(body):
     if not isinstance(body,dict) or body.get('version')!=1 or body.get('kind')!='simready-replacements':
@@ -44,8 +55,7 @@ def normalize_object_scene(body):
         length=math.hypot(*q)
         if length<1e-10: raise ValueError('Zero quaternion')
         item['quaternion']=[v/length for v in q]
-        scale=item.get('scale');vector([scale],1,'object scale')
-        if not .01<=scale<=100: raise ValueError('Invalid object scale')
+        axis_scale(item,prepared[item['assetId']])
         selection=item.get('selection',{})
         vector(selection.get('position'),3,'selection position')
         size=vector(selection.get('size'),3,'selection size')
@@ -181,9 +191,7 @@ def replacement_bundle(body):
         entry = prepared[item['assetId']]
         pos = vector(item.get('position'),3,'position')
         q = vector(item.get('quaternion'),4,'quaternion WXYZ')
-        scale = item.get('scale')
-        vector([scale],1,'scale')
-        if not .01 <= scale <= 100: raise ValueError('Asset scale must be 0.01–100')
+        scale = axis_scale(item,entry)
         length = math.hypot(*q)
         if length < 1e-10: raise ValueError('Zero quaternion')
         q = [v/length for v in q]
@@ -193,7 +201,7 @@ def replacement_bundle(body):
         mesh = folder/'visual.obj'
         files[mesh_path] = mesh.read_bytes() if mesh.is_file() else gzip.decompress(mesh.with_suffix('.obj.gz').read_bytes())
         files[f'assets/{ident}.glb'] = (folder/'model.glb').read_bytes()
-        ET.SubElement(asset_xml,'mesh',name=ident,file=mesh_path,scale=' '.join([str(scale)]*3))
+        ET.SubElement(asset_xml,'mesh',name=ident,file=mesh_path,scale=' '.join(map(str,scale)))
         node = ET.SubElement(world,'body',name=ident,pos=' '.join(map(str,pos)),quat=' '.join(map(str,q)))
         # Static visual and convex-hull collision approximation. No fabricated mass
         # or articulation: real robot interaction requires engine-specific assets.
@@ -201,10 +209,11 @@ def replacement_bundle(body):
         source = CACHE/'source'/entry['id']
         license_files = list((source/'.metadata').glob('*LICENSE*'))
         if not license_files:
-            license_files = [ROOT/'licenses'/'NVIDIA-SimReady-LICENSE.txt']
+            ours = entry.get('attribution')=='Morpheus'
+            license_files = [ROOT/'licenses'/('MORPHEUS-MODELS-LICENSE.txt' if ours else 'NVIDIA-SimReady-LICENSE.txt')]
         for license_file in license_files:
             if not license_file.is_file(): raise ValueError('Asset license file is missing')
-            if license_file.name == 'NVIDIA-SimReady-LICENSE.txt':
+            if license_file.parent == ROOT/'licenses':
                 files[f'credits/{entry["id"]}/LICENSE.txt'] = license_file.read_bytes()
                 continue
             files[f'credits/{entry["id"]}/{license_file.name}'] = license_file.read_bytes()
@@ -228,7 +237,9 @@ def replacement_bundle(body):
     files['validation.json'] = json.dumps(report,indent=2).encode()
     files['CREDITS.txt'] = ('NVIDIA SimReady Assets — CC-BY-4.0\nhttps://huggingface.co/datasets/nvidia/simready-assets\n'
         'Modified: USD visual geometry converted to centered metre/Z-up GLB and OBJ; user-fitted pose/scale.\n'
-        'Original USD physics metadata is not preserved in this MJCF approximation. Source URLs/revisions in scene.json.\n').encode()
+        'Original USD physics metadata is not preserved in this MJCF approximation. Source URLs/revisions in scene.json.\n'
+        + ''.join(sorted({f"{prepared[i['assetId']]['name']}: {prepared[i['assetId']]['attribution']}, {prepared[i['assetId']]['license']}\n"
+                          for i in manifest if prepared[i['assetId']].get('attribution')!='NVIDIA SimReady Assets'}))).encode()
     output = io.BytesIO()
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
         for name,data in files.items(): archive.writestr(name,data)
@@ -254,8 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc: return self.send(503,{'error':str(exc)})
         match=re.fullmatch(r'/api/objects/assets/([A-Za-z0-9_]+)/(?P<file>model\.glb|preview\.jpg)',path)
         if match:
-            try: asset_entry(match[1])
-            except ValueError: return self.send(404,{'error':'Unknown asset'})
+            if match[1] not in {a['id'] for a in prepared_assets()}: return self.send(404,{'error':'Unknown asset'})
             target=CACHE/'prepared'/match[1]/match['file']
             if target.is_file(): return self.send(200,target.read_bytes(),'model/gltf-binary' if match['file'].endswith('.glb') else 'image/jpeg')
         self.send(404,{'error':'Not found'})
