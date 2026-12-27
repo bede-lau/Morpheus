@@ -62,6 +62,30 @@ def test_visitor_scope_cancel_and_rate_limits(backend, monkeypatch):
     assert call(PATH, "c"*64, body=START)[0] == 429
 
 
+def test_cancelling_a_new_trial_does_not_replay_the_previous_one(monkeypatch):
+    jobs, finished = arm.Jobs(), threading.Event()
+    monkeypatch.setattr(jobs, "_process", lambda *args: finished.wait(10) and None)
+    monkeypatch.setenv("MORPHEUS_ARM_PYTHON", sys.executable)
+    ident = "a"*24
+    path = arm.PREFIX + "/" + ident
+    previous = dict(active=False, qualified=True, status="passed",
+                    arm=dict(setup=START["setup"], trial=dict(placed=True)))
+    job = arm.Run(A, previous, policy={"weights": {}})
+    jobs.runs[ident] = job
+    try:
+        code, view = jobs.request(A, path, "POST", {"text": "start"})
+        assert code == 202 and "trial" not in view["arm"]
+        assert previous["arm"]["trial"]["placed"]
+        assert jobs.request(A, path, "POST", {"text": "cancel"})[0] == 200
+    finally:
+        finished.set()
+    deadline = time.monotonic() + 5
+    while job.view["active"] and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert job.view["status"] == "cancelled" and "trial" not in job.view["arm"]
+    assert job.view["qualified"] and job.policy
+
+
 def test_rejects_cross_origin_invalid_and_unbounded_jobs(backend, monkeypatch):
     assert call(PATH, None, body=START)[0] == 401
     assert call(PATH, body=START, HTTP_ORIGIN="https://other.example")[0] == 403

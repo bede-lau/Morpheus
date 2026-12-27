@@ -125,6 +125,10 @@ class Jobs:
                                       arm=dict(history=[], updates=40, batch=48, setup=setup,
                                                imported=initial is not None, hardware="Hosted CPU")))
                 self.runs[ident] = job
+            if trial:
+                # A failed or cancelled attempt must never replay an earlier outcome.
+                current = {key: value for key, value in job.view["arm"].items() if key != "trial"}
+                job.view = dict(job.view, arm=current)
             job.finished = job.stop = None
             job.update("starting" if trial else "checking", "Starting the hosted simulation.", active=True)
             payload = dict(sensor=job.view["arm"]["setup"]["sensor"], trial=trial,
