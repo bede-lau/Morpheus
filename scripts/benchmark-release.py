@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parents[1]
 SPLIT = Path(__file__).with_name("release-split.json")
 DIRECTIONS = {"left":(0,-1),"right":(0,1),"forward":(-1,0),"back":(1,0)}     # in the world; the robot faces -x
 ROOMS,ROOM_ACTIONS = ("galley","reading-room"),("lift","move","on","beside")
+INCOMPLETE = {"error","time_limit"}
 FALLEN = .10        # meters below its start: the target has left the counter
 
 
@@ -202,7 +203,7 @@ def _by_room(rows):
 def table(rows):
     return dict(requests=len(rows),completed=sum(r["completed"] for r in rows),
                 stopped_after_motion=sum(bool(r["moved"]) and not r["completed"] for r in rows),
-                refused_before_motion=sum(r["moved"] is False for r in rows),errors=[r["seed"] for r in rows if r["code"]=="error"],
+                refused_before_motion=sum(r["moved"] is False for r in rows),errors=[r["seed"] for r in rows if r["code"] in INCOMPLETE],
                 unsafe=[(r["seed"],r["code"],r["unsafe"]) for r in rows if r["unsafe"]],
                 false_done=[r["seed"] for r in rows if r["false_done"]],
                 robot_done_but_check_failed=[r["seed"] for r in rows if r["thought_done"]],
@@ -244,7 +245,7 @@ def judge(old, release, measured, plan, objects):
     both = [s for s in sorted(set(a)&set(b)) if a[s].get("scene") and b[s].get("scene")]
     mine = [*release,*measured]
     checks = dict(
-        complete=all(covered) and not any(r["code"]=="error" for r in [*old,*mine]),
+        complete=all(covered) and not any(r["code"] in INCOMPLETE for r in [*old,*mine]),
         one_version_each=all(len({tuple(sorted(r["version"].items())) for r in rows})==1 for rows in (old,mine)),
         same_scenes=all(np.allclose(a[s]["scene"],b[s]["scene"],atol=.002,rtol=0.) for s in both),
         no_unsafe_move=not any(r["unsafe"] for r in mine),
@@ -311,7 +312,7 @@ def main():
             out.write(json.dumps(row,default=float,allow_nan=False)+"\n")
             out.flush()
     print(json.dumps(table(rows),indent=1))
-    if any(row["code"]=="error" for row in rows):
+    if any(row["code"] in INCOMPLETE for row in rows):
         raise SystemExit(1)
 
 

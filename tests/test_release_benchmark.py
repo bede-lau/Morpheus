@@ -39,6 +39,7 @@ def test_rule_counts_every_request_and_paired_outcome(runs):
 @pytest.mark.parametrize("change", [
     lambda a, b, c: a.pop(),
     lambda a, b, c: b[0].update(code="error"),
+    lambda a, b, c: c[1].update(code="time_limit", completed=False),
     lambda a, b, c: c[-1].update(unsafe={"phase": "carry"}),
     lambda a, b, c: c[-1].update(false_done=True),
     lambda a, b, c: b[0]["version"].update(weights="different"),
@@ -89,3 +90,23 @@ def test_fall_detected_even_if_robot_stops_and_object_bounces_back():
     data.xpos[2, 2] += .15
     watch(bench, data, "return")
     assert watch.fall == dict(phase="carry", object=1, drop_m=pytest.approx(.15))
+
+
+def test_room_deadline_is_an_incomplete_run_not_a_grade(monkeypatch):
+    from pipeline.training import task_sequence, task_world
+
+    harness = release._module(release.HERE, "measured_room_actions")
+    grader = SimpleNamespace(finished=lambda plan, data: [False])
+    world = SimpleNamespace(grader=grader, data=None, matched={})
+    monkeypatch.setattr(task_world, "SimulatedWorld", lambda *args, **kwargs: world)
+
+    def interrupt(*args, **kwargs):
+        def go(*, check):
+            assert not check()
+            return dict(status="interrupted", stop=None, replans=0)
+        return SimpleNamespace(go=go, plan=None)
+
+    monkeypatch.setattr(task_sequence, "start", interrupt)
+    result = harness.trial("galley", "on", 17, moved=None, budget=0.)
+    assert result["code"] == "time_limit"
+    assert result["status"] == "failed" and not result["claimed"]
