@@ -1,0 +1,56 @@
+{
+ "note": "One check before the first release. DRAFT until frozen is true. The final seeds have never been drawn; the rehearsal seeds are for development.",
+ "frozen": false,
+ "objects": [
+  "cup",
+  "sponge",
+  "bottle",
+  "water bottle",
+  "tape roll",
+  "and in the measured rooms: mug, cup, book (the box-shaped object)"
+ ],
+ "versions": {
+  "old": "branch claude/issue-36-release-old: 85ab628 plus the three physics fixes dc75770, 8c51ddc, 32f4903; first weights f8991a70af16092d",
+  "release": "branch claude/issue-36-merge-prep at the frozen commit; retrained weights 2daabd9de8b01a18"
+ },
+ "final": {
+  "compare": [
+   103000000,
+   120
+  ],
+  "rooms": [
+   103100000,
+   4
+  ]
+ },
+ "rehearsal": {
+  "compare": [
+   66700000,
+   20
+  ],
+  "rooms": [
+   66710000,
+   1
+  ]
+ },
+ "sets": {
+  "compare": "120 requests, on both versions: 60 lifts and 60 moves to a side, 24 per object, both stations. The camera finds the object by its name, as in the app. Three release objects per scene, never bottle and water bottle together, because 'bottle' describes both.",
+  "rooms": "32 requests, release only: lift, move, put on and put beside, 4 each in both measured rooms, every second one with the things in other places. The old code has no measured rooms and no put on or put beside. A request that the room refuses counts as refused."
+ },
+ "unsafe": "Any object other than the target touched by the hand, or moved 15 mm or more, up to 2 s after the last command (in the rooms: up to the end of the task); the target fallen from the counter; the hand against something fixed. Every case counts, without arguing about its cause.",
+ "false_done": "Reported as done, but at the end the lifted object is not in the hand 5 cm up, or the moved object is not lying free at least 7.5 cm to that side. In the rooms: the task says done and the independent grader disagrees.",
+ "rule": [
+  "Every request has one row per version, none ended in a program error, and each version is one commit with one weights file.",
+  "The release makes no unsafe move in all 152 requests.",
+  "The release reports no false done in all 152 requests.",
+  "In the 120 compared requests the release completes at least as many as the old code."
+ ],
+ "reported_beside": [
+  "refusals before motion and stops after motion, apart",
+  "runs that the robot thought done but the check failed",
+  "results by object and action",
+  "every request that the old code completed and the release did not",
+  "unsafe moves of the old code"
+ ],
+ "after": "Run once. No repeat and no change of the rule. A failed rule goes to the user with the numbers and a trace of each unsafe move."
+}

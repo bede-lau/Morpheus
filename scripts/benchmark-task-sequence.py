@@ -23,6 +23,7 @@ import numpy as np
 
 KINDS = ("avocado","cup","water bottle","sponge","lemon","apple","fish")
 STEADY = ("avocado","cup","water bottle","sponge")      # kinds that stay where they are put
+RELEASE = ("cup","sponge","bottle","water bottle","tape roll")     # what the first release promises
 DIRECTIONS = ("to the left","to the right","forward","back")
 
 
@@ -37,7 +38,17 @@ def jobs(which, first, count):
         seed = first+n
         rng = np.random.default_rng(seed)
         station = ("kitchen","workshop")[n%2]
-        if which=="pairs":              # two of the moves that the single-step skills already had
+        if which=="release":            # three kinds that the app has; "bottle" also describes the water bottle, so never both
+            while True:
+                kinds = [str(k) for k in rng.choice(RELEASE,3,replace=False)]
+                if not {"bottle","water bottle"}<=set(kinds):
+                    break
+            ways = rng.choice(DIRECTIONS,2)
+            text = (f"move the {kinds[0]} {ways[0]}, then move the {kinds[1]} {ways[1]}",
+                    f"put the {kinds[0]} beside the {kinds[1]}, then move the {kinds[2]} {ways[0]}",
+                    f"move the {kinds[0]} {ways[0]}, then put the {kinds[1]} beside it",
+                    f"move the {kinds[0]} {ways[0]}, then pick up the {kinds[1]}")[n//2%4]
+        elif which=="pairs":              # two of the moves that the single-step skills already had
             kinds = [str(k) for k in rng.choice(KINDS,3,replace=False)]
             ways = rng.choice(DIRECTIONS,2)
             text = f"move the {kinds[0]} {ways[0]}, then move the {kinds[1]} {ways[1]}"
@@ -235,7 +246,7 @@ def score_requests():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--set",choices=("pairs","places","pushes","pushes-2"),default="pairs")
+    parser.add_argument("--set",choices=("pairs","places","pushes","pushes-2","release"),default="pairs")
     parser.add_argument("--names",choices=("given","camera","shown"),default="camera")
     parser.add_argument("--first",type=int,default=66000000)
     parser.add_argument("--count",type=int,default=24)
@@ -249,7 +260,7 @@ def main():
         return score_requests()
     if args.out is None:
         parser.error("--out is needed")
-    kinds = (*KINDS,"book")
+    kinds = RELEASE if args.set=="release" else (*KINDS,"book")
     scenes.props(kinds)
     rows = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     done = {r["seed"] for r in rows}
