@@ -39,6 +39,7 @@ MOUNT = .10             # height of the block the arm stands on, above the work 
 REACH = (.14,.31)       # tool distance from the pan axis
 EASY = .20              # the distance at which every wrist angle has room
 PAN_REACH = 1.75        # rad to either side
+IN_VIEW = .115          # x of the nearest place where the camera sees all of a small object
 NEAR_BASE = .16         # a way that passes closer than this to the pan axis can stop at a joint limit
 FLOOR,CEILING = -MOUNT+.012,.075
 # Outward lean of the fingers (degrees) by distance from the pan axis: the least that lets the arm lift straight up from
@@ -238,8 +239,9 @@ class So101Rig(Rig):
         return (*points,tuple(goal[:2]))
 
     def detour(self, start, goal):
-        """The fingers lean more further out, which tips what they carry."""
-        return .3*abs(lean(math.hypot(goal[0]-PAN_X,goal[1]))-lean(math.hypot(start[0]-PAN_X,start[1])))
+        """The fingers lean more further out, which tips what they carry, and the camera's view ends close to the base."""
+        tipped = abs(lean(math.hypot(goal[0]-PAN_X,goal[1]))-lean(math.hypot(start[0]-PAN_X,start[1])))
+        return .3*tipped+4*max(0.,IN_VIEW-goal[0])
 
     def aside(self, tool):
         angle = math.atan2(tool[1],tool[0]-PAN_X)

@@ -7,7 +7,7 @@ import unittest
 import mujoco as mj
 import numpy as np
 
-from pipeline.training import so101_bench as B, so101_rig as R
+from pipeline.training import robots, so101_bench as B, so101_rig as R
 from pipeline.training.grasp_policy import GraspPolicy
 from pipeline.training.policy_interface import Setpoint, Target, limit
 from pipeline.training.semantic_evaluator import LiftTelemetry
@@ -104,6 +104,21 @@ class Geometry(unittest.TestCase):
             arm = plan[:2]-np.median(block[:,:2],axis=0)
             arm = np.array((math.cos(turn)*arm[0]-math.sin(turn)*arm[1],math.sin(turn)*arm[0]+math.cos(turn)*arm[1]))
             np.testing.assert_allclose(spot[:2]-arm,policy.landing,atol=1e-9)
+
+    def test_it_sets_down_where_the_camera_can_see_the_object_if_it_can(self):
+        """The view starts just before the arm's own block. An object put down closer than that was reported as lost."""
+        low = robots.get("so101").volume[0][0]
+        self.assertGreater(low,.012+.055)               # the block's front, from so101_bench.build
+        side = np.linspace(-.02,.02,9)
+        x,y = (v.ravel() for v in np.meshgrid(np.arange(-.05,.42,.005),np.arange(-.33,.27,.005)))
+        counter = np.column_stack((x,y,np.full(len(x),-R.MOUNT)))
+        plan = np.array((.21,.223,-.03,1.571))          # the bottle of development scene 62700011
+        block = np.stack(np.meshgrid(plan[0]+side,plan[1]+side,np.linspace(-.09,-.01,7)),axis=-1).reshape(-1,3)
+        policy = GraspPolicy(None,place="back")
+        policy.rig,policy.plan,policy.clutter = R.SO101,plan,np.empty((0,3))
+        policy.target = Target(block,-R.MOUNT,tuple(plan[:3]),policy.clutter,counter)
+        self.assertIsNotNone(policy._spot(counter))
+        self.assertGreater(policy.landing[0]-.02,low)
 
     def test_the_outline_follows_the_fingers_as_the_jaw_closes(self):
         """What the camera sees of the fingers counts as hand, and what lies between the pads does not."""
