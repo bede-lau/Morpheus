@@ -19,6 +19,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 os.environ.setdefault("OMP_NUM_THREADS","1")
 HERE = Path(__file__).resolve().parent
 PLAN = json.loads((HERE/"grasp-split.json").read_text())
+PLAN.update(adoption_moves=PLAN["adoption"]["moves"],adoption_lifts=PLAN["adoption"]["lifts"])
+CARRY_LOST = ("carry_lost","carry_unseen","carry_slipping")
 NEIGHBOURS = ("red thing","blue thing","green thing","grey thing")
 MOVED = .015
 DIRECTIONS = ("right","left","forward","back")
@@ -100,6 +102,7 @@ def narrowest(parts):
 def jobs(split, limit=None, place=False):
     import numpy as np
     part,rows = PLAN[split],[]
+    place = place or part.get("place",False)
     seed = part["first_seed"]
     for kind,names,count in (("family",part["families"],part["scenes_per_family"]),("catalogue",part["catalogue"],part["scenes_per_object"])):
         for name in names:
@@ -273,6 +276,30 @@ def compare(a, b):
     return out
 
 
+def adopt(old_moves, new_moves, old_lifts, new_lifts):
+    """The rule in grasp-split.json under 'adoption'. Raises if a scene is missing or was run by one policy only."""
+    _,mcnemar = _statistics()
+    moves,lifts = jobs("adoption_moves"),jobs("adoption_lifts")+jobs("held_out")
+    sets = []
+    for rows,wanted in ((old_moves,moves),(new_moves,moves),(old_lifts,lifts),(new_lifts,lifts)):
+        if sorted(r["seed"] for r in rows)!=sorted(j["seed"] for j in wanted):
+            raise ValueError(f"{len(rows)} rows do not match the {len(wanted)} planned scenes, one each.")
+        sets.append({r["seed"]:r for r in rows})
+    change = lambda a,b: (sum(b[s]["success"]>a[s]["success"] for s in a),sum(b[s]["success"]<a[s]["success"] for s in a))
+    gained,lost = change(*sets[:2])
+    p = mcnemar(gained,lost)
+    up,down = change(*sets[2:])
+    # Agresti and Min: half a scene more in each of the four cells keeps the bound honest when few scenes differ.
+    n,b,c = len(lifts)+2,up+.5,down+.5
+    bound = (b-c)/n-1.645*math.sqrt(b+c-(b-c)**2/n)/n
+    old,new = [*sets[0].values(),*sets[2].values()],[*sets[1].values(),*sets[3].values()]
+    hit = [sum(disturbed(r)>0 for r in rows) for rows in (old,new)]
+    dropped = [sum(r["code"] in CARRY_LOST for r in rows) for rows in (old,new)]
+    met = dict(moves=gained-lost>=20 and p<.05,lifts=bound>-.05,neighbours=hit[1]<=hit[0],lost_carries=dropped[1]<=dropped[0])
+    return dict(adopt=all(met.values()),met=met,moves=dict(gained=gained,lost=lost,p=round(p,5)),
+                lifts=dict(gained=up,lost=down,lower_bound=round(bound,4)),neighbours=hit,lost_carries=dropped)
+
+
 def _read(path):
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
@@ -303,7 +330,7 @@ def finished(work, todo, workers, stall, deadline, setup=None, args=(), each=25)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development","check","held_out"),default="development")
+    parser.add_argument("--split",choices=("development","check","held_out","adoption_moves","adoption_lifts"),default="development")
     parser.add_argument("--root",type=Path,default=HERE.parent,help="Code to evaluate")
     parser.add_argument("--weights",type=Path,help="Scorer to evaluate; the root's own by default")
     parser.add_argument("--place",action="store_true",help="Ask for a move instead of a lift")
@@ -313,7 +340,12 @@ def main():
     parser.add_argument("--minutes",type=float,default=60,help="Stop after this long; the finished scenes stay")
     parser.add_argument("--out",type=Path,help="JSON lines file; finished scenes are kept on restart")
     parser.add_argument("--compare",type=Path,nargs=2,metavar=("BEFORE","AFTER"),help="Only compare two finished files")
+    parser.add_argument("--adopt",type=Path,nargs=4,metavar=("OLD_MOVES","NEW_MOVES","OLD_LIFTS","NEW_LIFTS"),
+                        help="Only apply the adoption rule. The lift files hold the scenes of adoption_lifts and held_out")
     args = parser.parse_args()
+    if args.adopt:
+        print(json.dumps(adopt(*map(_read,args.adopt)),indent=1))
+        return
     if args.compare:
         print(json.dumps(compare(*map(_read,args.compare)),indent=1))
         return

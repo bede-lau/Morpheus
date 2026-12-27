@@ -317,6 +317,44 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((len(data[2]),about["scenes"]),(12,6*T.PART))
 
 
+class AdoptionTests(unittest.TestCase):
+    """The rule that decides whether the retrained policy replaces the first one."""
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("benchmark_grasps",Path(__file__).parents[1]/"scripts/benchmark-grasps.py")
+        cls.bench = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.bench)
+
+    def rows(self, kind, failed=(), code="slip", moved=()):
+        plan = self.bench.jobs("adoption_moves") if kind=="moves" else self.bench.jobs("adoption_lifts")+self.bench.jobs("held_out")
+        return [dict(seed=j["seed"],success=i not in failed,code=code if i in failed else None,contact=False,
+                     motion=.02 if i in moved else 0.,held_out=[]) for i,j in enumerate(plan)]
+
+    def judge(self, old_moves=range(60), new_moves=range(20), old_lifts=range(9), new_lifts=range(9), **new):
+        return self.bench.adopt(self.rows("moves",old_moves),self.rows("moves",new_moves,**new),
+                                self.rows("lifts",old_lifts),self.rows("lifts",new_lifts))
+
+    def test_every_condition_is_needed(self):
+        self.assertTrue(self.judge()["adopt"])
+        for change,broken in ((dict(new_moves=range(41)),"moves"),(dict(new_lifts=range(26)),"lifts"),
+                              (dict(moved=(100,)),"neighbours"),(dict(code="carry_lost"),"lost_carries")):
+            verdict = self.judge(**change)
+            self.assertFalse(verdict["adopt"])
+            self.assertEqual([k for k,met in verdict["met"].items() if not met],[broken])
+
+    def test_a_missing_or_repeated_scene_is_not_judged(self):
+        good = self.rows("moves"),self.rows("moves"),self.rows("lifts")
+        for bad in (self.rows("lifts")[1:],self.rows("lifts")+self.rows("lifts")[:1]):
+            with self.assertRaises(ValueError):
+                self.bench.adopt(*good,bad)
+
+    def test_the_scenes_are_new_and_do_not_overlap(self):
+        names = "development","check","held_out","adoption_moves","adoption_lifts"
+        seeds = [j["seed"] for name in names for j in self.bench.jobs(name)]
+        self.assertEqual(len(seeds),len(set(seeds)))
+        self.assertTrue(all(j["place"] for j in self.bench.jobs("adoption_moves")))
+
+
 def _nothing(*args):
     pass
 
