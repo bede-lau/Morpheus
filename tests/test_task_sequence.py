@@ -461,6 +461,18 @@ def test_a_short_summary_says_what_is_left(tmp_path):
     assert S.brief(drive(Room(),tmp_path/"d.json"))["next"] is None
 
 
+def test_a_second_push_of_the_hand_ends_the_task_with_its_reason(tmp_path):
+    """The policy gives up when its hand keeps pushing the object away. A new try could push it into what stands beside it."""
+    room = Room()
+    def act(step, seen):
+        room.log.append(step.id)
+        return S.Outcome(False,"knocked","The hand pushed the object instead of closing around it.",10)
+    room.act = act
+    final = S.start("move the cup to the left, then move the sponge forward",room,tmp_path/"a.json").go()
+    assert final["status"]=="stopped" and len(room.log)==1 and final["replans"]==0
+    assert final["stop"]["code"]=="knocked" and final["stop"]["reason"].startswith("The hand pushed the object")
+
+
 def test_a_doubtful_move_after_a_failure_is_neither_done_nor_repeated(tmp_path):
     """A push failed and tipped the fish over. The camera saw 10 cm where it had moved 7."""
     for clear,ending in ((False,"stopped"),(True,"done")):
