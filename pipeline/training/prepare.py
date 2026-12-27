@@ -25,13 +25,18 @@ def fetch(item):
     return path
 
 
+def arm_dependencies(path):
+    """Only the mesh names declared in the pinned, verified arm model."""
+    if hashlib.sha256(path.read_bytes()).hexdigest() != "982c02c027ec0c62d3459d0a6eb00dfb7dc13a451992e72ce99addc71f209805":
+        raise ValueError("Unexpected SO-101 model checksum")
+    return ["LICENSE"] + ["assets/"+node.attrib["file"] for node in ET.parse(path).findall(".//asset/mesh[@file]")]
+
+
 def prepare_arm():
     url = "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101/"
     folder = ASSETS / "so101"
     path = fetch((url+"so101.xml", folder/"so101.xml"))
-    if hashlib.sha256(path.read_bytes()).hexdigest() != "982c02c027ec0c62d3459d0a6eb00dfb7dc13a451992e72ce99addc71f209805":
-        raise ValueError("Unexpected SO-101 model checksum")
-    files = ["LICENSE"] + ["assets/"+node.attrib["file"] for node in ET.parse(path).findall(".//asset/mesh[@file]")]
+    files = arm_dependencies(path)
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(fetch, [(url+f,folder/f) for f in files]))
     print("SO-101 ready in", folder)

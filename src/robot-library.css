@@ -23,3 +23,6 @@
 @media(max-width:760px){.library .studio.three>.lib-browser{height:auto;position:static;order:0;border:0;border-bottom:1px solid var(--line)}
   .library .lib-list{display:flex;overflow-x:auto;gap:6px}.app .lib-list>button{flex:none;width:126px;flex-direction:column;text-align:center;font-size:14px}.app .lib-list>button>span:not(.badge){flex:none;width:100%}.lib-list .badge{display:none}
   .library .studio.three>.stage{position:sticky;top:var(--chrome);height:42dvh}}
+.lib-bench{margin:18px 0 0;border-top:1px solid var(--line);padding-top:18px;overflow-wrap:anywhere}
+.lib-bench a{font-size:12px;text-decoration:underline}
+.lib-bench button:disabled{opacity:.6;cursor:progress}

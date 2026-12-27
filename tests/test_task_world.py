@@ -208,14 +208,30 @@ class TestRelations:
 
 
 @pytest.mark.parametrize("side",["left","right","forward","back"])
-def test_a_push_slides_the_object_and_never_lifts_it(tmp_path, side):
+def test_a_push_slides_the_object_and_never_lifts_it(tmp_path, side, monkeypatch):
+    # The occlusion check considers every catalog object, even those outside this scene.
+    monkeypatch.setenv("MORPHEUS_LOCAL_PROPS", str(tmp_path))
     room = world(spots=((1.15,.86),(.98,.62),(.98,1.10)))
     start = room.data.xpos[room.bench.props[0]].copy()
     final = S.start(f"push the cup {side}",room,tmp_path/"c.json").go()
-    evidence = room.attempts[-1]["evidence"]
     assert final["status"]=="done",(final["stop"],room.attempts)
+    evidence = room.attempts[-1]["evidence"]
     assert evidence["pushed"] and evidence["lift_height_max"]<.01 and not evidence["touched"]
     assert np.linalg.norm(room.data.xpos[room.bench.props[0]]-start)>=places.MOVED
+
+
+@pytest.mark.parametrize("side",["forward","back"])
+def test_cup_push_refused_when_a_thin_catalog_object_could_hide(tmp_path, side, monkeypatch):
+    from scripts import recognition_props
+
+    monkeypatch.setenv("MORPHEUS_LOCAL_PROPS", str(tmp_path))
+    token = recognition_props.box((.075,.025,.0125), recognition_props.WHITE, (0,0,.00625))
+    recognition_props.write([token], tmp_path/"token.glb")
+    assert "local-token" in semantic_scene.catalogue()
+    room = world(spots=((1.15,.86),(.98,.62),(.98,1.10)))
+    final = S.start(f"push the cup {side}",room,tmp_path/"c.json").go()
+    assert final["status"]=="refused" and final["stop"]["code"]=="no_space"
+    assert room.commands==0 and not room.attempts
 
 
 def test_a_push_and_a_placement_work_in_one_task(tmp_path):

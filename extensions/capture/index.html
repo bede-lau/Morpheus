@@ -327,10 +327,36 @@
       #arm-stop {
         color: #973d27;
       }
-      #arm-policy {
+      #arm-policy, #arm-json {
         display: block;
         text-align: center;
         margin-top: 8px;
+      }
+      #arm-consent {
+        padding: 8px;
+        border: 1px solid #dfcc9e;
+        border-radius: 7px;
+        background: #fff9e9;
+        line-height: 1.5;
+      }
+      #arm-share {
+        width: auto;
+        vertical-align: middle;
+      }
+      #arm-setup {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 8px;
+      }
+      #arm-setup label, #arm-setup button {
+        min-width: 0;
+        max-width: 100%;
+      }
+      #arm-run-info {
+        display: block;
+        overflow-wrap: anywhere;
+        margin: 4px 0 8px;
       }
       #arm-live .tag {
         font-size: 10px;
@@ -416,11 +442,34 @@
             <label>Destination<select id="bowl" aria-label="Bowl"></select></label>
             <label for="arm-instruction">Instruction</label
             ><textarea rows="2" id="arm-instruction">Pick it up and place it in the bowl.</textarea>
+            <div id="arm-setup">
+              <label>Compute<select id="arm-device" aria-label="Compute">
+                <option value="cpu">Local CPU</option>
+              </select></label>
+              <label>Observation<select id="arm-sensor" aria-label="Observation">
+                <option value="state">Simulator</option>
+                <option value="camera">RGB-D camera</option>
+              </select></label>
+            </div>
+            <label id="arm-gpu-label" hidden>Modal GPU<select id="arm-gpu" aria-label="Modal GPU"></select></label>
+            <small id="arm-sensor-note" hidden>Uses a simulated depth camera and color markers. An occluded target stops the attempt.</small>
+            <details>
+              <summary>Start from a policy</summary>
+              <label>Matching SO-101 policy (.json)
+                <input type="file" id="arm-initial" accept=".json,application/json" />
+              </label>
+              <button type="button" id="arm-reset-model">Clear policy</button>
+            </details>
+            <label id="arm-consent" hidden>
+              <input type="checkbox" id="arm-share" autocomplete="off" />
+              <span id="arm-disclosure"></span>
+            </label>
             <button class="primary" id="arm-start" disabled>Train and watch</button>
             <div id="arm-live" hidden>
               <div class="arm-line">
                 <span class="tag" id="arm-step"></span><button id="arm-stop">Stop</button>
               </div>
+              <small id="arm-run-info" aria-live="polite"></small>
               <div class="arm-line">
                 <strong id="arm-result"></strong><small id="arm-count"></small>
               </div>
@@ -443,6 +492,7 @@
                 <button id="arm-before">Before</button><button id="arm-after">Replay policy</button>
               </div>
               <a id="arm-policy" hidden>Download SO-101 policy ↓</a>
+              <a id="arm-json" hidden>Reusable policy JSON ↓</a>
             </div>
             <p>
               Simulation only · rigid box contact model and circular bowl. Check sizes and mass before

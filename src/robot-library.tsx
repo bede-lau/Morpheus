@@ -23,6 +23,38 @@ const norm = (text:string) => text.toLowerCase().replace(/[^a-z0-9]/g,'');
 const readSelection = () => models.find(m=>m.id===new URLSearchParams(location.search).get('model')) ?? models[0];
 const source = 'https://github.com/google-deepmind/mujoco_menagerie/blob/'+catalog.revision+'/';
 
+type BenchResult={models:{status:string;reason:string;axis?:{name:string};tests?:{passed:boolean}[]}[]};
+function AxisBench({model}:{model:string}){
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [report,setReport]=useState<BenchResult>();
+  const row=report?.models[0];
+  async function calibrate(){
+    setBusy(true);setError('');setReport(undefined);
+    try{
+      const res=await fetch('/api/training/axis',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({model})});
+      const data=await res.json().catch(()=>null);
+      if(!res.ok||!data?.models?.length)throw new Error(data?.error??'Start the local worker with python3 scripts/train.py.');
+      setReport(data);
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  return <section className="lib-bench">
+    <h3>Actuator bench</h3>
+    <p>Fit one controlled movement on CPU, then check six unseen targets in MuJoCo. Joint tests isolate gravity. Flight tests use thrust.</p>
+    <button className="btn" disabled={busy} onClick={calibrate}>{busy?'Training…':'Train one axis'}</button>
+    {error&&<p role="alert">{error}</p>}
+    {row&&<div role="status">
+      <p><strong>{row.status==='verified'?'Verified':row.status==='blocked'?'Unavailable':'Verification failed'}</strong>
+        {row.axis&&' · '+row.axis.name+' · '+row.tests?.filter(t=>t.passed).length+'/6 passed'} {row.reason}</p>
+      {row.status==='verified'&&<a download={model+'-axis.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(report))}>
+        <Download size={14}/>Download policy and tests</a>}
+      {row.status==='blocked'&&<p>See <code>docs/EMBODIMENTS.md</code> for asset setup and limits.</p>}
+    </div>}
+  </section>;
+}
+
 export default function RobotLibrary(){
   const [model,select] = useState(readSelection);
   const [filter,setFilter] = useState('');
@@ -120,10 +152,11 @@ export default function RobotLibrary(){
               <button disabled={!meta} onClick={()=>play(!playing)}>
                 {playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{playing?'Pause motion':frame.current?'Resume motion':'Play arm motion'}</button></>:
               model.task?<p>Teach it tasks in the sample kitchen, or compare it with the other two robots on the same chore.</p>:
-              <p>3D inspection only. No kitchen trials recorded for this model.</p>}
+              <p>No kitchen trials recorded for this model.</p>}
             {teach&&<a className="btn primary" href={teach.href}>{teach.label}</a>}
             {model.task&&model.id!=='so101'&&<a className="btn" href={'/?view=workspace&robot='+model.task}>Open kitchen tasks</a>}
           </div>
+          {!HOSTED&&<AxisBench key={model.id} model={model.id}/>}
           {meta&&<div className="section"><h3>Size and parts</h3><Facts rows={[['Size (long × wide × high)',size?.join(' × ')+' mm'],['Joints',meta.joints],['Motors',meta.actuators],['Cameras',Object.keys(meta.cameras).length]]}/></div>}
           {!!joints.length&&<section className="section lib-joints"><div className="between"><h3>Move its joints</h3><button className="link" onClick={home}>Reset</button></div>
             <small>Manual poses use joint limits. Collisions and joint coupling are unchecked.</small>
