@@ -242,6 +242,34 @@ class ScenarioTests(unittest.TestCase):
         )
         self.assertNotIn("physics", r["envelope"]["replay"])
 
+    def test_implementation_identity_no_scipy_dependency(self):
+        """Regression: implementation_identity() must not require scipy (removed in #19)."""
+        identity = e.implementation_identity()
+        self.assertIn("code", identity)
+        self.assertIn("packages", identity)
+        self.assertNotIn("scipy", identity["packages"])
+        self.assertIn("numpy", identity["packages"])
+        self.assertIn("trimesh", identity["packages"])
+        self.assertIn("mujoco", identity["packages"])
+        self.assertEqual(len(identity["code"]), 64)
+
+    def test_implementation_identity_includes_raster_module(self):
+        """The implementation hash must include raster.py which replaced scipy.ndimage."""
+        from pathlib import Path
+        import hashlib
+
+        root = Path(e.__file__).parent
+        raster_path = root / "raster.py"
+        self.assertTrue(raster_path.exists(), "raster.py must exist in pipeline/")
+        raster_content = raster_path.read_bytes()
+        identity = e.implementation_identity()
+        all_content = b"".join(
+            (root / name).read_bytes()
+            for name in ("experiments.py", "task_planner.py", "landmarks.py", "room_mesh.py", "raster.py")
+        )
+        expected_hash = hashlib.sha256(all_content).hexdigest()
+        self.assertEqual(identity["code"], expected_hash)
+
 
 if __name__ == "__main__":
     unittest.main()

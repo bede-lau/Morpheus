@@ -11,7 +11,16 @@ export function hostedBuild(env: unknown): boolean {
   return flags?.VITE_MORPHEUS_VERCEL === '1' || flags?.VITE_MORPHEUS_HOSTED === '1';
 }
 
+/** True when running on Vercel's serverless adapter, where background threads
+ *  are terminated after the request returns and the temporary directory is
+ *  destroyed. Robustness experiments require a persistent worker deployment. */
+export function serverlessBuild(env: unknown): boolean {
+  const flags = env as { VITE_MORPHEUS_VERCEL?: unknown } | undefined;
+  return flags?.VITE_MORPHEUS_VERCEL === '1';
+}
+
 export const HOSTED = hostedBuild(import.meta.env);
+export const SERVERLESS = serverlessBuild(import.meta.env);
 
 export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; guide: string }> = {
   train: {
@@ -40,3 +49,5 @@ export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; 
     guide: 'https://github.com/bede-lau/Morpheus/blob/main/docs/KITCHEN_VISION.md',
   },
 };
+
+export const ROBUSTNESS_UNAVAILABLE_MESSAGE = 'Robustness experiments run background evaluation threads that require a persistent worker deployment. This serverless deployment cannot maintain experiment state across requests. Run the development server locally or deploy to Railway for full experiment functionality.';

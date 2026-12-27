@@ -10,6 +10,7 @@ import importlib.metadata
 import io
 import json
 import math
+import os
 import re
 import threading
 import uuid
@@ -28,6 +29,17 @@ LOCK = threading.Lock()
 VERSION = 1
 TASKS = {"bowl": "sink", "cup": "table", "plate": "counter"}
 
+SERVERLESS_ERROR = (
+    "Robustness experiments are unavailable on this serverless deployment. "
+    "Background evaluation threads require a persistent worker that maintains state "
+    "across requests. Run the development server locally or deploy to Railway."
+)
+
+
+def is_serverless():
+    """Detect serverless environments where background threads are terminated."""
+    return bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+
 
 def implementation_identity():
     root = Path(__file__).parent
@@ -40,12 +52,13 @@ def implementation_identity():
                     "task_planner.py",
                     "landmarks.py",
                     "room_mesh.py",
+                    "raster.py",
                 )
             )
         ).hexdigest(),
         "packages": {
             name: importlib.metadata.version(name)
-            for name in ("numpy", "scipy", "trimesh", "mujoco")
+            for name in ("numpy", "trimesh", "mujoco")
         },
     }
 
@@ -897,6 +910,9 @@ def handle(handler, method, path, body=None):
             config = freeze(body, store.scene_path)
             result = {"config": config, "scenario": sample(config, 0)}
         elif path == "/api/experiments" and method == "POST":
+            if is_serverless():
+                handler._json(503, {"error": SERVERLESS_ERROR})
+                return True
             result = store.start(body)
         elif len(parts) >= 3:
             ident = parts[2]
@@ -904,11 +920,17 @@ def handle(handler, method, path, body=None):
             if len(parts) == 3 and method == "GET":
                 result = store.get(ident)
             elif len(parts) == 4 and parts[3] == "cancel" and method == "POST":
+                if is_serverless():
+                    handler._json(503, {"error": SERVERLESS_ERROR})
+                    return True
                 if not folder.exists():
                     raise FileNotFoundError()
                 (folder / "cancel").touch()
                 result = {"id": ident, "status": "cancelling"}
             elif len(parts) == 4 and parts[3] == "resume" and method == "POST":
+                if is_serverless():
+                    handler._json(503, {"error": SERVERLESS_ERROR})
+                    return True
                 result = store.start(None, ident)
             elif len(parts) == 4 and parts[3] == "csv" and method == "GET":
                 stream = io.StringIO()

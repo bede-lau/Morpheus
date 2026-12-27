@@ -18,6 +18,15 @@ Progress persists after each completed trial. Cancel retains results; resume ski
 
 Export JSON contains configuration, snapshots and the report; CSV contains one row per evaluated or errored trial. Neither export bundles sample binaries. Individual replay artifacts are fetched separately. Object assets retain their NVIDIA attribution and license metadata.
 
+## Deployment requirements
+
+Robustness experiments require a **persistent worker deployment** such as Railway or local development. The experiment evaluator runs trials in a background thread that writes results after each request returns. Serverless platforms like Vercel terminate background threads after the request completes and destroy the temporary directory, preventing experiments from running.
+
+On serverless deployments:
+- The Robustness button is disabled in the UI with an explanation
+- API endpoints that start or resume experiments return 503 Service Unavailable with an error message
+- Read-only endpoints (defaults, preview, get, export, csv) remain functional for viewing existing experiment artifacts
+
 ## CLI
 
 Export a configuration from the panel, then run from the repository root:
