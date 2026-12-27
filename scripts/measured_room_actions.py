@@ -159,6 +159,9 @@ def trial(name, action, seed, *, moved, budget=300., book="small"):
     truth = world.grader.finished(task.plan, world.data)
     stop = final["stop"] or {}
     success = final["status"] == "done" and all(truth)
+    if final["status"] == "interrupted":
+        # The only cancellation source in this harness is the per-room wall-clock budget.
+        stop = dict(code="time_limit", reason=f"The measured-room run exceeded {budget:g} seconds.")
     return dict(row, status="passed" if success else "failed", code=stop.get("code") or (None if success else "final_check"), reason=stop.get("reason"), claimed=final["status"] == "done",
                 truth=[bool(t) for t in truth], replans=final["replans"], matched=dict(world.matched), seconds=round(time.monotonic() - began, 1))
 
