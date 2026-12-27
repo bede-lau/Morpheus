@@ -19,7 +19,7 @@ All of these come from development scenes. The final check on unseen scenes has 
 
 ## Tests
 
-**The full Python suite has not finished on this exact code.**
+**The full Python suite has not run on this exact code**, only on a slightly earlier version.
 
 | Run | Result |
 |---|---|
@@ -27,17 +27,41 @@ All of these come from development scenes. The final check on unseen scenes has 
 | SO-101, shared rig, room pictures, training floor, this code | 82 pass, 0 fail |
 | Recognition and the Discover service, this code | 136 pass, 1 fail (below) |
 | Policy service, this code | 22 pass after correcting one test |
-| Full suite, on an earlier version (before the SO-101 fix and the refit) | still running when this was written: 93 of 120 files run; 5 had failures and 1 was skipped |
+| Full suite, on an earlier version (before the SO-101 fix and the refit) | all 120 files ran: 112 clean, 7 with failures, 1 skipped. Each failure is explained below |
 
-- **Known failure:** `test_the_robot_asks_only_when_the_object_fits_no_other_name`. It caught the real change described above, so it stays failing.
-- **Files with a failure in the earlier full run:** `test_rig_contract` (the SO-101 crashed; fixed), `test_room_pictures` (outdated test; corrected), `test_training_floor` (passes when rerun), `test_manipulation_service` (one test sent placements and several-step requests down the single-move route; corrected) and `test_sensor_integrity` (pinned hashes, see Known limits).
-- **Skipped:** `test_glb_face_swatches`, because the `fast_simplification` package is not installed here.
-- **Not run:** the browser check with a live worker, the rehearsal, the several-step requests and the final check.
+**Still failing, for a known reason**
+- `test_recognition_ranking`: the robot no longer asks when unsure, as described above.
+- `test_sensor_integrity`: pinned hashes, see Known limits.
+- `test_semantic_lift`, 3 tests: two are fish lifts, which are a known limit. `test_camera18_recording…` compares against a copy with the old friction; the numbers differ in the fifth decimal.
+- `test_training_floor`, sometimes: the first call is slow (0.8 s) and trips a 0.2 s time limit. It passed in one rerun and failed in another. The result itself was not wrong.
+
+**Fixed since that run**
+- `test_rig_contract`: the SO-101 crashed.
+- `test_room_pictures`: outdated test.
+- `test_manipulation_service`: one test sent placements and several-step requests down the single-move route.
+- `test_task_world`: the test meant to undo step 1 but moved the cup to the sponge's other side, so "done" was true. It now puts the cup back where it started, and the task stops with `completed_step_undone`.
+
+**Skipped:** `test_glb_face_swatches`, because the `fast_simplification` package is not installed here.
+
+**Tried live, with the worker and the downloaded weights.** One run each, so this shows that it works and not how often. The first three were run by clicking through the page, the rest through the same address the page uses.
+
+| Request | Result |
+|---|---|
+| Move the cup to the left | verified, 3 of 3 new starts |
+| Pick up the cup (vision policy) | verified, 3 of 3 |
+| Move the cup to the left, then pick up the cup | verified, 3 of 3 |
+| Put the cup beside the water bottle, then move the water bottle back | verified, 3 of 3 |
+| Move the tape roll to the left | verified, 3 of 3 |
+| Pick up the sponge | verified, 3 of 3 |
+| Move the bottle to the right | stopped: no clear space, bottle lowered |
+| Pick up the wrench (not there) | refused, no motion |
+
+**Not run:** the full suite on this exact code, measured rooms live, the rehearsal, the 24 several-step requests and the final check.
 
 ## Before a release
 
 1. Run the full Python suite on this exact code and explain every failure.
-2. Check Discover in the browser with the worker running, including a several-step request.
+2. Try Discover live in a measured room, and with bottles where there is more space.
 3. Rehearse `scripts/release-split.json` on development seeds, then run the 24 several-step requests.
 4. Freeze, then run the final check **once**: 120 counter requests, old code against this one, and 32 in measured rooms. It needs zero unsafe moves, zero false "done" and at least as many completed as the old code. **Keep seeds 103000000 to 103000119 and 103100000 onward unseen until then.**
 5. The G1 grasp weights are already public as an early download, `grasp-v2.pt` on the [`v0.1.0` pre-release](https://github.com/bede-lau/Morpheus/releases/tag/v0.1.0). Get them with `python pipeline/training/prepare_vision.py --model manipulation`, which checks the SHA-256: `2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190`. The tag points at work in progress, so **release the finished version under a new tag** and leave this file where it is.

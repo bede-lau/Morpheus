@@ -124,13 +124,14 @@ def test_a_finished_step_that_someone_undid_is_not_redone(tmp_path):
     def someone(bench, data, phase):
         if phase not in ("wait","park") and len(room.attempts)==1 and not state["done"]:    # step 2 is setting off
             state["done"] = True
-            at = bench.model.joint("prop_free_0").qposadr[0]+1
-            shift = .25 if data.qpos[at]<.8 else -.25
-            data.qpos[at] += shift
-            room.grader.someone_moved(0,(0.,shift,0.))
+            at = bench.model.joint("prop_free_0").qposadr[0]
+            shift = np.array((1.15,.62))-data.qpos[at:at+2]        # back to where it stood before step 1
+            data.qpos[at:at+2] += shift
+            room.grader.someone_moved(0,(*shift,0.))
     room.disturb = someone
     final = S.start("put the cup beside the sponge, then move the water bottle forward",room,tmp_path/"c.json").go()
     assert state["done"] and final["status"]=="stopped", (final["stop"],room.attempts)
+    assert final["stop"]["code"]=="completed_step_undone", final["stop"]
     assert all(a["step"]!=1 for a in room.attempts[1:]), "step 1 must not be done again"
 
 
