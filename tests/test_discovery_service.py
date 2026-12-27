@@ -389,6 +389,25 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(kitchen_manipulation.load_skill(
                 self.storage/("camera-"+kitchen_manipulation.LIBRARY_NAME),task,observation="camera"))
 
+    def test_manipulation_budget_includes_three_rechecks_and_stays_bounded(self):
+        clock = SimpleNamespace(now=0.)
+        clock.monotonic = lambda: clock.now
+        observed = []
+
+        def timed(run, result, *, check, **kwargs):
+            for seconds in (30., 42., 119., 120.):
+                clock.now = seconds
+                observed.append(check())
+            result.update(status="passed", error=None)
+
+        run = dict(kind="manipulation", room="kitchen", progress={}, perception={"blind": False})
+        with patch("pipeline.training.discovery_service.time", clock), \
+             patch.object(self.jobs, "_manipulation", timed), patch.object(self.jobs, "_archive"):
+            self.jobs._execute(run)
+        self.assertEqual(observed, [True, True, True, False])
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("time limit", run["error"])
+
     async def test_combined_manipulation_returns_evidence_from_the_same_rollout(self):
         response = await self.launch(kitchen_manipulation.TASKS[2])
         self.assertEqual(response.status,202)
