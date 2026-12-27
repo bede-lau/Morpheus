@@ -555,5 +555,158 @@
 "ice pop",
 "pop",
 "popsicle"
-]
+],
+"bottle": [
+"beer bottle",
+"canteen",
+"flask",
+"jar",
+"jug",
+"pill bottle",
+"soda bottle",
+"thermos bottle",
+"vase",
+"water bottle",
+"wine bottle"
+],
+"chair": [
+"armchair",
+"recliner",
+"stool",
+"throne"
+],
+"truck": [
+"automotive vehicle",
+"car",
+"garbage truck",
+"land vehicle",
+"lorry",
+"milk van",
+"minibus",
+"motor vehicle",
+"moving van",
+"semi truck",
+"tow truck",
+"toy",
+"trailer truck",
+"van"
+],
+"helmet": [
+"armor",
+"crash helmet",
+"football helmet",
+"gas mask",
+"mask"
+],
+"lantern": [
+"lamp",
+"lamppost",
+"street lamp",
+"street light"
+],
+"stereo": [
+"amplifier",
+"cassette player",
+"cd player",
+"radio",
+"radio receiver",
+"speaker",
+"tape player"
+],
+"toy car": [
+"automotive vehicle",
+"convertible",
+"land vehicle",
+"motor vehicle",
+"race car",
+"sports car"
+],
+"tape roll": [
+"adhesive tape",
+"duct tape",
+"masking tape",
+"roll of tape"
+],
+"acorn": [
+"nut",
+"nuts"
+],
+"binoculars": [
+"field glasses",
+"opera glasses"
+],
+"birdhouse": [
+"birdfeeder",
+"doll's house",
+"house"
+],
+"burger": [
+"bun",
+"cheeseburger",
+"hamburger",
+"sandwich food"
+],
+"butterfly": [],
+"chili pepper": [
+"cayenne pepper",
+"red pepper"
+],
+"elephant": [],
+"horseshoe": [],
+"hourglass": [
+"sandglass",
+"timer"
+],
+"ladybug": [
+"ladybird",
+"ladybird beetle"
+],
+"lighthouse": [
+"beacon",
+"tower"
+],
+"megaphone": [
+"bullhorn",
+"loudspeaker",
+"speaker"
+],
+"microphone": [
+"mike"
+],
+"penguin": [
+"bird"
+],
+"pizza slice": [
+"pie"
+],
+"plunger": [],
+"rolling pin": [],
+"school bus": [
+"bus",
+"bus vehicle",
+"land vehicle",
+"minibus",
+"motor vehicle",
+"van"
+],
+"spinning top": [
+"toy"
+],
+"toy helicopter": [
+"aircraft"
+],
+"toy tractor": [
+"land vehicle",
+"motor vehicle"
+],
+"treasure chest": [
+"box",
+"chest of drawers",
+"crate",
+"storage box"
+],
+"watering can": [
+"pitcher"
+],
+"whale": []
 }

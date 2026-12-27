@@ -22,12 +22,17 @@ FIRST_DEVELOPMENT_SEED = 60000000
 # Every kind of the two held-out sets that have been seen. Their scenes stay regression checks; new scenes are drawn here.
 WIDER = (*DEVELOPMENT,*recognition_props.HELD_OUT,*recognition_props.SIMREADY,*recognition_props.FRESH)
 FIRST_WIDER_SEED = 60001000
+# The third held-out set, and the everyday things of the action policy's split, have been seen too.
+POLICY = ("bottle","truck","tape roll","helmet","toy car","lantern","stereo","chair")
+WIDEST = (*WIDER,*recognition_props.THIRD,*POLICY)
+NEWEST = (*recognition_props.THIRD,*POLICY,*POLICY)         # twice, for more scenes of each
+FIRST_NEWEST_SEED = 60003000
 
 
 def props(kinds):
     """Export procedural objects and point the local prop loader at them. Call before the scene module is used."""
     folder = WORK/"props"
-    kinds = [k for k in kinds if k not in CATALOGUE]
+    kinds = [k for k in kinds if k not in (*CATALOGUE,*POLICY)]
     missing = [k for k in kinds if not (folder/(recognition_props.asset_id(k).removeprefix("local-")+".glb")).exists()]
     if missing:
         recognition_props.export(folder,missing)
