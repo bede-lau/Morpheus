@@ -354,3 +354,31 @@ def test_both_materials_count_in_every_contact_of_a_measured_object(room):
     for contact in data.contact:
         a, b = (model.geom(int(g)).name for g in contact.geom)
         assert contact.friction[0] == pytest.approx(math.sqrt(grip[a] * grip[b]))
+
+
+@pytest.mark.parametrize("shape,size", [("box", ".03 .03 .05"), ("cylinder", ".03 .05"), ("ellipsoid", ".03 .03 .05")])
+@pytest.mark.parametrize("grip", (.3, .9))
+def test_two_fingers_hold_an_object_just_above_the_grip_it_needs_and_drop_it_just_below(shape, size, grip):
+    """With the cone settings of the manipulation bench, the shared grip is what decides, not the finger's alone."""
+    import mujoco as mj
+    from xml.etree import ElementTree as ET
+    from pipeline import room_physics
+
+    def sinks(share):
+        finger = f'<geom name="{{}}_pad" type="box" size=".02 .01 .02" mass=".05" friction="1.6 .008 .001"/>'
+        root = ET.fromstring(f'''<mujoco><option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+            <default><geom condim="4" solref=".008 1"/></default><worldbody>
+            <body pos="0 -.045 1"><joint name="l" type="slide" axis="0 1 0" damping="5"/>{finger.format("left")}</body>
+            <body pos="0 .045 1"><joint name="r" type="slide" axis="0 -1 0" damping="5"/>{finger.format("right")}</body>
+            <body name="o" pos="0 0 1"><freejoint/><geom name="prop_0_0" type="{shape}" size="{size}" mass=".2" friction="{grip} .005 .0001"/></body>
+            </worldbody><actuator><motor joint="l"/><motor joint="r"/></actuator></mujoco>''')
+        room_physics.share_grip(root)
+        model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+        data = mj.MjData(model)
+        data.ctrl[:] = share * .2 * 9.81 / (2 * (1.6 * grip) ** .5)
+        model.opt.gravity[2] = 0
+        mj.mj_step(model, data, 400)
+        model.opt.gravity[2], start = -9.81, data.body("o").xpos[2]
+        mj.mj_step(model, data, 500)
+        return start - data.body("o").xpos[2]
+    assert sinks(1.05) < .005 and sinks(.95) > .05

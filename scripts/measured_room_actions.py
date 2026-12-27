@@ -150,7 +150,7 @@ def trial(name, action, seed, *, moved, budget=300., book="small"):
     if action in ("lift", "move"):
         result = vision_manipulation.run(chosen["text"], room=place, pose_seed=seed, record=False, check=check)
         return dict(row, status="passed" if result["success"] else "failed", code=result["failure_code"], reason=result["reason"], evidence=_short(result["evidence"]),
-                    recognition=(result.get("recognition") or {}).get("status"), seconds=round(time.monotonic() - began, 1))
+                    recognition=(result.get("recognition") or {}).get("status"), matched={k: v for k, v in (result.get("recognition") or {}).items() if k in ("matched_by", "confidence", "picture")}, seconds=round(time.monotonic() - began, 1))
     from pipeline.training import task_sequence
     from pipeline.training.task_world import SimulatedWorld
     world = SimulatedWorld(place.variation(seed)["semantic_objects"], station=place, check=check)
@@ -160,7 +160,7 @@ def trial(name, action, seed, *, moved, budget=300., book="small"):
     stop = final["stop"] or {}
     success = final["status"] == "done" and all(truth)
     return dict(row, status="passed" if success else "failed", code=stop.get("code") or (None if success else "final_check"), reason=stop.get("reason"), claimed=final["status"] == "done",
-                truth=[bool(t) for t in truth], replans=final["replans"], seconds=round(time.monotonic() - began, 1))
+                truth=[bool(t) for t in truth], replans=final["replans"], matched=dict(world.matched), seconds=round(time.monotonic() - began, 1))
 
 
 def _short(evidence):
