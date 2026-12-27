@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 import mujoco as mj
-import mujoco
 import numpy as np
 import pytest
 
@@ -269,8 +268,8 @@ def test_the_camera_sees_the_room_in_front_of_a_door():
     drawn = place.visuals(b.model)
     assert len(drawn) == 1 and b.model.geom("env_object_mug").rgba[3] == 0
     HeadCamera(b.model, visuals=drawn)
-    data = mujoco.MjData(b.model)
-    mujoco.mj_forward(b.model, data)
+    data = mj.MjData(b.model)
+    mj.mj_forward(b.model, data)
     placed = []                                     # every shape of the mug, where the simulator itself puts it
     for g in range(b.model.ngeom):
         if b.model.geom(g).name.split("/")[0] == "env_object_mug":
@@ -401,3 +400,11 @@ def test_checks_pushes_lifts_and_the_page_use_one_solid(monkeypatch):
     assert sum(g == pushed.model.geom("object_tin").id for g in pushed.whole) == len(slices)
     assert [len(s) for s in scan_room.solids(where.area)[ident]] == [len(s) for s in slices]
     assert room_physics.check(where.record)["measurements"]["settledM"][ident] < .002
+
+
+def test_every_contact_of_a_measured_object_can_stop_it_rolling():
+    """The approved rolling friction also has to hold between two objects, as when a mug is put on a book."""
+    place = room_manipulation.workplace(furnished())
+    b = ManipulationBench(semantic_lift.goals("mug"), place.variation(), wrist_yaw=True)
+    names = [b.model.geom(int(g)).name for g in (*b.model.pair_geom1, *b.model.pair_geom2)]
+    assert any(n.startswith("prop_1_") for n in names) and set(b.model.pair_dim.tolist()) == {6}

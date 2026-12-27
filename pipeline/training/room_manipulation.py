@@ -121,6 +121,7 @@ class Place:
                           size=text(v / 2 for v in size), friction=text(friction))
         for o in self.area.fixed:
             for geom in room_physics.object_geoms(assets, "env_object_" + o.ident, o.solid):
+                geom["condim"] = "6"        # as everything else in this bench: round things come to rest
                 if _item(o)["triangles"] is not None:
                     geom["rgba"] = "0 0 0 0"    # drawn by `standing`
                 ET.SubElement(world, "geom", dict(geom, pos=text(np.add((*o.xy, o.half_height), self.shift)), quat=text(o.quaternion)))
@@ -133,6 +134,7 @@ class Place:
             ET.SubElement(body, "freejoint", name=f"prop_free_{i}")
             ET.SubElement(body, "inertial", pos="0 0 0", mass=str(o["mass"]), diaginertia=text(o["inertia"]))
             for geom in room_physics.object_geoms(root.find("asset"), f"prop_{i}_0", dict(o, friction=o["grip"], assetId=o["asset"]), (f"prop_{i}_{j}" for j in count())):
+                geom["condim"] = "6"
                 if o["triangles"] is not None:
                     geom["rgba"] = "0 0 0 0"    # the camera draws its model instead
                 ET.SubElement(body, "geom", geom)
