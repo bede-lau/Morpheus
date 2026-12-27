@@ -24,6 +24,8 @@ HEIGHTS = (.40, .95)            # the push tool reaches surfaces in this range
 DEPTH, WIDTH, NARROWEST = .66, .80, .32
 SEAM = .004                     # a gap this narrow between two pieces of a surface is rounding
 STAND = (.14, .70)              # distance from the edge that the robot's body occupies
+TOOL = .018                     # radius of the push tool's ball
+FLAT = .028                     # the ball's centre stays 23 mm above the surface: it meets a 24 mm book at its top edge (0 of 8 learned; 35 mm works)
 MISALIGNED_M, UNEVEN_M = .050, .020
 DIRECTIONS = {"left": (0., -1.), "right": (0., 1.), "forward": (-1., 0.), "back": (1., 0.)}     # the robot faces -X
 
@@ -403,11 +405,33 @@ def pushed(room, name, metres, direction):
     return round(item.xy[0] + dx * metres, 6), round(item.xy[1] + dy * metres, 6)
 
 
+def _tool_fits(room, o, step, metres):
+    """Whether the push tool finds room for its whole way: over to its start behind the object, down, and along the push.
+
+    The learner starts `standoff` behind the object, measured from the size the camera sees, not close behind it (`vision_policy.proposals`)."""
+    turn = rooms.rotation(o.quaternion)
+    turned = np.array([2 * o.radius, 2 * o.radius, 2 * o.half_height]) if not o.dimensions else (
+        np.linalg.norm(turn * o.dimensions, axis=1) if o.shape == "cylinder" else np.abs(turn) @ o.dimensions)
+    x0, y0, x1, y1 = workspace(room)
+    standoff = max(.069, 2.2 * max(turned[:2]))
+    start = np.clip(np.subtract(o.xy, np.multiply(step, standoff)), (x0, y0), (x1, y1))
+    home = room.surface[2] + .09, (room.surface[1] + room.surface[3]) / 2
+    travel = min(turned[2] / 2 + max(.075, 2.5 * turned[2]), .15) - TOOL     # lowest point of the tool above the surface on its way over
+    end = np.add(o.xy, np.multiply(step, metres))
+    for rect, height in room.obstacles:       # a touch of these fails the push; a touch of a neighbour does not
+        for a, b, low in ((home, start, travel), (start, end, 0.)):
+            if height > low and any(touches(np.add(a, np.multiply(np.subtract(b, a), t)), rect, TOOL + .005) for t in np.linspace(0, 1, 40)):
+                return False
+    return True
+
+
 def examples(room, limit=4, distances=(.10, .08), every=False):
     """Requests that fit: the target is reachable, on the surface, and nothing stands in between. One distance per direction, or ``every`` one."""
     found = []
     for o in room.objects:
         options = []
+        if 2 * o.half_height < FLAT:
+            continue
         for direction, step in DIRECTIONS.items():
             for metres in distances:       # on development seeds the learner managed these and often missed longer pushes
                 target = pushed(room, o.name, metres, direction)
@@ -421,7 +445,7 @@ def examples(room, limit=4, distances=(.10, .08), every=False):
                          for t in np.linspace(0, metres, 7) for q in [(o.xy[0] + step[0] * t, o.xy[1] + step[1] * t)]]
                 # The tool needs room behind the object to start its push.
                 behind = (o.xy[0] - step[0] * (o.radius + .05), o.xy[1] - step[1] * (o.radius + .05))
-                if min([1., *others, *walls]) > .015 and inside(behind, workspace(room)) and not any(touches(behind, r, .03) for r, _ in room.obstacles):
+                if min([1., *others, *walls]) > .015 and inside(behind, workspace(room)) and not any(touches(behind, r, .03) for r, _ in room.obstacles) and _tool_fits(room, o, step, metres):
                     options.append((min([.1, *others, *walls]), metres, direction))
                     if not every:
                         break

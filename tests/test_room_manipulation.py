@@ -425,3 +425,19 @@ def test_measured_rooms_roll_no_easier_than_the_kitchen_and_the_saved_room_stays
     assert json.dumps(record, sort_keys=True) == before
     kitchen = ManipulationBench(semantic_lift.goals("fish"), dict(semantic_objects=semantic_scene.scene(64902000), object={}, hinge={}))
     assert kitchen.materials == {}                                          # the built-in kitchen reports nothing new
+
+
+def test_a_push_is_suggested_only_where_its_tool_has_room_and_can_hold_the_thing():
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    import measured_room_actions
+    from pipeline.training import scan_room
+    store, record = measured_room_actions.store_with("galley")
+    room = store.cell(record)
+    every = scan_room.examples(room, limit=None, distances=(.06, .08, .10), every=True)
+    assert "Push the mug 8 cm forward" in every
+    assert not any("mug" in text and "back" in text for text in every)      # the tool would start inside the bread bin
+    assert not any("book" in text for text in every)                        # too flat for the tool's ball
+    from dataclasses import replace
+    clear = replace(room, obstacles=())
+    assert any("mug" in text and "back" in text for text in scan_room.examples(clear, limit=None, every=True))
