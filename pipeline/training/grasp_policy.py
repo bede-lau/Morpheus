@@ -627,7 +627,7 @@ class GraspPolicy:
     def _step_aside(self, seen, now):
         """The hand can hide what it just put down. Go back the way it came, open, then look once more."""
         x,y,_,yaw = self.plan
-        height = max(self.travel+.02,self.plan[2]+self.rig.rise)
+        height = min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise))
         if not self._there(now,x,y,height):
             goal = (x,y,height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
             delta = np.subtract(goal,now.tool)

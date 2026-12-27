@@ -6,8 +6,9 @@ import mujoco as mj
 import numpy as np
 
 from pipeline.training import robots
+from pipeline.training.grasp_policy import GraspPolicy
 from pipeline.training.kitchen_manipulation_physics import STATIONS
-from pipeline.training.policy_interface import InvalidObservation, Setpoint, limit
+from pipeline.training.policy_interface import InvalidObservation, Look, Setpoint, limit
 from pipeline.training.vision_hooks import CameraFault
 from tests.rig_episode import episode, variation
 
@@ -97,6 +98,21 @@ class RigContract:
                 self.assertLess(min(gaps),.012,"a finger is outside the solids that the policy avoids obstacles with")
             # The tool point lies between the two fingers.
             self.assertLess(np.mean(across[0])*np.mean(across[1]),0.)
+
+    def test_it_can_step_aside_when_it_already_travels_at_its_highest(self):
+        """Tall things on the counter set the travel height. The hand then waited for a height it could never reach."""
+        rig = self.robot.rig
+        for row in poses(rig,np.random.default_rng(7),10):
+            policy = GraspPolicy(None,place="left")
+            policy.rig,policy.travel = rig,rig.high[2]
+            policy.plan = policy.goal_spot = np.array((*row[:3],rig.wind(row)))
+            now = Setpoint((*row[:2],rig.high[2]-.03),policy.plan[3],0.)
+            for _ in range(60):
+                action = policy._step_aside(None,now)
+                if isinstance(action,Look):
+                    break
+                now = limit(rig,now,action,DT)
+            self.assertIsInstance(action,Look,(row,now))
 
     def test_after_a_slip_the_hand_goes_straight_up_and_then_back(self):
         from types import SimpleNamespace
