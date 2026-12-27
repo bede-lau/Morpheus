@@ -1,0 +1,250 @@
+{
+ "status": "DRAFT. Not frozen and not run. Freeze it in a commit together with the final code, then run every part once.",
+ "rules": [
+  "Seeds from 101000000 up have never been used. Do not run, draw or look at them before the freeze.",
+  "Every part runs once. A crash of the computer may be continued with the same file; a finished row is never repeated.",
+  "Every row is reported, refusals included. Refused before motion and stopped after motion are counted apart.",
+  "Own lines in every table: false done (the robot says done, the grader disagrees), with seeds; thrown (an object 0.9 m or more away, or off the counter).",
+  "Nothing is tuned on these results. A failed demonstration stays failed."
+ ],
+ "demonstration": {
+  "script": "demonstrate-task-sequence.py --split --names camera",
+  "first_seed": 101000000,
+  "rehearsal_first_seed": 66200000,
+  "rooms": [
+   "galley",
+   "reading-room"
+  ],
+  "starts": [
+   "first",
+   "unseen-1",
+   "unseen-2",
+   "unseen-3",
+   "replay"
+  ],
+  "passes": "In each of the two measured rooms at least one request is done and confirmed by the grader in its first run, in all three unseen starts and in the replay, which runs in a new process from the saved file alone.",
+  "requests": {
+   "galley": [
+    "move the book back, then put the mug on it",
+    "move the mug to the left, then put it on the book",
+    "put the mug beside the book, then move the book forward"
+   ],
+   "reading-room": [
+    "move the book back, then put the cup beside it",
+    "move the cup to the right, then put it on the book",
+    "before you put the cup on the book, move the book back"
+   ]
+  }
+ },
+ "built_in": {
+  "script": "benchmark-task-sequence.py",
+  "names": "camera",
+  "sets": {
+   "places": {
+    "first_seed": 101010000,
+    "count": 48
+   },
+   "pairs": {
+    "first_seed": 101020000,
+    "count": 48
+   }
+  },
+  "also": "The same 96 with --names shown, reported in its own column and never added to the camera's."
+ },
+ "situations": {
+  "script": "stress-task-sequence.py",
+  "names": "camera",
+  "seeds": [
+   101030000,
+   101030001,
+   101030002
+  ],
+  "cases": [
+   "moved_destination_between_steps",
+   "moved_destination_in_the_carry",
+   "duplicate_target",
+   "duplicate_reference",
+   "missing_target",
+   "missing_reference",
+   "missing_in_second_step",
+   "blocked_destination",
+   "unreachable_destination",
+   "interrupted_in_carry",
+   "interrupted_second_in_carry",
+   "interrupted_between_steps",
+   "finished_step_undone"
+  ],
+  "not_ready": "The script knows the two built-in stations only. It must learn the measured rooms before the freeze."
+ },
+ "wordings": {
+  "note": "Written on 27 December 2026 and not given to the parser. Read them once, after the freeze: right means the listed steps, or a refusal where null.",
+  "requests": [
+   [
+    "Would you slide the book out of the way to the right, and once that is done stand the cup on it?",
+    [
+     [
+      "push",
+      "book",
+      "direction",
+      "right"
+     ],
+     [
+      "move",
+      "cup",
+      "on",
+      "book"
+     ]
+    ]
+   ],
+   [
+    "cup onto the book first, sponge next to the cup second",
+    [
+     [
+      "move",
+      "cup",
+      "on",
+      "book"
+     ],
+     [
+      "move",
+      "sponge",
+      "beside",
+      "cup"
+     ]
+    ]
+   ],
+   [
+    "The lemon goes to the left. The apple goes beside it.",
+    [
+     [
+      "move",
+      "lemon",
+      "direction",
+      "left"
+     ],
+     [
+      "move",
+      "apple",
+      "beside",
+      "lemon"
+     ]
+    ]
+   ],
+   [
+    "After moving the sponge forward, please set the avocado beside the sponge",
+    [
+     [
+      "move",
+      "sponge",
+      "direction",
+      "forward"
+     ],
+     [
+      "move",
+      "avocado",
+      "beside",
+      "sponge"
+     ]
+    ]
+   ],
+   [
+    "Put the mug on the book. Before that, move the book back.",
+    [
+     [
+      "move",
+      "book",
+      "direction",
+      "back"
+     ],
+     [
+      "move",
+      "mug",
+      "on",
+      "book"
+     ]
+    ]
+   ],
+   [
+    "Get the bottle to stand beside the cup, then get the cup onto the book",
+    [
+     [
+      "move",
+      "bottle",
+      "beside",
+      "cup"
+     ],
+     [
+      "move",
+      "cup",
+      "on",
+      "book"
+     ]
+    ]
+   ],
+   [
+    "move the cup a bit to the right and set the lemon down by the cup afterwards",
+    [
+     [
+      "move",
+      "cup",
+      "direction",
+      "right"
+     ],
+     [
+      "move",
+      "lemon",
+      "beside",
+      "cup"
+     ]
+    ]
+   ],
+   [
+    "nudge the sponge back then pick the cup up",
+    [
+     [
+      "push",
+      "sponge",
+      "direction",
+      "back"
+     ],
+     [
+      "hold",
+      "cup"
+     ]
+    ]
+   ],
+   [
+    "put the cup on whichever book is closest",
+    null
+   ],
+   [
+    "put the sponge where the cup was",
+    null
+   ],
+   [
+    "swap the cup and the sponge",
+    null
+   ],
+   [
+    "move the cup to the left or put it on the book",
+    null
+   ],
+   [
+    "tidy up the counter",
+    null
+   ],
+   [
+    "put the cup on the book three times",
+    null
+   ],
+   [
+    "fill the cup and put it on the book",
+    null
+   ],
+   [
+    "do not put the cup on the book",
+    null
+   ]
+  ]
+ }
+}

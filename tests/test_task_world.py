@@ -492,7 +492,7 @@ def test_an_unsure_name_gets_a_closer_picture_without_any_motion(tmp_path, stati
     items = semantic_scene.scene(82000000,categories=("cup","sponge"))
     with mock.patch.object(grasp_model,"load",Centered):
         room = SimulatedWorld(items,station=station)
-    model = mock.Mock(score=None,embed=None)
+    model = mock.Mock(spec=world_module.semantic_model.Siglip)          # the joint selector is used only with this model
     with (mock.patch.object(world_module.semantic_ranking,"locate",locate),mock.patch.object(world_module.semantic_ranking,"explain",lambda *a:"Not sure."),
           mock.patch.object(world_module.semantic_model,"load",lambda:model)):
         before = room.data.qpos.copy()

@@ -173,7 +173,7 @@ def look(job):
                 at = np.asarray(item["position"])[:2]
                 gaps = [math.dist(at,world_to_base(world.data.xpos[b])[:2]) for b in world.bench.props]
                 got = min(range(len(gaps)),key=gaps.__getitem__)
-                right = world.items[got]["category"]==scenes.asset(name) and gaps[got]<.06
+                right = world.items[got]["category"] in (name,scenes.asset(name)) and gaps[got]<.06
                 picked[name] = "right" if right else f"wrong: {world.items[got]['category'] if gaps[got]<.06 else 'clutter'}"
         rows.append(dict(text=text,absent=new,instead_of=old,status=task.status,code=(task.record["stop"] or {}).get("code"),picked=picked))
     assert world.commands==0

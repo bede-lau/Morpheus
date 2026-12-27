@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Whole tasks in both rooms: a first run, three unseen starts, and a replay of the saved task in a new process.
 
-    python scripts/demonstrate-task-sequence.py --names camera --first 66200000 --out demo.jsonl
+    python scripts/demonstrate-task-sequence.py --split --names camera --first 66200000 --out demo.jsonl
+
+``--split`` takes the two measured rooms and their requests from task-final-split.json. Without it, the two built-in
+stations are used.
 
 Every request below runs in both rooms, and every start is reported. Nothing is run again to get a better result.
 A task is saved only if its first run and all three unseen starts were verified, by the camera and by the grader.
@@ -26,7 +29,22 @@ REQUESTS = (
     ("put the sponge beside the avocado, then move the cup back",("sponge","avocado","cup")),
     ("move the avocado to the right and after that put the cup on the book",("avocado","cup","book")),
 )
+SPLIT = json.loads(Path(__file__).with_name("task-final-split.json").read_text())["demonstration"]
 STARTS = ("first","unseen-1","unseen-2","unseen-3","replay")
+
+
+def measured(job):
+    """A room that somebody measured, saved once and opened again by every later start. The first run has everything where it
+    was measured, every other start is shifted and turned."""
+    import measured_room_actions as actions
+    from pipeline.training import room_manipulation
+    from pipeline.training.room_service import RoomStore
+    from pipeline.training.task_world import SimulatedWorld
+    folder = Path(job["folder"])/"room"
+    saved = RoomStore(folder).list() if folder.exists() else []
+    store,record = (RoomStore(folder),RoomStore(folder).load(saved[0]["id"])) if saved else actions.store_with(job["station"],folder)
+    place = room_manipulation.workplace(record,store.scan(record["source"]["sha256"]))
+    return SimulatedWorld(place.variation(None if job["start"]=="first" else job["seed"])["semantic_objects"],station=place)
 
 
 def child(job):
@@ -36,7 +54,7 @@ def child(job):
     begun = time.time()
     folder = Path(job["folder"])
     memory = {}
-    room = bench.build(job)
+    room = measured(job) if job["measured"] else bench.build(job)
     if job["start"]=="replay":
         entry = task_sequence.load_skill(folder/"task-sequences.json",job["text"],room)
         if entry is None:
@@ -62,19 +80,25 @@ def main():
     parser.add_argument("--child",type=json.loads,help=argparse.SUPPRESS)
     parser.add_argument("--names",choices=("given","camera"),default="camera")
     parser.add_argument("--first",type=int,default=66200000)
-    parser.add_argument("--rooms",nargs="+",choices=ROOMS,default=ROOMS)
-    parser.add_argument("--requests",type=int,nargs="+",default=list(range(len(REQUESTS))))
+    parser.add_argument("--rooms",nargs="+",help="built-in stations, or with --split the measured rooms")
+    parser.add_argument("--requests",type=int,nargs="+")
+    parser.add_argument("--split",action="store_true",help="the two measured rooms and their requests")
     parser.add_argument("--out",type=Path,required=True,help="JSON lines file; finished starts are kept on restart")
     args = parser.parse_args()
     if args.child:
         args.out.write_text(json.dumps(child(args.child)))
         return
+    if args.split and args.names!="camera":
+        parser.error("In a measured room the camera has to find the names itself.")
+    everywhere = SPLIT["requests"] if args.split else {room:REQUESTS for room in ROOMS}
+    args.rooms = args.rooms or list(everywhere)
+    args.requests = args.requests or list(range(3))
     from pipeline.training import task_sequence
     rows = [json.loads(line) for line in args.out.read_text().splitlines()] if args.out.exists() else []
     done = {(r["room"],r["request"],r["start"]):r for r in rows}
     for name in args.rooms:
         for n in args.requests:
-            text,kinds = REQUESTS[n]
+            text,kinds = (everywhere[name][n],()) if args.split else REQUESTS[n]
             folder = args.out.with_suffix("")/f"{name}-{n}"
             folder.mkdir(parents=True,exist_ok=True)
             for k,start in enumerate(STARTS):
@@ -85,8 +109,8 @@ def main():
                     records = [task_sequence.load(folder/(s+".json")) for s in STARTS[:4]]
                     learned = json.loads((folder/"first.learned.json").read_text())
                     task_sequence.save_skill(folder/"task-sequences.json",records[0],records[1:],memory=learned)
-                job = dict(seed=args.first+100*ROOMS.index(name)+10*n+k,station=name,text=text,layout="tabletop",wide=False,
-                           categories=[scenes.asset(c) for c in kinds],duplicate=None,names=args.names,start=start,folder=str(folder))
+                job = dict(seed=args.first+100*list(everywhere).index(name)+10*n+k,station=name,text=text,layout="tabletop",wide=False,
+                           categories=[scenes.asset(c) for c in kinds],duplicate=None,names=args.names,start=start,folder=str(folder),measured=args.split)
                 result = folder/(start+".result.json")
                 result.unlink(missing_ok=True)
                 try:
