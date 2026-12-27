@@ -18,10 +18,11 @@ import threading
 import time
 
 from .training.so101 import accepts
+from . import modal_oauth
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "/api/training/so101"
-ROUTE = re.compile(PREFIX + r"(?:/([a-f0-9]{24})(/policy)?)?")
+ROUTE = re.compile(PREFIX + r"(?:/([a-f0-9]{24})(/policy)?|/modal)?")
 MAX_BODY = 256 * 1024
 MAX_RUNS = 24
 TTL = 3600
@@ -72,7 +73,10 @@ class Jobs:
         route = ROUTE.fullmatch(path)
         if not route or method not in ("GET", "POST"):
             return 404, {"error": "Unknown training route."}
+        if path == PREFIX + "/modal":
+            return modal_oauth.sessions.request(owner, method, data)
         ident, download = route.groups()
+        credentials = None
         with self.lock:
             now = time.monotonic()
             self._expire(now)
@@ -98,12 +102,36 @@ class Jobs:
                     return 409, {"error": "Train a qualified policy before starting a trial."}
             else:
                 setup, task = data.get("setup"), data.get("task")
-                if (set(data) - {"task", "robot", "room", "setup", "initial"}
+                device = setup.get("device") if isinstance(setup, dict) else None
+                token = device == "modal-token"
+                cloud = token or device == "modal-cloud"
+                fields = {"device", "sensor", "gpu", "consent", "environment", "connection"} if cloud else {"device", "sensor"}
+                allowed = {"task", "robot", "room", "setup", "initial"}
+                if token:
+                    fields.remove("connection")
+                    allowed.add("credentials")
+                if (set(data) - allowed
                         or data.get("room") != "lab" or data.get("robot") != "so101"
-                        or not isinstance(setup, dict) or set(setup) != {"device", "sensor"}
-                        or setup["device"] != "hosted" or setup["sensor"] not in ("state", "camera")
+                        or not isinstance(setup, dict) or set(setup) != fields
+                        or setup["device"] not in ("hosted", "modal-cloud", "modal-token") or setup["sensor"] not in ("state", "camera")
                         or not isinstance(task, str) or len(task) > 256 or not accepts(task)):
                     return 400, {"error": "Hosted training supports the SO-101 tabletop. Try “Pick up the cube and place it in the bowl.”"}
+                if cloud:
+                    if (setup["consent"] is not True or setup["gpu"] not in modal_oauth.GPUS
+                            or not isinstance(setup["environment"], str)
+                            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", setup["environment"])):
+                        return 400, {"error": "Choose a Modal GPU, environment and confirm workspace charges."}
+                    if token:
+                        credentials = data.get("credentials")
+                        if (not isinstance(credentials, dict) or set(credentials) != {"tokenId", "tokenSecret"}
+                                or not all(isinstance(v, str) and re.fullmatch(r"[a-zA-Z0-9_-]{12,128}", v)
+                                           for v in credentials.values())):
+                            return 400, {"error": "Enter your Modal API token ID and secret."}
+                    else:
+                        credentials = modal_oauth.sessions.credentials(owner, setup["connection"])
+                    setup = {k: v for k, v in setup.items() if k != "connection"}
+                    if not credentials:
+                        return 401, {"error": "Sign in to Modal again before training."}
                 initial = data.get("initial")
                 if initial is not None and (not isinstance(initial, dict) or initial.get("sensor") != setup["sensor"]
                                             or initial.get("format") != "morpheus.so101.ppo.v1"
@@ -123,7 +151,7 @@ class Jobs:
                 job = Run(owner, dict(id=ident, robot="so101", request=task, qualified=False, liveId=None,
                                       frame=None, results=[], version="4.1.0",
                                       arm=dict(history=[], updates=40, batch=48, setup=setup,
-                                               imported=initial is not None, hardware="Hosted CPU")))
+                                               imported=initial is not None, hardware=("Modal · "+setup["gpu"] if cloud else "Hosted CPU"))))
                 self.runs[ident] = job
             if trial:
                 # A failed or cancelled attempt must never replay an earlier outcome.
@@ -133,6 +161,8 @@ class Jobs:
             job.update("starting" if trial else "checking", "Starting the hosted simulation.", active=True)
             payload = dict(sensor=job.view["arm"]["setup"]["sensor"], trial=trial,
                            initial=job.policy if trial else initial)
+            if credentials:
+                payload["cloud"] = dict(credentials=credentials, gpu=setup["gpu"], environment=setup["environment"])
             threading.Thread(target=self._run, args=(job, python, payload), daemon=True).start()
             return 202, job.view
 
@@ -140,7 +170,17 @@ class Jobs:
         job.stop = reason
         job.update("cancelling", "Stopping the hosted simulation.")
         if job.process is not None:
-            job.process.kill()
+            if job.view["arm"]["setup"]["device"] in ("modal-cloud", "modal-token"):
+                job.process.terminate()
+                # Bound a stalled Modal shutdown without losing the graceful cancel path.
+                def force(process):
+                    if process.poll() is None:
+                        process.kill()
+                timer = threading.Timer(12, force, args=(job.process,))
+                timer.daemon = True
+                timer.start()
+            else:
+                job.process.kill()
 
     def _timeout(self, job, process):
         with self.lock:
@@ -152,13 +192,14 @@ class Jobs:
         env = dict(PATH=os.defpath, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                    MKL_NUM_THREADS="1", MUJOCO_GL="disable", PYTHONNOUSERSITE="1")
         with subprocess.Popen([python, "-m", "pipeline.training.hosted_ppo"], cwd=ROOT, env=env,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL if "cloud" in payload else None) as process:
             with self.lock:
                 job.process = process
                 if job.stop:
                     process.kill()
                     return None
-            timer = threading.Timer(TRIAL_TIMEOUT if payload["trial"] else TRAIN_TIMEOUT,
+            timer = threading.Timer(TRIAL_TIMEOUT if payload["trial"] else (1080 if "cloud" in payload else TRAIN_TIMEOUT),
                                     self._timeout, args=(job, process))
             timer.start()
             result = None
@@ -201,7 +242,7 @@ class Jobs:
             job.finished = time.monotonic()
             arm = job.view["arm"]
             if job.stop == "cancelled":
-                job.update("cancelled", "Stopped on the hosted CPU.", active=False)
+                job.update("cancelled", "Cancellation requested. Check your Modal workspace." if "cloud" in payload else "Stopped on the hosted CPU.", active=False)
             elif job.stop == "timeout":
                 job.update("failed", "The hosted simulation reached its time limit.", active=False)
             elif not result or "error" in result:

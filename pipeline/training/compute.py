@@ -128,7 +128,11 @@ def run_worker(payload, emit):
     start = time.monotonic()
     emit(dict(status="initializing", hardware=torch.cuda.get_device_name()))
     sensor = payload["sensor"]
-    table = table_for(sensor, payload.get("desk"))
+    if payload.get("hosted"):
+        from .hosted_ppo import table_for as packaged_table
+        table = packaged_table(sensor)
+    else:
+        table = table_for(sensor, payload.get("desk"))
     initial = weights(payload["initial"], sensor) if payload.get("initial") is not None else None
     def report(point, clip):
         emit(dict(point=point, clip=clip))

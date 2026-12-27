@@ -8,7 +8,7 @@
     "api/morpheus.py": {
       "maxDuration": 150,
       "includeFiles": "{pipeline/**,output/kitchen/**,output/simready/**,rollouts/kitchen/**,licenses/**}",
-      "excludeFiles": "{node_modules/**,src/**,public/**,dist/**,docs/**,scripts/**,tests/**,sites/**,output/discovery/**,output/visitors/**,output/simready/prepared/*/visual.obj,**/*.pyi,**/tests/**,**/__pycache__/**}"
+      "excludeFiles": "{node_modules/**,src/**,public/**,dist/**,docs/**,scripts/**,tests/**,sites/**,output/discovery/**,output/visitors/**,output/simready/prepared/*/visual.obj,output/simready/prepared/*/model.glb,**/*.pyi,**/tests/**,**/__pycache__/**}"
     }
   },
   "rewrites": [{"source": "/api/:route*", "destination": "/api/morpheus?__morpheus_route=:route*"}]

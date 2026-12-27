@@ -142,7 +142,7 @@ export default function RobotLibrary(){
         {error?<div className="stage-message"><p role="alert">{error}</p>{stage.current&&<button onClick={()=>setRetry(v=>v+1)}>Retry</button>}</div>:
           !meta&&<div className="stage-message"><p role="status">Loading model…</p></div>}
         <div className="stage-bottom"><span className="float">Drag to orbit · Scroll to zoom</span>
-          <a className="btn" href={asset(model.id,'glb')} download={model.id+'.glb'}><Download size={15} aria-hidden="true"/>Download 3D file</a></div>
+          <a className="btn" href={asset(model.id,'glb')+(asset(model.id,'glb').startsWith('https://')?'?download='+encodeURIComponent(model.id+'.glb'):'')} download={model.id+'.glb'}><Download size={15} aria-hidden="true"/>Download 3D file</a></div>
       </section>
       <aside className="panel lib-inspector" aria-label={model.name+' details'}>
         <div className="panel-body">
