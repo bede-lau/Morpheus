@@ -448,21 +448,33 @@ def _work(job):
     return dict(row,side=side)
 
 
-def run_stage(registry, name, stage, *, workers=1, sabotage=None, say=print, limit=None):
-    """Run whatever a stage still lacks, then judge it. A stopped run carries on from its finished rows."""
+def share(cases, part):
+    """Every Nth case for process ``part`` = (which, of how many), so that several processes can work on one run. All of them for None."""
+    return list(cases) if part is None else [c for k,c in enumerate(cases) if k%part[1]==part[0]]
+
+
+def run_stage(registry, name, stage, *, workers=1, sabotage=None, say=print, limit=None, part=None):
+    """Run whatever a stage still lacks, then judge it. A stopped run carries on from its finished rows.
+
+    With ``part`` the process that finishes last judges, and the others return None."""
     manifest = registry.begin(name,stage)
     files = {side:str(registry._intact(manifest[promotion.WEIGHTS[side]])) for side in promotion.SIDES}
     for file in files.values():
         compatible(file,registry.robot)
-    known = {c["id"]:c for c in manifest["cases"]}
+    known = {c["id"]:c for c in share(manifest["cases"],part)}
     jobs = [(known[case],side,files[side],registry.robot,sabotage if side=="candidate" else None)
-            for case,side in registry.missing(name,stage)][:limit]
+            for case,side in registry.missing(name,stage) if case in known][:limit]
     begun = time.monotonic()
     with ProcessPoolExecutor(workers) as pool:
         for k,row in enumerate(pool.map(_work,jobs),1):
             registry.add(name,stage,row)
             say(f"{k}/{len(jobs)} {row['side']} {row['case']} {'ok' if row['verified'] else row['failure']} {time.monotonic()-begun:.0f} s",flush=True)
-    return registry.judge(name,stage) if not registry.missing(name,stage) else None
+    try:
+        return registry.judge(name,stage) if not registry.missing(name,stage) else None
+    except Refused as exc:
+        if part is None or exc.code!="wrong_state":
+            raise
+        return None         # another process added the last row and has judged already
 
 
 def develop(registry, cases, *, workers=1, say=print):

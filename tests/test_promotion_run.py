@@ -428,3 +428,42 @@ def test_the_demonstrations_use_sound_splits_apart_from_the_real_one(name):
         for stage in P.STAGES:
             found = P.cases(script.SPLIT,number,stage)
             assert len(found)==size and all(65_000_000<=c["seed"]<=65_499_999 for c in found)
+
+
+def test_several_processes_can_share_one_stage_and_only_the_last_one_judges(tmp_path, monkeypatch):
+    from tests.test_promotion import candidate, installed, rows
+    r = installed(tmp_path)
+    candidate(r,tmp_path,"r1")
+    cases = r.begin("r1","evaluation")["cases"]
+    parts = [{c["id"] for c in R.share(cases,(k,3))} for k in range(3)]
+    assert sum(map(len,parts))==len(cases) and set().union(*parts)=={c["id"] for c in cases} and R.share(cases,None)==cases
+
+    class Here:         # the made-up rows stand in for worker processes
+        def __init__(self, workers): pass
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def map(self, _, jobs): return [made[c["id"],side] for c,side,*_ in jobs]
+    made = {(row["case"],row["side"]):row for row in rows(r,"r1","evaluation")}
+    monkeypatch.setattr(R,"ProcessPoolExecutor",Here)
+    monkeypatch.setattr(R,"compatible",lambda *a,**k:None)
+    run = lambda k: R.run_stage(r,"r1","evaluation",part=(k,3),say=lambda *a,**k:None)
+    assert run(0) is None and run(2) is None
+    assert {c for c,_ in r.missing("r1","evaluation")}==parts[1]
+    missing,judged = r.missing,[]
+    def late(*a):       # another process judges between the last look and this one's verdict
+        found = missing(*a)
+        if not found and not judged:
+            judged.append(r.judge("r1","evaluation"))
+        return found
+    monkeypatch.setattr(r,"missing",late)
+    assert run(1) is None and judged[0]["passed"]
+    assert r.status()["candidates"]["r1"]["state"]=="passed" and r.audit()["problems"]==[]
+
+
+def test_the_parts_of_a_step_are_written_as_one_of_many():
+    import argparse
+    part = load("promote-policy").part
+    assert [part(t) for t in ("1/2","2/2","1/1")]==[(0,2),(1,2),(0,1)]
+    for bad in ("0/2","3/2","2","a/b","/2"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            part(bad)

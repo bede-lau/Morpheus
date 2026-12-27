@@ -16,7 +16,7 @@ python scripts/promote-policy.py promote r1
 python scripts/promote-policy.py audit                 # repeat every decision from the stored results
 ```
 
-A stopped step continues when it is run again. `rollback "reason"` returns to the version before. `plan` prints what the split can detect.
+A stopped step continues when it is run again. `--part 1/2` and `--part 2/2` let two processes share a develop, evaluate or confirm step. `rollback "reason"` returns to the version before. `plan` prints what the split can detect.
 Files are in `.morpheus/training/promotion/ROBOT`, outside Git.
 
 ## The rule

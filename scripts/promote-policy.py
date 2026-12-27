@@ -52,6 +52,13 @@ def suggest(brief, number=1, usable=lambda sha:True):
     return dict(start=start,first_seed=first,scenes=2000,mined=2000,epochs=10,seconds=14400),"Weakest in development: "+(", ".join(weak) or "nothing recorded")
 
 
+def part(text):
+    which,_,count = text.partition("/")
+    if not which.isdigit() or not count.isdigit() or not 1<=int(which)<=int(count):
+        raise argparse.ArgumentTypeError("Write it as 1/2 or 2/2.")
+    return int(which)-1,int(count)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("step",choices=("install","develop","brief","enter","propose","train","evaluate","confirm","promote","rollback","status","audit","record","plan"))
@@ -66,6 +73,7 @@ def main():
     parser.add_argument("--training",type=json.loads,default={},help="JSON that changes parts of the suggested training run")
     parser.add_argument("--why")
     parser.add_argument("--workers",type=int,default=1)
+    parser.add_argument("--part",type=part,help="I/N, for example 1/2 and 2/2: several processes share one develop, evaluate or confirm step")
     parser.add_argument("--limit",type=int,help="Run only so many episodes now. The stage is judged when all are done")
     args = parser.parse_args()
     split = R.read_split(args.split)
@@ -82,7 +90,7 @@ def main():
         R.compatible(file,args.robot)
         show(registry.install(file))
     elif args.step=="develop":
-        R.develop(registry,R.development_cases(split)[:args.limit],workers=args.workers)
+        R.develop(registry,R.share(R.development_cases(split)[:args.limit],args.part),workers=args.workers)
     elif args.step=="brief":
         print(P.prompt(registry.brief()))
     elif args.step=="enter":
@@ -104,7 +112,7 @@ def main():
         show(R.train(registry,args.name,split_file=args.split.resolve(),workers=args.workers))
     elif args.step in ("evaluate","confirm"):
         stage = dict(evaluate="evaluation",confirm="confirmation")[args.step]
-        show(R.run_stage(registry,args.name,stage,workers=args.workers,limit=args.limit) or "Not finished. Run the same command again.")
+        show(R.run_stage(registry,args.name,stage,workers=args.workers,limit=args.limit,part=args.part) or "No verdict from this process: rows are still missing, or another process has judged. See status.")
     elif args.step=="promote":
         show(registry.promote(args.name))
     elif args.step=="rollback":
