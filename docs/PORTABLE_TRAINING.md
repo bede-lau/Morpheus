@@ -23,6 +23,10 @@ The Railway service runs native MuJoCo 4.1 and CPU PyTorch in a separate process
 
 **Deployment.** Run one Railway replica. Vercel forwards the visitor digest and job through the authenticated gateway. Training does not need Blob storage or a separate API key. The Dockerfile installs the training environment under `/opt/arm` and sets `MORPHEUS_ARM_PYTHON`. The kitchen keeps its original runtime. To test the full gateway with native CPU training in both sensor modes, run `MORPHEUS_TEST_HOSTED_TRAINING=1 .venv-training/bin/python -m pytest -q tests/test_hosted_arm.py` after installing the training requirements.
 
+## Optional Modal sign-in
+
+For a deployment with a registered OAuth client, see [user-funded GPU training without a helper](MODAL_OAUTH.md).
+
 ## From a checkout
 
 Install Node 22.12+ with npm and Python 3.10+ or a current Python 3 with uv. Run this in the repository root.

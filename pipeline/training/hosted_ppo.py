@@ -51,7 +51,16 @@ def run(payload, emit):
 
     # The training loop chooses weights only on the eight practice starts, then
     # evaluates the chosen network on 24 held-out starts in native MuJoCo.
-    actor, best, _, rows = ppo.train(report, lambda: None, table=table, initial=state)
+    if "cloud" in payload:
+        from .hosted_modal import train
+        try:
+            actor, best = train(payload["cloud"], sensor, initial, report)
+        except Exception:
+            emit(dict(error="Modal run failed. Check the authorized environment, GPU availability and workspace budget."))
+            return
+        rows = ppo.evaluate(table, actor, ppo.HOLDOUT, lambda: None)
+    else:
+        actor, best, _, rows = ppo.train(report, lambda: None, table=table, initial=state)
     ppo.rollout(table, actor, ppo.PROBES.start, capture=True)
     emit(dict(best=best, results=rows, policy=compute.policy(actor, sensor),
               preview=dict(**table.result(), frames=table.frames, update=best)))
