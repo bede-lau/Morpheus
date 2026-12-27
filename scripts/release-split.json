@@ -20,8 +20,11 @@
  "choice": "Made before the freeze and before any result of this check. The rule was: 'all' only if issue 29's refit meets its bar, otherwise 'sure'. The refit MISSED its bar: it finds the water bottle in 49 of 51 development scenes, round 3 in 50, and no drop was allowed. Rehearsing with 'all' is an exception made after seeing that result, not a pass. If the exception is not approved, undo the one commit that brought the refit: it returns round 3's file and the list 'sure'.",
  "measured_rooms": "mug, cup and the flat book, in both cases",
  "versions": {
-  "old": "branch claude/issue-36-release-old: 85ab628 plus the three physics fixes dc75770, 8c51ddc, 32f4903; first weights f8991a70af16092d",
-  "release": "branch claude/issue-36-merge-prep at the frozen commit; retrained weights 2daabd9de8b01a18"
+  "old": "85ab628 plus the three physics fixes dc75770, 8c51ddc, 32f4903 in that order",
+  "old_tree": "e55c66f8f93cfaae67c4ede3a3bfc7a82715fe49",
+  "old_weights": "f8991a70af16092d",
+  "release": "The frozen release commit",
+  "release_weights": "2daabd9de8b01a188a22d4e67e116ba335b2fb3181a57037ff9ba4ffcfef9190"
  },
  "final": {
   "compare": [

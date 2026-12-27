@@ -210,6 +210,8 @@ class HeadCamera:
         if self._closer is None:
             self._closer = twin = copy(self)
             twin._scan_key = twin._scan = twin._backdrop_info = None
+            # A measured room's depth and colour layers use the original pixel grid.
+            twin._shapes_key = twin._drawn_shapes = None
             twin._optics(2*self.pixel_scale)
             twin.first_frame = None
         return self._closer
