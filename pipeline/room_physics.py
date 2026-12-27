@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 import mujoco as mj
 import numpy as np
 
-from . import calibrated_room as rooms
+from . import calibrated_room as rooms, room_shapes
 
 PENETRATION_M, GAP_M, MOVED_M, TIPPED_DEG, SETTLE_S = .002, .003, .010, 5., 2.
 SIDES = 48
@@ -36,6 +36,33 @@ def object_geom(assets, name, item):
     else:
         shape = dict(type=item["shape"], size=_text((x, y, z)))
     return dict(shape, name=name, friction=_text(item["friction"]), rgba=_text(item["rgba"]), condim="4")
+
+
+def part_names(name, item):
+    """Names of the collision shapes of one object: its own, then one more per further slice."""
+    return [name, *(f"{name}/{i}" for i in range(1, len(room_shapes.solid_slices(item) or [None])))]
+
+
+def object_geoms(assets, name, item, names=None):
+    """MJCF attributes for all collision shapes of an object, about its own centre. One, or a row of slices for a thing with a handle."""
+    slices = room_shapes.solid_slices(item)
+    if not slices:
+        return [object_geom(assets, name, item)]
+    geoms = []
+    for part, corners in zip(names or part_names(name, item), slices):
+        ET.SubElement(assets, "mesh", name=part, vertex=_text(corners.ravel()))
+        geoms.append(dict(type="mesh", mesh=part, name=part, friction=_text(item["friction"]), rgba=_text(item["rgba"]), condim="4"))
+    return geoms
+
+
+def solid_triangles(model, geoms):
+    """The surface of these mesh shapes as MuJoCo compiled them, about the centre of their body."""
+    out = []
+    for g in geoms:
+        mesh = model.mesh(int(model.geom_dataid[g]))
+        points = model.mesh_vert[mesh.vertadr[0]:][:mesh.vertnum[0]] @ rooms.rotation(model.geom_quat[g]).T + model.geom_pos[g]
+        out.append(points[model.mesh_face[mesh.faceadr[0]:][:mesh.facenum[0]]])
+    return np.concatenate(out)
 
 
 def share_grip(root):
@@ -83,7 +110,8 @@ def scene_xml(record, extra=None):
         if item["movable"]:
             ET.SubElement(body, "freejoint", name=name)
         ET.SubElement(body, "inertial", pos="0 0 0", mass=str(item["massKg"]), diaginertia=_text(item["inertia"]))
-        ET.SubElement(body, "geom", object_geom(assets, name, item))
+        for geom in object_geoms(assets, name, item):
+            ET.SubElement(body, "geom", geom)
     if extra:
         extra(world, actuators)
     share_grip(root)
@@ -102,9 +130,7 @@ def collider_dimensions(model, ident):
     geom = model.geom(ident if ident.startswith("object_") else "object_" + ident)
     kind, size = int(geom.type[0]), geom.size
     if kind == mj.mjtGeom.mjGEOM_MESH:
-        mesh = model.mesh(int(geom.dataid[0]))
-        points = model.mesh_vert[mesh.vertadr[0]:mesh.vertadr[0] + mesh.vertnum[0]] @ rooms.rotation(geom.quat).T
-        return np.ptp(points, axis=0)
+        return np.ptp(solid_triangles(model, _parts(model, ident)).reshape(-1, 3), axis=0)
     return 2 * (np.array([size[0], size[0], size[1]]) if kind == mj.mjtGeom.mjGEOM_CYLINDER else np.array(size))
 
 
@@ -113,22 +139,28 @@ def _problem(code, message, fix, item=None, **more):
 
 
 def _name(model, geom, record):
-    name = model.geom(geom).name
+    name = model.geom(geom).name.split("/")[0]
     if name.startswith("object_"):
         return next(o["label"] for o in record["objects"] if "object_" + o["id"] == name)
     return next((s.get("name") or s["id"] for s in record["statics"] if "env_" + s["id"] == name), name)
 
 
+def _parts(model, ident):
+    """Every collision shape of an object of a room."""
+    body = model.geom(ident if ident.startswith("object_") else "object_" + ident).bodyid[0]
+    return list(range(model.body_geomadr[body], model.body_geomadr[body] + model.body_geomnum[body]))
+
+
 def _placement(record, model, data, measurements):
     problems = []
-    geoms = {o["id"]: model.geom("object_" + o["id"]).id for o in record["objects"] if o["shape"]}
+    geoms = {o["id"]: _parts(model, o["id"]) for o in record["objects"] if o["shape"]}
     statics = [g for g in range(model.ngeom) if model.geom(g).name.startswith("env_")]
     line = np.zeros(6)
     for n, item in enumerate(o for o in record["objects"] if o["shape"]):
         mine, half = geoms[item["id"]], float(np.linalg.norm(item["dimensions"])) / 2
-        later = [geoms[o["id"]] for o in [o for o in record["objects"] if o["shape"]][n + 1:]]
-        others = [geoms[o["id"]] for o in record["objects"] if o["shape"] and o is not item]
-        reach = {g: mj.mj_geomDistance(model, data, mine, g, .05, line) for g in statics + others}
+        later = [g for o in [o for o in record["objects"] if o["shape"]][n + 1:] for g in geoms[o["id"]]]
+        others = [g for o in record["objects"] if o["shape"] and o is not item for g in geoms[o["id"]]]
+        reach = {g: min(mj.mj_geomDistance(model, data, part, g, .05, line) for part in mine) for g in statics + others}
         deepest = min(((d, g) for g, d in reach.items() if g in statics or g in later), default=(1, -1))
         if deepest[0] < -PENETRATION_M:
             deep, other = -deepest[0] * 1000, _name(model, deepest[1], record)
@@ -139,7 +171,7 @@ def _placement(record, model, data, measurements):
         elif item["movable"] and min(reach.values(), default=1) > GAP_M:
             hit = np.zeros(1, np.int32)
             below = item["position"][2] - rooms.half_extents(item)[2]
-            drop = mj.mj_ray(model, data, np.array(item["position"]), np.array([0., 0, -1]), None, 1, model.geom_bodyid[mine], hit)
+            drop = mj.mj_ray(model, data, np.array(item["position"]), np.array([0., 0, -1]), None, 1, model.geom_bodyid[mine[0]], hit)
             gap = drop - (item["position"][2] - below)
             text = f"The {item['label']} floats {gap * 1000:.0f} mm above “{_name(model, int(hit[0]), record)}”." if drop >= 0 else f"There is nothing solid under the {item['label']}."
             problems.append(_problem("unsupported", text, "Let it rest on the surface." if drop >= 0 else "Move it onto a surface, or add the missing shape in the Room builder.",
@@ -276,7 +308,7 @@ def probe(record, ident, *, miss, radius=.010, speed=.15):
     joints = [model.joint("probe_" + a).qposadr[0] for a in "xyz"]
     controls = np.arange(3)
     tip, body = model.geom("probe").id, model.body("object_" + ident).id
-    mine = model.geom("object_" + ident).id
+    mine = _parts(model, ident)
     if path is None:
         data, line = mj.MjData(model), np.zeros(6)
         best = None
@@ -287,7 +319,7 @@ def probe(record, ident, *, miss, radius=.010, speed=.15):
             for t in np.linspace(0, 1, 9):
                 data.qpos[joints] = start + (stop - start) * t
                 mj.mj_forward(model, data)
-                room_left = min(room_left, *(mj.mj_geomDistance(model, data, tip, g, .2, line) for g in range(model.ngeom) if g not in (tip, mine)))
+                room_left = min(room_left, *(mj.mj_geomDistance(model, data, tip, g, .2, line) for g in range(model.ngeom) if g not in (tip, *mine)))
             if best is None or room_left > best[0] + 1e-9:
                 best = room_left, [start, stop]
         path = best[1]
@@ -306,8 +338,8 @@ def probe(record, ident, *, miss, radius=.010, speed=.15):
                     other = contact.geom2 if contact.geom1 == tip else contact.geom1
                     mj.mj_contactForce(model, data, i, force)
                     worst = max(worst, abs(float(force[0])))
-                    contacts += other == mine
-                    if other != mine:
+                    contacts += other in mine
+                    if other not in mine:
                         touched.add(model.geom(int(other)).name)
     return dict(contacts=int(contacts), touched=sorted(touched), objectMovedM=float(np.linalg.norm(data.xpos[body] - origin)), peakForceN=worst,
                 travelledM=float(sum(np.linalg.norm(b - a) for a, b in zip(path, path[1:]))), steps=int(round(data.time / model.opt.timestep)))

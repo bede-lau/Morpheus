@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SparkRenderer, SplatEdit, SplatEditRgbaBlendMode, SplatEditSdf, SplatEditSdfType, SplatFileType, SplatMesh } from '@sparkjsdev/spark';
 import { createSplatCutaway } from './cutaway';
-import { drawnSize, objectNode, solidMesh, SOLID_ORDER } from './room-objects';
+import { drawnSize, objectNode, slicedMesh, solidMesh, SOLID_ORDER } from './room-objects';
 import { scanUrl } from './rooms';
 import type { MeasuredObject, MeasuredProp, OwnRoomScene } from './discovery-player';
 
@@ -28,24 +28,24 @@ export function ownRoomLayer(scene: THREE.Scene, view: THREE.WebGLRenderer, data
   const sizes: Record<string, number[]> = {};
   // Measured from the drawn triangles, for scripts/calibrated-room-browser.py.
   const note = (id: string) => { const n = nodes.get(id); if (n?.node.children.length) { sizes[id] = drawnSize(n.node); view.domElement.dataset.drawnSizes = JSON.stringify(sizes); } };
-  function show(id: string, item: MeasuredObject, position: readonly number[], quaternion: readonly number[]) {
+  function show(id: string, item: MeasuredObject, position: readonly number[], quaternion: readonly number[], ident?: string) {
     let entry = nodes.get(id);
     if (!entry) {
       const node = objectNode({ assetId: item.asset, dimensions: item.dimensions, shape: item.shape, rgba: item.rgba }, () => { if (!disposed) { note(id); invalidate(); } }, () => { if (!disposed) fail('An object model could not load, so its plain shape is shown.'); });
-      const shell = solidMesh(item, glass); shell.renderOrder = SOLID_ORDER; entry = Object.assign(node, { shell }); nodes.set(id, entry); scene.add(node.node, shell); note(id);
+      const slices = ident ? data.solids?.[ident] : undefined, shell = slices ? slicedMesh(slices, item.dimensions, glass) : solidMesh(item, glass); shell.renderOrder = SOLID_ORDER; entry = Object.assign(node, { shell }); nodes.set(id, entry); scene.add(node.node, shell); note(id);
     }
     entry.node.visible = true; place(entry.node, position, quaternion); place(entry.shell, position, quaternion); entry.shell.scale.fromArray(item.dimensions).multiplyScalar(1.004); entry.shell.visible = solid;
   }
   const shapesShown = () => { shapes.visible = solid || missing; for (const wall of walls) wall.material = missing && !solid ? plain : glass; for (const n of nodes.values()) n.shell.visible = solid && n.node.visible; invalidate(); };
-  for (const o of data.fixed) show('fixed-' + o.ident, o, [...o.xy, o.half_height], o.quaternion);
+  for (const o of data.fixed) show('fixed-' + o.ident, o, [...o.xy, o.half_height], o.quaternion, o.ident);
   shapesShown();
   room.initialized.then(() => { if (!disposed) { view.domElement.dataset.room = 'ready'; invalidate(); } })
     .catch(() => { if (!disposed) { missing = true; shapesShown(); fail('The scan could not load. The solid shapes are shown instead.'); } });
   return {
     draw(props?: MeasuredProp[]) {
       for (const [id, n] of nodes) if (!id.startsWith('fixed-')) { n.node.visible = false; n.shell.visible = false; }
-      if (props) for (const p of props) show(p.name, { ...p, shape: data.objects.find(o => o.name === p.name)?.shape ?? 'box' }, p.pos, p.quat);
-      else for (const o of data.objects) show(o.name, o, [...o.xy, data.height + o.half_height], o.quaternion);
+      if (props) for (const p of props) show(p.name, { ...p, shape: data.objects.find(o => o.name === p.name)?.shape ?? 'box' }, p.pos, p.quat, p.id);
+      else for (const o of data.objects) show(o.name, o, [...o.xy, data.height + o.half_height], o.quaternion, o.ident);
     },
     setSolid(on: boolean) { solid = on; shapesShown(); },
     dispose() { disposed = true; cut.dispose(); scene.remove(room, spark, shapes); room.dispose(); spark.dispose(); for (const n of nodes.values()) { n.dispose(); n.shell.removeFromParent(); n.shell.geometry.dispose(); } for (const w of walls) w.geometry.dispose(); glass.dispose(); plain.dispose(); },

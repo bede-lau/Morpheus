@@ -8,15 +8,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
+from itertools import count
 import math
-import os
 import re
-from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
 
 from .. import calibrated_room as rooms, room_physics
+from ..room_shapes import model, oval
 from . import room_pictures, scan_room
 from .kitchen_manipulation_physics import BASE, COUNTER
 from .vision_camera import calibration
@@ -25,26 +25,6 @@ EDGE = 1.42                     # where the work surface ends in the bench, in f
 CROUCH = .24                    # the most that the hip goes down
 LEG = .30                       # thigh and shank, for drawing the bent legs
 TURN = .20                      # how far a new start may turn an object, radians
-FINEST = .006                   # m: longer triangles of a model are cut, so that a printed picture still shows
-MODELS = Path(__file__).resolve().parents[2] / "output/simready/prepared"
-
-
-def _models():
-    return Path(os.environ.get("MORPHEUS_ROOM_MODELS", MODELS))
-
-
-@lru_cache(maxsize=12)
-def model(ident):
-    """Triangles of a prepared model in a unit box about its centre, and their colours. None if it is not on this computer."""
-    from .local_props import _chunks, _read_mesh
-    path = _models() / ident / "model.glb"
-    if not path.is_file() or path.stat().st_size > 32 * 2 ** 20:
-        return None
-    triangles, colours = _read_mesh(*_chunks(path.read_bytes()), max_vertices=200_000, max_triangles=120_000, max_texture_side=8192, finest=FINEST)
-    # The reader turns Y-up files upright. Prepared models already stand along Z, as the browser draws them, so turn them back.
-    triangles = np.stack([triangles[..., 0], triangles[..., 2], -triangles[..., 1]], axis=-1)
-    low, high = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
-    return ((triangles - (low + high) / 2) / (high - low)).astype(np.float32), colours
 
 
 def _yaw(quaternion):
@@ -140,10 +120,10 @@ class Place:
             ET.SubElement(world, "geom", name="env_" + name, type="box", pos=text(np.add(position, self.shift)), quat=text(quaternion),
                           size=text(v / 2 for v in size), friction=text(friction))
         for o in self.area.fixed:
-            geom = room_physics.object_geom(assets, "env_object_" + o.ident, dict(dimensions=o.dimensions, shape=o.shape, friction=o.friction, rgba=o.rgba))
-            if _item(o)["triangles"] is not None:
-                geom["rgba"] = "0 0 0 0"        # drawn by `standing`
-            ET.SubElement(world, "geom", dict(geom, pos=text(np.add((*o.xy, o.half_height), self.shift)), quat=text(o.quaternion)))
+            for geom in room_physics.object_geoms(assets, "env_object_" + o.ident, o.solid):
+                if _item(o)["triangles"] is not None:
+                    geom["rgba"] = "0 0 0 0"    # drawn by `standing`
+                ET.SubElement(world, "geom", dict(geom, pos=text(np.add((*o.xy, o.half_height), self.shift)), quat=text(o.quaternion)))
 
     def add_items(self, root, world, items):
         """Bodies `prop_<i>`, each about the centre of its object."""
@@ -152,17 +132,9 @@ class Place:
             body = ET.SubElement(world, "body", name=f"prop_{i}", pos=text((*o["xy"], self.counter + o["dimensions"][2] / 2 + .0003)), quat=text(_quaternion(o["yaw"])))
             ET.SubElement(body, "freejoint", name=f"prop_free_{i}")
             ET.SubElement(body, "inertial", pos="0 0 0", mass=str(o["mass"]), diaginertia=text(o["inertia"]))
-            geom = room_physics.object_geom(root.find("asset"), f"prop_{i}_0", dict(o, friction=o["grip"]))
-            if o["triangles"] is not None:
-                geom["rgba"] = "0 0 0 0"        # the camera draws its model instead
-            slices = solid_slices(o)
-            if slices:
-                root.find("asset").remove(root.find(f"asset/mesh[@name='prop_{i}_0']"))
-            for j, corners in enumerate(slices or [None]):
-                name = f"prop_{i}_{j}"
-                if corners is not None:
-                    ET.SubElement(root.find("asset"), "mesh", name=name, vertex=text(corners.ravel()))
-                    geom = dict(geom, name=name, mesh=name)
+            for geom in room_physics.object_geoms(root.find("asset"), f"prop_{i}_0", dict(o, friction=o["grip"], assetId=o["asset"]), (f"prop_{i}_{j}" for j in count())):
+                if o["triangles"] is not None:
+                    geom["rgba"] = "0 0 0 0"    # the camera draws its model instead
                 ET.SubElement(body, "geom", geom)
 
     @cached_property
@@ -372,34 +344,6 @@ def door_actions(record):
     return rows
 
 
-SLICE = .010                    # m: how finely a model with a handle is cut to make it solid
-AROUND = np.array([(math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), math.sin(b)) for a in np.arange(16) * math.pi / 8 for b in np.arange(-3, 4) * math.pi / 6])
-
-
-def solid_slices(item):
-    """The solid of a round thing with a handle: its model cut across its long side, each slice filled. None for anything else.
-
-    One oval around body and handle would be solid where the camera sees nothing, and a finger would land on it. The size stays the recorded one."""
-    x, y, _ = item["dimensions"]
-    if item["shape"] != "cylinder" or abs(x - y) < 1e-6 or not item["pictured"]:
-        return None
-    axis = int(y > x)
-    ends = item["triangles"][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2, 3).astype(float)
-    ends = np.take_along_axis(ends, np.argsort(ends[..., axis], axis=1)[..., None], axis=1)
-    low, high = ends[:, 0, axis], ends[:, 1, axis]
-    cuts = np.linspace(low.min(), high.max(), math.ceil((high.max() - low.min()) / SLICE) + 1)
-    slices = []
-    for a, b in zip(cuts, cuts[1:]):
-        points = [ends[(ends[..., axis] >= a) & (ends[..., axis] <= b)]]
-        for cut in (a, b):
-            across = (low < cut) & (high > cut)
-            share = (cut - low[across]) / (high - low)[across]
-            points.append(ends[across, 0] + share[:, None] * (ends[across, 1] - ends[across, 0]))
-        points = np.concatenate(points)
-        slices.append(points[np.unique(np.argmax(points @ AROUND.T, axis=0))])      # the outermost ones: MuJoCo fills what lies between them
-    return slices
-
-
 def _item(o):
     """What the scene builder and the graders know about one object. `triangles` is its look in metres, about its centre."""
     size = np.array(o.dimensions)
@@ -478,10 +422,6 @@ class NoDoor(ValueError):
         self.code = code
 
 
-def _oval(item):
-    return item["shape"] == "cylinder" and abs(item["dimensions"][0] - item["dimensions"][1]) > 1e-6
-
-
 @dataclass(frozen=True)
 class DoorPlace:
     """The robot in front of one door of a measured room. The bench knows the parts by the names of the kitchen cupboard."""
@@ -524,15 +464,10 @@ class DoorPlace:
         view.palette = np.array(list(self.palette.values()), np.uint8)
         return view
 
-    def visuals(self, _):
-        """Oval things, which the camera cannot draw from the solid shapes. They stand still, so they belong to the world body."""
-        yaw, out = math.atan2(self.turn[1][0], self.turn[0][0]), []
-        for o in self.record["objects"]:
-            if o["shape"] and _oval(o):
-                turned = rooms.rotation(scan_room._turned(yaw, o["quaternion"]))
-                out.append((0, scan_room.prism_triangles(o["dimensions"]) @ turned.T + self._put(o["position"]),
-                            np.array([round(255 * c) for c in o["rgba"][:3]], np.uint8)))
-        return tuple(out)
+    def visuals(self, model):
+        """Things that the camera cannot draw from the model. They stand still, so they belong to the world body."""
+        return tuple((0, room_physics.solid_triangles(model, [model.geom(p).id for p in room_physics.part_names("env_object_" + o["id"], o)]),
+                      np.array([round(255 * c) for c in o["rgba"][:3]], np.uint8)) for o in self.record["objects"] if o["shape"] and oval(o))
 
     def variation(self, seed=None):
         hinge = dict(side=self.door["hinge"], damping=self.door["damping"], friction=self.door["friction"], handle_height=self.door["handle"][2] + self.low)
@@ -565,10 +500,10 @@ class DoorPlace:
             assets = ET.SubElement(root, "asset")
         for o in self.record["objects"]:
             if o["shape"]:
-                geom = room_physics.object_geom(assets, "env_object_" + o["id"], o)
-                if _oval(o):
-                    geom["rgba"] = "0 0 0 0"            # drawn by `visuals`
-                ET.SubElement(world, "geom", dict(geom, pos=text(self._put(o["position"])), quat=text(scan_room._turned(yaw, o["quaternion"]))))
+                for geom in room_physics.object_geoms(assets, "env_object_" + o["id"], o):
+                    if oval(o):
+                        geom["rgba"] = "0 0 0 0"        # drawn by `visuals`
+                    ET.SubElement(world, "geom", dict(geom, pos=text(self._put(o["position"])), quat=text(scan_room._turned(yaw, o["quaternion"]))))
 
     def add_items(self, root, world, items):
         pass

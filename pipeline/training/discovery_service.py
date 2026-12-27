@@ -624,7 +624,7 @@ def public_room(room, rooms=None, digest=None):
         report = rooms.check(record)
         area = report["workArea"]
         scene = rooms.cell(record) if area else None
-        return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene)) if area else None,"check":report,
+        return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene),solids=scan_room.solids(scene)) if area else None,"check":report,
                 "current":rooms.current_digest(room)==record["digest"],
                 "room":{k:record[k] for k in ("id","name","revision","digest")}}
     scene = get_room(room)

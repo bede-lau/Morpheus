@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from .. import calibrated_room as rooms, room_physics
+from .. import calibrated_room as rooms, room_physics, room_shapes
 from .discovery_backdrop import raster
 from .discovery_goals import compile_goals, inside, touches, workspace
 from .discovery_rooms import Object, Room
@@ -47,6 +47,11 @@ class SizedObject(Object):
     def footprint(self):
         return self.radius
 
+    @property
+    def solid(self):
+        """What `room_physics.object_geoms` needs."""
+        return dict(dimensions=self.dimensions, shape=self.shape, friction=self.friction, rgba=self.rgba, assetId=self.asset)
+
 
 @dataclass(frozen=True)
 class ScanRoom(Room):
@@ -64,7 +69,8 @@ class ScanRoom(Room):
     @property
     def geoms(self):
         support = tuple("env_" + s[0] for s in self.statics if s[5] == "support")
-        return support, tuple("env_" + s[0] for s in self.statics if s[5] != "support") + tuple("env_object_" + o.ident for o in self.fixed)
+        return support, tuple("env_" + s[0] for s in self.statics if s[5] != "support") + tuple(
+            name for o in self.fixed for name in room_physics.part_names("env_object_" + o.ident, o.solid))
 
     def add_to(self, root, world):
         """Append this room's shapes and objects to a Discover MJCF tree."""
@@ -76,19 +82,17 @@ class ScanRoom(Room):
         if assets is None:
             assets = ET.SubElement(root, "asset")
         for o in (*self.objects, *self.fixed):
-            shape = dict(dimensions=o.dimensions, shape=o.shape, friction=o.friction, rgba=o.rgba)
-            geom = room_physics.object_geom(assets, "object_" + o.name, shape)
-            geom["condim"] = "6"
-            if geom["type"] == "mesh":
-                geom["rgba"] = "0 0 0 0"        # the camera draws it from `visuals`; its rasteriser has no mesh geoms
             position = text((*o.xy, self.height + o.half_height if o in self.objects else o.half_height))
-            if o in self.fixed:
-                ET.SubElement(world, "geom", dict(geom, name="env_object_" + o.ident, pos=position, quat=text(o.quaternion)))
-                continue
-            body = ET.SubElement(world, "body", name=o.name, pos=position, quat=text(o.quaternion))
-            ET.SubElement(body, "freejoint", name=o.name + "_free")
-            ET.SubElement(body, "inertial", pos="0 0 0", mass=str(o.mass), diaginertia=text(o.inertia))
-            ET.SubElement(body, "geom", geom)
+            place = world
+            if o in self.objects:
+                place = ET.SubElement(world, "body", name=o.name, pos=position, quat=text(o.quaternion))
+                ET.SubElement(place, "freejoint", name=o.name + "_free")
+                ET.SubElement(place, "inertial", pos="0 0 0", mass=str(o.mass), diaginertia=text(o.inertia))
+            for geom in room_physics.object_geoms(assets, "object_" + o.name if o in self.objects else "env_object_" + o.ident, o.solid):
+                geom["condim"] = "6"
+                if geom["type"] == "mesh":
+                    geom["rgba"] = "0 0 0 0"    # the camera draws it from `visuals`; its rasteriser has no mesh geoms
+                ET.SubElement(place, "geom", geom if o in self.objects else dict(geom, pos=position, quat=text(o.quaternion)))
 
     @cached_property
     def palette(self):
@@ -100,14 +104,13 @@ class ScanRoom(Room):
         return (.13, -.65, self.height - .848 - .06), (1.30, .65, .50)
 
     def visuals(self, model):
-        """Triangles for oval shapes, which the camera cannot draw from the model."""
+        """Triangles of the mesh shapes, which the camera cannot draw from the model. Fixed objects belong to the world body."""
         out = []
-        for o in self.objects:
-            if o.shape == "cylinder" and abs(o.dimensions[0] - o.dimensions[1]) > 1e-6:
-                out.append((model.body(o.name).id, prism_triangles(o.dimensions), np.array(self.palette[o.name], np.uint8)))
-        for o in self.fixed:        # these belong to the world body
-            if o.shape == "cylinder" and abs(o.dimensions[0] - o.dimensions[1]) > 1e-6:
-                out.append((0, prism_triangles(o.dimensions) @ rooms.rotation(o.quaternion).T + (*o.xy, o.half_height), np.rint(np.clip(o.rgba[:3], 0, 1) * 255).astype(np.uint8)))
+        for o in (*self.objects, *self.fixed):
+            if room_shapes.oval(o.solid):
+                parts = room_physics.part_names("object_" + o.name if o in self.objects else "env_object_" + o.ident, o.solid)
+                colour = self.palette[o.name] if o in self.objects else np.rint(np.clip(o.rgba[:3], 0, 1) * 255)
+                out.append((model.body(o.name).id if o in self.objects else 0, room_physics.solid_triangles(model, [model.geom(p).id for p in parts]), np.array(colour, np.uint8)))
         return tuple(out)
 
 
@@ -331,6 +334,16 @@ class Backdrop:
             same = (rgb == known).all(axis=-1)
             rgb[same, 2] ^= 1
         return rgb, depth
+
+
+def solids(room):
+    """For a browser: the shapes the robot can touch, of the things that are not one plain shape. Rows of corners in metres, about the object's centre."""
+    found = {}
+    for o in (*room.objects, *room.fixed):
+        slices = room_shapes.solid_slices(o.solid)
+        if slices:
+            found[o.ident] = [corners.round(5).tolist() for corners in slices]
+    return found
 
 
 def scan_view(record, room):

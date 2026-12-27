@@ -33,8 +33,9 @@ export type MeasuredObject={dimensions:[number,number,number];shape:'box'|'cylin
 export type MeasuredProp=Prop&{dimensions:[number,number,number];id:string;asset:string|null};
 export type OwnRoomScene=Omit<Scene,'name'|'objects'>&{name:OwnRoom;title:string;revision:number;digest:string;
   statics:[string,number[],number[],[number,number,number],number[],string][];
-  objects:(MeasuredObject&{name:string;xy:number[];half_height:number;quaternion:number[]})[];
+  objects:(MeasuredObject&{name:string;ident:string;xy:number[];half_height:number;quaternion:number[]})[];
   fixed:(MeasuredObject&{ident:string;xy:number[];half_height:number;quaternion:number[]})[];
+  solids?:Record<string,number[][][]>;
   scan:{matrix:number[];format:'spz'|'ply'|'splat';fileName:string;sites:{position:number[];size:number[];quaternion:number[]}[]}};
 export const ownScene=(scene?:unknown):OwnRoomScene|null=>{const s=scene as Partial<OwnRoomScene>|undefined;return s?.name&&isOwnRoom(s.name)&&s.scan?s as OwnRoomScene:null;};
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;

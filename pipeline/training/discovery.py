@@ -62,6 +62,10 @@ def _provenance(room, mode="state"):
     value = dict(schema=_SCHEMA, simulator=mj.__version__, timestep=DT,
                 g1_sha256=hashlib.sha256(_ASSET.read_bytes()).hexdigest(),
                 scene_sha256=hashlib.sha256(json.dumps(asdict(room),sort_keys=True).encode()).hexdigest())
+    from . import scan_room
+    solids = scan_room.solids(room) if hasattr(room,"statics") else {}
+    if solids:              # a push learned on another solid shape has to be learned again
+        value["solids_sha256"] = hashlib.sha256(json.dumps(solids,sort_keys=True).encode()).hexdigest()
     return dict(value,schema=8,observation="camera",policy=POLICY) if mode=="camera" else value
 
 
