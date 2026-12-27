@@ -13,7 +13,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, scan_room, kitchen_manipulation as manipulation
-from . import local_props, room_manipulation, semantic_lift, semantic_scene, task_service, vision_manipulation
+from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_service, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
@@ -154,7 +154,7 @@ class DiscoveryJobs:
             return True
 
     def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
-               controller="search", station=None, room_digest=None, point=None, answers=None):
+               controller="search", station=None, room_digest=None, point=None, answers=None, robot=None):
         """``point`` is where a person pointed in the picture of ``answers``, a finished run that asked which object was meant."""
         record = None
         if controller=="steps" and not is_room(room):
@@ -171,6 +171,8 @@ class DiscoveryJobs:
             raise ValueError("Only your own rooms have versions.")
         else:
             scene = get_room(room)
+        if record and robot not in (None,"g1"):
+            raise ValueError("In your own room only the Unitree G1 can do this.")
         workplace = None
         if record:
             # In your own room the words decide how it is learned: push, pick up and move, or open a door.
@@ -190,6 +192,8 @@ class DiscoveryJobs:
             query,place = (None if record else semantic_lift.parse(text)),None
         if station is not None and (controller!="vision" or station not in STATIONS):
             raise ValueError("Stations are supported only by the vision policy.")
+        if robot is not None and (controller!="vision" or robot not in robots.NAMES):
+            raise ValueError("The vision policy runs on "+" or ".join(robots.NAMES)+". Other controllers use the G1.")
         if props is not None:
             if scene.name!="kitchen" or not query:
                 raise ValueError("Custom props require a language-selected kitchen lift.")
@@ -238,6 +242,7 @@ class DiscoveryJobs:
             run["controller"] = controller
         if controller=="vision":
             run["station"] = "room" if record else station or "kitchen"
+            run["robot"] = robot or "g1"
         if controller=="door":
             run["door_task"] = workplace[1]
         if props is not None:
@@ -525,14 +530,15 @@ class DiscoveryJobs:
     def _vision(self, run, result, *, check, set_progress, control_counter, place=None):
         """One closed-loop episode, three unseen starts, then a saved skill. Physics grades each of them."""
         task,library = run["task"],self.storage/vision_manipulation.LIBRARY_NAME
-        scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],
+        robot = run.get("robot","g1")
+        scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],robot=robot,
                      prop_revision=run.get("prop_revisions") or run.get("prop_revision"),check=check,control_counter=control_counter)
         if place is not None:
             scene = dict(seed=run["seed"],room=place,check=check,control_counter=control_counter)
             library = self._room_library(run,vision_manipulation.LIBRARY_NAME)
         # An answer is about this picture, so it starts from the person's point and not from a saved skill.
         point = run.get("point")
-        skill = None if point is not None else vision_manipulation.load_skill(library,task)
+        skill = None if point is not None else vision_manipulation.load_skill(library,task,robot)
         source = "vision_policy" if skill is None else "saved_policy"
 
         def attempt(saved):
@@ -638,6 +644,7 @@ def public_room(room, rooms=None, digest=None):
         result["controllers"] = list(CONTROLLERS)
         result["step_examples"] = list(task_service.EXAMPLES)
         result["stations"] = list(STATIONS)
+        result["robots"] = list(robots.NAMES)
         result["policy_examples"] = ["Move the avocado to the left"]
         result["prop_catalogue"] = semantic_scene.catalogue()
         result["prop_labels"] = local_props.listing()
@@ -680,7 +687,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
 
     async def create(req):
         data = await req.json()
-        if not isinstance(data,dict) or not {"room","task"}<=set(data)<={"room","task","seed","variation","observation","layout","props","prop_revision","controller","station","room_digest"}:
+        if not isinstance(data,dict) or not {"room","task"}<=set(data)<={"room","task","seed","variation","observation","layout","props","prop_revision","controller","station","room_digest","robot"}:
             raise ValueError("Expected a discovery room and task.")
         props = semantic_scene.validate_categories(data["props"]) if "props" in data else None
         options = revision_options(data,props)
@@ -710,7 +717,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
                     raise ValueError(exc.args[0]) from None
             run = discovery.launch(data["room"],data["task"],seed=data.get("seed",0),variation=data.get("variation"),
                                    layout=data.get("layout"),props=props,
-                                   controller=data.get("controller","search"),station=data.get("station"),**options,**pinned)
+                                   controller=data.get("controller","search"),station=data.get("station"),robot=data.get("robot"),**options,**pinned)
         return web.json_response(run,status=202)
 
     async def steps(req):
@@ -729,7 +736,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
             if busy():
                 raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
             pinned = (dict(room_digest=asked["room_revision"]["digest"]) if is_room(asked["room"]) else
-                      dict(layout=asked["layout"],props=asked.get("props"),prop_revision=asked.get("prop_revision"),station=asked["station"]))
+                      dict(layout=asked["layout"],props=asked.get("props"),prop_revision=asked.get("prop_revision"),station=asked["station"],robot=asked.get("robot")))
             run = discovery.launch(asked["room"],asked["task"],seed=asked["seed"],controller="vision",point=point,answers=asked,**pinned)
         return web.json_response(run,status=202)
 

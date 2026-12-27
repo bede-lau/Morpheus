@@ -71,7 +71,7 @@ class Bench:
         self.tool,self.jaw = self.tool if tool is None else np.asarray(tool,float),self.jaw if jaw is None else jaw
         now = Setpoint(tuple(self.tool),0.,self.jaw)
         self.t += .05
-        at,_,grip = C.hand_pose((before,now))
+        at,_,grip = C.hand_pose((before,now),G1)
         rgb,depth = draw(at,grip,held=((-.011,0.,0.)+self.offset,self.block,self.color) if self.jaw and self.there else None,
                          others=[*self.others,*([(at+(-.011,0.,0.)+self.intruder[0],self.block,self.intruder[1])] if self.intruder else [])])
         side = np.argwhere((rgb==RED).all(axis=-1))
@@ -204,6 +204,57 @@ class MonitorTests(unittest.TestCase):
             stop = bench.monitor.follow(target,Detail(rgb,depth,CAMERA))
             self.assertEqual(stop and stop.code,code)
 
+    def test_an_object_of_the_same_color_but_another_shape_is_not_the_chosen_one(self):
+        for half,code in ((Bench.block,None),((.025,.022,.035),"identity_conflict"),((.070,.012,.025),"identity_conflict")):
+            bench = Bench()
+            at = (.6,.03,SUPPORT+half[2])
+            grid = np.stack(np.meshgrid(*[np.linspace(a-b,a+b,31) for a,b in zip(at,half)]),axis=-1).reshape(-1,3)
+            target = replace(bench.monitor.target,points=grid[np.isclose(grid[:,2],at[2]+half[2])])
+            stop = bench.monitor.follow(target,Detail(*draw((.3,-.2,.1),0.,others=[(at,half,RED)]),CAMERA))
+            self.assertEqual(stop and stop.code,code,half)
+
+    def test_the_fingers_do_not_close_on_another_object(self):
+        """Exchanged after the last look with the hand away: color or height gives it away between the open fingers."""
+        for half,color,code in ((Bench.block,RED,None),(Bench.block,GREEN,"identity_conflict"),((.025,.022,.040),RED,"identity_conflict")):
+            bench = Bench()
+            commands = (Setpoint(tuple(Bench.start),0.,0.,"descend"),)*2
+            rgb,depth = draw(Bench.start,0.,others=[*bench.others,((*Bench.start[:2],SUPPORT+half[2]),half,color)])
+            stop = bench.monitor.follow(bench.monitor.target,Detail(rgb,depth,CAMERA),commands,Setpoint(tuple(Bench.start),0.,.004,"grasp"))
+            self.assertEqual(stop and stop.code,code,(half,color))
+
+    def test_another_hand_brings_its_own_motion_and_outline(self):
+        now,before = Setpoint((.6,0.,.1),0.,.05),Setpoint((.6,0.,.0),0.,.05)
+        self.assertAlmostEqual(C.hand_pose((before,now),G1)[0][2],.03)
+        self.assertAlmostEqual(C.hand_pose((before,now),replace(G1,trail=0.))[0][2],.1)
+
+        class Everything(type(G1)):
+            def on_hand(self, points, tool, yaw, jaw, margin):
+                return np.ones(len(points),bool)
+
+        bench = Bench()
+        rgb,depth = draw(bench.start,.05,held=((-.011,0.,0.),bench.block,RED))
+        commands = (Setpoint(tuple(bench.start),0.,.05),)*2
+        for rig,shows in ((G1,True),(Everything(**vars(G1)),False)):
+            points,_ = C.in_hand(rgb,depth,CAMERA,commands,SUPPORT,rig)
+            self.assertEqual(len(points)>0,shows)
+
+    def test_a_part_of_the_hand_in_another_color_is_not_the_object(self):
+        """The SO-101 is yellow with black motors, which once made a lemon between its fingers look 10 cm too tall."""
+        def painted(tool, **scene):
+            rgb,depth = draw(tool,0.,**scene)
+            at = C.in_tool_frame(C.point_image(depth,CAMERA).reshape(-1,3),tool,0.).reshape(*depth.shape,3)
+            rgb[(at[...,0]<-.05)&(np.abs(at[...,1])<.012)&np.all(rgb==HAND,axis=2)] = (26,26,26)     # a motor in the palm
+            return rgb,depth
+
+        up = (.6,0.,.1)
+        rgb,depth = painted(up)
+        skin = C.hand_color(SimpleNamespace(rgb=rgb,depth=depth,calibration=CAMERA,commands=(Setpoint(up,0.,0.),)*2),G1,SUPPORT)
+        self.assertEqual(sorted(map(tuple,np.atleast_2d(skin))),[(26,26,26),HAND])
+        rgb,depth = painted(Bench.start,others=[(Bench.start,Bench.block,RED)])
+        points,colors = C.in_hand(rgb,depth,CAMERA,(Setpoint(tuple(Bench.start),0.,0.),)*2,SUPPORT,G1,skin)
+        self.assertGreater(len(points),60)
+        self.assertEqual({tuple(c) for c in colors},{RED})
+
 
 class Stubborn(GraspPolicy):
     """Notices nothing by itself: it carries on whatever the camera shows."""
@@ -268,6 +319,15 @@ class EpisodeTests(unittest.TestCase):
         for station in STATIONS:
             with self.subTest(station=station):
                 self.assert_ended(Watch(swap,"carry",6,station=station),{"carry_lost","carry_slipping","carry_unseen","identity_conflict","neighbour_moved"})
+
+    def test_a_swap_before_the_grasp_ends_the_request_before_the_fingers_close(self):
+        for station in STATIONS:
+            for phase,after in (("travel",3),("descend",6)):
+                with self.subTest(station=station,phase=phase):
+                    run = Watch(swap,phase,after,station=station)
+                    self.assertIn(run.result["stop"].code,{"identity_conflict","neighbour_moved","target_lost","target_ambiguous"})
+                    self.assertIsNone(run.result["carry"]["armed_t"])
+                    self.assertFalse(run.result["evidence"]["distractor_contact"])
 
     def test_a_dropped_object_leaves_the_neighbours_alone(self):
         for station in STATIONS:

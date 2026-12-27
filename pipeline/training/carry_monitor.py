@@ -13,9 +13,9 @@ from .policy_interface import Stop
 from .policy_perception import seen_past, visibility
 from .semantic_perception import point_image
 
-LAG = .7                # frames by which the hand trails its command
 SKIN = .007             # meters around the hand's solids that count as the hand
-SKIN_COLOR = .025       # further out, only pixels of the hand's own color do
+SKIN_COLOR = .025       # further out, only pixels of the hand's main color do
+PART = .03              # share of the visible hand that makes a color one of its own
 RAISED = .012           # height above the support that belongs to an object and not to the surface
 ARM = .02               # rise of the closed hand that starts a carry
 LEFT = .30              # share of the first in-hand picture; a loss leaves less than this
@@ -29,6 +29,10 @@ CLEARER = .12           # how much better a shifted shape must match before it c
 SHIFTS = np.arange(-20,21)*.003
 UNSEEN_FRAMES = 2       # frames without evidence before the carry ends
 ALIKE = .20             # overlap of two color palettes that can still be the same object
+TALLER = .005           # meters by which the height of the same object differs between two looks from the same camera
+TALLER_THERE = .010     # and between the open fingers, where a nudge can tip it a little
+ELSEWHERE = .35         # share of a surface that the other picture sees past when they do not show the same thing
+FITS = .60              # share of the outline that still fits after the best turn and shift
 PATCH = .02
 PATCH_GONE = .75
 LOST = {"carry_lost","carry_slipping","carry_unseen","identity_conflict","neighbour_moved"}
@@ -40,22 +44,12 @@ def in_tool_frame(points, tool, yaw):
     return np.stack((c*d[:,0]+s*d[:,1],-s*d[:,0]+c*d[:,1],d[:,2]),axis=1)
 
 
-def hand_pose(commands, lag=LAG):
+def hand_pose(commands, rig):
     """Tool position, wrist angle and jaw at the moment of the frame. The hand trails what it was told."""
+    lag = rig.trail
     now,before = commands[-1],commands[-2] if len(commands)>1 else commands[-1]
     blend = lambda a,b: (1-lag)*np.asarray(a,float)+lag*np.asarray(b,float)
     return blend(now.tool,before.tool),float(blend(now.yaw,before.yaw)),float(blend(now.jaw,before.jaw))
-
-
-def on_hand(points, jaw, rig, margin):
-    """Boolean per point in the tool frame: is it on the hand's own solids, with the fingers at ``jaw``?"""
-    hit = np.zeros(len(points),bool)
-    for i,(center,half) in enumerate(rig.boxes):
-        center = np.array(center,float)
-        if i:
-            center[1] -= math.copysign(jaw,center[1])
-        hit |= np.all(np.abs(points-center)<np.add(half,margin),axis=1)
-    return hit
 
 
 def from_tool_frame(points, tool, yaw):
@@ -66,7 +60,7 @@ def from_tool_frame(points, tool, yaw):
 def in_hand(rgb, depth, calibration, commands, support, rig, skin=None, others=None):
     """Visible points between and around the fingers that are neither hand nor surface: (tool-frame points, colors).
     ``others`` are points of the objects that stood around the target before it was touched. They do not count."""
-    tool,yaw,jaw = hand_pose(commands)
+    tool,yaw,jaw = hand_pose(commands,rig)
     image = point_image(depth,calibration)
     use = (depth>0)&(image[...,2]>support+RAISED)
     points,colors = in_tool_frame(image[use],tool,yaw),rgb[use].astype(int)
@@ -75,11 +69,11 @@ def in_hand(rgb, depth, calibration, commands, support, rig, skin=None, others=N
     behind = min(c[0]-h[0] for c,h in pads)-.045
     aside = max(abs(c[1])+h[1] for c,h in pads)
     near = (points[:,0]>behind)&(points[:,0]<ahead)&(np.abs(points[:,1])<aside)&(np.abs(points[:,2])<.14)
-    own = on_hand(points,jaw,rig,SKIN)
+    own = rig.on_hand(points,tool,yaw,jaw,SKIN)
     if skin is not None:
         # The object holds the fingers further apart than they were told, so their outline alone would cover part of it.
-        unlike = np.abs(colors-skin).max(axis=1)
-        own = own&(unlike<40)|on_hand(points,jaw,rig,SKIN_COLOR)&(unlike<14)
+        unlike = np.abs(colors[:,None]-skin[None]).max(axis=2)
+        own = own&(unlike<40).any(axis=1)|rig.on_hand(points,tool,yaw,jaw,SKIN_COLOR)&(unlike[:,0]<14)
     keep = near&~own
     points,colors = points[keep],colors[keep]
     if others is None or not len(others) or not len(points):
@@ -94,16 +88,21 @@ def in_hand(rgb, depth, calibration, commands, support, rig, skin=None, others=N
 
 
 def hand_color(seen, rig, support):
-    """The hand's own color, from a frame that shows it open and away from everything, else None."""
+    """The hand's own colors, the most common one first, from a frame that shows it open and away from everything, else None.
+    A hand can have several: motors that are not the color of the fingers must not count as something it holds."""
     if seen.commands[-1].tool[2]<support+.12:
         return None
-    tool,yaw,jaw = hand_pose(seen.commands)
+    tool,yaw,jaw = hand_pose(seen.commands,rig)
     points = in_tool_frame(point_image(seen.depth,seen.calibration)[seen.depth>0],tool,yaw)
-    colors = seen.rgb[seen.depth>0][on_hand(points,jaw,rig,SKIN)].astype(int)
+    colors = rest = seen.rgb[seen.depth>0][rig.on_hand(points,tool,yaw,jaw,SKIN)].astype(int)
     if len(colors)<40:
         return None
-    middle = np.median(colors,axis=0)
-    return middle if np.mean(np.abs(colors-middle).max(axis=1)<14)>.8 else None
+    found = []
+    while len(found)<4 and len(rest)>=max(FEW,PART*len(colors)):
+        found.append(np.median(rest,axis=0))
+        rest = rest[np.abs(rest-found[-1]).max(axis=1)>=40]
+    found = np.array(found)
+    return found if np.mean(np.abs(colors[:,None]-found[None]).max(axis=2).min(axis=1)<14)>.8 else None
 
 
 def palette(colors):
@@ -133,6 +132,28 @@ def colors_of(points, rgb, depth, calibration, margin=.012):
     ok = (u>=0)&(v>=0)&(u<depth.shape[1])&(v<depth.shape[0])
     ok[ok] = np.abs(depth[v[ok],u[ok]]-z[ok])<margin
     return rgb[v[ok],u[ok]]
+
+
+def outline_fit(before, after, turns=24, both=True):
+    """Share of one visible surface that lies on the other after the best turn on the table and the best shift.
+    ``both`` asks it in both directions, so a small object does not pass as part of a large one."""
+    before,after = _thin(np.asarray(before,float),250),_thin(np.asarray(after,float),250)
+    if turns>1:
+        before,after = (p-(*np.median(p[:,:2],axis=0),0.) for p in (before,after))
+    best = 0.
+    for turn in np.arange(turns)*2*math.pi/turns:
+        moved = from_tool_frame(before,(0.,0.,0.),turn)
+        for step in range(4):
+            apart = np.sum((moved[:,None]-after[None])**2,axis=2)
+            if step==3:
+                break
+            nearest,close = np.argmin(apart,axis=0),apart.min(axis=0)<.02**2
+            if close.sum()>10:
+                moved[:,:2] += (after[close]-moved[nearest[close]])[:,:2].mean(axis=0)
+        near = apart<.008**2
+        share = near.any(axis=0).mean()
+        best = max(best,float(min(share,near.any(axis=1).mean()) if both else share))
+    return best
 
 
 def _matches(points, shape):
@@ -221,19 +242,51 @@ class CarryMonitor:
         self.target = target
         self.support = target.support
         self.identity = palette(colors_of(target.points,detail.rgb,detail.depth,detail.calibration))
+        self.outline = target.points-(0.,0.,target.support)     # as it was chosen, however often it is found again
+        self.chosen = detail        # the hand can hide part of the object here, so the next look completes the outline
         self._patches(target.clutter)
 
-    def follow(self, target, detail):
-        """The policy found the target again. It must still look like what perception selected."""
-        if self.ended is not None or target is self.target:
+    def follow(self, target, detail, commands=None, action=None):
+        """Called after every full picture. An object that the policy found again, and the one between the open fingers
+        just before they close, must still have the color and the shape of what perception selected."""
+        if self.ended is not None or target is self.target and not self._closing(commands,action):
             return self.ended
-        share = alike(self.identity,palette(colors_of(target.points,detail.rgb,detail.depth,detail.calibration)))
-        if share<ALIKE:
+        limit = TALLER
+        if target is self.target:
+            points,colors = in_hand(detail.rgb,detail.depth,detail.calibration,commands,self.support,self.rig,self.skin,target.clutter)
+            if len(points)<60:          # the hand hides it. The carry checks look again as soon as it is lifted
+                return None
+            tool,yaw,_ = hand_pose(commands,self.rig)
+            points = from_tool_frame(points,tool,yaw)-(0.,0.,self.support)
+            now = target.points-(0.,0.,self.support)
+            share,taller = alike(self.identity,palette(colors)),max(0.,float(np.quantile(points[:,2],.97)-now[:,2].max()))
+            fit,limit = outline_fit(now,points,turns=1,both=False),TALLER_THERE
+        else:
+            points = target.points-(0.,0.,target.support)
+            share = alike(self.identity,palette(colors_of(target.points,detail.rgb,detail.depth,detail.calibration)))
+            taller = abs(float(np.quantile(points[:,2],.97)-np.quantile(self.outline[:,2],.97)))
+            fit = outline_fit(self.outline,points)
+            if self.chosen is not None:
+                if self._same_place(target,detail):
+                    taller,fit,self.outline = 0.,1.,points
+                self.chosen = None
+        if share<ALIKE or taller>limit or fit<FITS:
             return self._stop("identity_conflict","The object at the target's place does not look like the one that was chosen. "
-                              "Check what is there and ask again.",self.t,alike=share)
-        self.target,self.support = target,target.support
-        self._patches(target.clutter)
+                              "It may have tipped over or been exchanged. Check what is there, then ask again.",self.t,alike=share,taller_m=taller,fit=fit)
+        if target is not self.target:
+            self.target,self.support = target,target.support
+            self._patches(target.clutter)
         return None
+
+    def _closing(self, commands, action):
+        """Whether the open fingers are about to close on what stands between them."""
+        return (commands is not None and self.state=="free" and getattr(action,"jaw",0.)>0. and commands[-1].jaw<.001)
+
+    def _same_place(self, target, detail):
+        """Whether two pictures agree on the object wherever both could see. What the hand covered in one does not count."""
+        views = [visibility(points,view.depth,view.calibration,margin=.012)[:2]
+                 for points,view in ((target.points,self.chosen),(self.target.points,detail))]
+        return max(present for present,_ in views)>.3 and all(gone<=ELSEWHERE*(present+gone) for present,gone in views)
 
     def _patches(self, clutter):
         """The surroundings in 2 cm patches, so that one small neighbour is not averaged away."""
@@ -301,7 +354,7 @@ class CarryMonitor:
 
     def _past(self, seen):
         """Of the remembered object that nothing covers, the share that the camera now sees past."""
-        tool,yaw,_ = hand_pose(seen.commands)
+        tool,yaw,_ = hand_pose(seen.commands,self.rig)
         points = from_tool_frame(_thin(self.reference.points,600)+self.reference.offset,tool,yaw)
         present,gone,_ = visibility(points,seen.depth,seen.calibration,margin=.015)
         return gone/(present+gone) if present+gone>.05 else 0.

@@ -1,0 +1,64 @@
+{
+  "recorded": "2026-12-25, before any tuning for issue 30 and before any policy was run on the held-out scenes",
+  "training": {"objects": "procedural families in pipeline.training.train_grasp only", "scene_seeds": "61500000 to 61999999", "stations": ["kitchen"]},
+  "development": {
+    "families": ["box", "cylinder", "dome", "stack", "ring", "handle"],
+    "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"],
+    "scenes_per_family": 8, "scenes_per_object": 8,
+    "stations": ["kitchen", "workshop"], "first_seed": 61000000, "held_starts": [610001, 610002, 610003]
+  },
+  "check": {
+    "purpose": "Fresh scenes of the development kinds. The policy was tuned on the scenes in 'development', so those cannot decide.",
+    "compare": "Commit 85ab628 with its own weights against the final weights with the code that trained them, one run each",
+    "go_to_held_out_if": ["Three of three is at least the old policy's", "Lifts are at least the old policy's",
+      "The share of episodes that disturb a neighbour is at most 0.5 percentage points above the old policy's",
+      "No object loses 3 or more of its 8 scenes, in lifts or in three of three"],
+    "otherwise": "Report the tie or loss. The held-out scenes stay unused.",
+    "families": ["box", "cylinder", "dome", "stack", "ring", "handle"],
+    "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"],
+    "scenes_per_family": 8, "scenes_per_object": 8,
+    "stations": ["kitchen", "workshop"], "first_seed": 61200000, "held_starts": [612001, 612002, 612003]
+  },
+  "held_out": {
+    "families": ["ell", "mushroom", "dumbbell", "arch", "star", "pyramid", "cone", "tray"],
+    "catalogue": ["bottle", "truck", "tape roll", "helmet", "toy car", "lantern", "stereo", "chair"],
+    "scenes_per_family": 12, "scenes_per_object": 12,
+    "stations": ["kitchen", "workshop", "gallery"], "first_seed": 96000000, "held_starts": [960001, 960002, 960003]
+  },
+  "adoption": {
+    "recorded": "2026-12-27, before any run on these seeds and before the two policies were joined with the carry monitor",
+    "question": "Should the retrained grasp policy replace the first one?",
+    "old": "Issue 33's second frozen commit as it is, with the first weights (f8991a70af16092d)",
+    "new": "The same commit merged with issue 30, with the retrained weights (2daabd9de8b01a18). Both use the simulator settings of dc75770",
+    "moves": {
+      "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"], "families": [],
+      "scenes_per_family": 0, "scenes_per_object": 56,
+      "stations": ["kitchen", "workshop"], "first_seed": 96010000, "held_starts": [], "place": true
+    },
+    "lifts": {
+      "families": ["box", "cylinder", "dome", "stack", "ring", "handle"],
+      "catalogue": ["fish", "apple", "water bottle", "avocado", "lemon", "cup", "sponge"],
+      "scenes_per_family": 12, "scenes_per_object": 12,
+      "stations": ["kitchen", "workshop"], "first_seed": 96001000, "held_starts": [960011, 960012, 960013]
+    },
+    "lifts_also": "Every scene of 'held_out'. Both sets are judged together: 156 + 192 = 348 lifts",
+    "adopt_only_if_all": {
+      "moves": "Completed moves of 392 rise by at least 20 net (5 points), with an exact two-sided McNemar p below .05",
+      "lifts": "The one-sided 95% lower bound of the paired difference in first-try lifts is above -5 points",
+      "neighbours": "Scenes of all 740 in which any episode touches a neighbour or moves one 15 mm are no more than with the old policy",
+      "lost_carries": "First requests of all 740 that end in carry_lost, carry_unseen or carry_slipping are no more than with the old policy"
+    },
+    "otherwise": "Keep the old policy and report what failed. No second run, no change of margin.",
+    "size": ["392 moves: on 58 development moves the new policy gained 26% and lost 7%. If only 12% are gained and 5% lost, this many pass 83% of the time; at 10% and 4%, 69%.",
+      "348 lifts: on development the policies differed on 5% of lifts. If neither is better and they differ on 8%, this many pass 95% of the time; at 16%, 76%. A policy that is really 5 points worse passes 1 time in 20.",
+      "The two safety counts have no margin. If both policies were equally safe and accidents were not rare, the new one could still miss by chance. That error is on the safe side."],
+    "reported_not_deciding": ["Three of three", "Refusals", "Per object, family and station", "New shapes apart from known kinds", "Every scene that got worse"],
+    "earlier_rule": "The rule in 'check' was missed under the old simulator settings (96 lifts against 97). That result stands."
+  },
+  "gallery": {"counter": 0.695, "friction": 0.75, "rgba": ".62 .58 .52 1", "camera": [0.085, 0.48, 45.0]},
+  "notes": ["The gallery station appears in no training or development scene.",
+            "The held-out procedural families appear in no training or development scene.",
+            "The catalogue props were in the earlier held-out set, whose results were published. Their scenes here are new, but the objects are not. They are reported apart."],
+  "primary": "Paired lifts that also pass three of three unseen starts, all requests in the denominator, exact McNemar",
+  "secondary": ["Single verified lifts", "Contact with or motion of a neighbour in any episode", "Refusals", "Slips", "Results per family and per station"]
+}

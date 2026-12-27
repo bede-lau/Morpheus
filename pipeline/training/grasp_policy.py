@@ -21,7 +21,6 @@ MIN_SCORE = .08
 GONE = .22              # share of the remembered surface the camera now sees past
 OWN_MARGIN = .04        # tracking error allowed when recognizing the robot's own hand
 COVERED_FRAMES = 60
-RISE = .125
 CHECK_RISE = .075
 MASK = .020
 HOLD_FRAMES = 16
@@ -87,11 +86,10 @@ class GraspPolicy:
 
     def _replan(self):
         rows = grasp_model.candidates(self.target,self.rig)
-        for safe in (grasp_model.clear,grasp_model.squeezes_clear):
-            rows = rows[safe(rows,self.target,self.rig,margin=UNSEEN)] if len(rows) else rows
+        rows = rows[grasp_model.clear(rows,self.target,self.rig,margin=UNSEEN)] if len(rows) else rows
         if not len(rows):
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
-        scores = self.model.score(self.target,rows)
+        scores = grasp_model.steady(rows,self.model.score(self.target,rows),self.rig)
         room = .05*grasp_model.clear(rows,self.target,self.rig,margin=.030)
         # The far side is unseen. A grip above the middle slides off anything that narrows toward the top.
         top = np.quantile(self.target.points[:,2],.97)
@@ -111,10 +109,16 @@ class GraspPolicy:
                 ranked = np.where(keep,ranked,-1.) if keep.any() else ranked
                 break
             radius /= 2
-        best = int(np.argmax(ranked))
-        if scores[best]<MIN_SCORE:
-            return Stop("No grasp on the visible surface is likely to hold.","no_grasp")
+        # Checking the target's own path while it is squeezed is slow, so only the grasps that would be chosen are checked.
+        for best in np.argsort(-ranked):
+            if scores[best]<MIN_SCORE:
+                return Stop("No grasp on the visible surface is likely to hold.","no_grasp")
+            if grasp_model.squeezes_clear(rows[best:best+1],self.target,self.rig,margin=UNSEEN)[0]:
+                break
+        else:
+            return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
         self.plan = rows[best]
+        self.plan[3] = self.rig.wind(self.plan)
         self.score = float(scores[best])
         tops = [self.target.points[:,2].max()]+([self.clutter[:,2].max()] if len(self.clutter) else [])
         self.travel = float(min(self.rig.high[2],max(max(tops)+.045,self.plan[2]+.10)))
@@ -124,12 +128,15 @@ class GraspPolicy:
 
     def _touches_palm(self, rows):
         """Whether the visible object would rest against the palm. A hold must come from the fingers alone."""
-        center,half = self.rig.boxes[0]
-        edge = center[0]+half[0]+.006
         points = self.target.points[::max(1,len(self.target.points)//600)]
         result = np.zeros(len(rows))
         for i,row in enumerate(rows):
+            center,half = self.rig.hand(row[:3],row[3])[0]
             p = grasp_model.frame(points,row)
+            if math.isfinite(self.rig.depth):       # the palm is above the object, not behind it
+                result[i] = np.any(np.all(np.abs(p[:,:2]-center[:2])<half[:2],axis=1)&(p[:,2]>center[2]-half[2]-.006))
+                continue
+            edge = center[0]+half[0]+.006
             result[i] = np.any((p[:,0]<edge)&(p[:,0]>center[0]-half[0])&(np.abs(p[:,1])<half[1])&(p[:,2]>-half[2]-.004))
         return result
 
@@ -258,10 +265,10 @@ class GraspPolicy:
         self._enter("withdraw")
 
     def _withdraw(self, seen, now):
-        x,y = self.rig.low[0],now.tool[1]
+        x,y = self.rig.aside(now.tool)
         if not self._there(now,x,y,self.clear_height):
             up = now.tool[2]<self.clear_height-.004
-            return self._to(now.tool[0] if up else x,y,self.clear_height,now.yaw,0.,"travel")
+            return self._to(*(now.tool[:2] if up else (x,y)),self.clear_height,now.yaw,0.,"travel")
         if self.purpose!="first":
             return self._look(self.purpose)
         # Nothing has been touched yet. Wait for whatever covers or moves the target.
@@ -336,7 +343,7 @@ class GraspPolicy:
         """Middle and top of what shows between the fingers, in the tool frame, and the tool's height. None when too little shows."""
         view = seen.detail
         points,_ = in_hand(view.rgb,view.depth,view.calibration,seen.commands,self.target.support,self.rig,self.skin,self.target.clutter)
-        return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)),float(hand_pose(seen.commands)[0][2]))
+        return None if len(points)<HELD_PIXELS else (np.median(points,axis=0),float(np.quantile(points[:,2],.95)),float(hand_pose(seen.commands,self.rig)[0][2]))
 
     def _after_open_hand(self, seen, now):
         """A finger can knock the object on the way down. Closing on it then sweeps it into whatever stands beside it."""
@@ -426,8 +433,8 @@ class GraspPolicy:
 
     def _raise_held(self, seen, now):
         x,y,z,yaw = self.plan
-        if now.tool[2]<z+RISE-.003:
-            return self._gentle(now,x,y,z+RISE,yaw,"lift")
+        if now.tool[2]<z+self.rig.rise-.003:
+            return self._gentle(now,x,y,z+self.rig.rise,yaw,"lift")
         self._enter("hold")
         return self._hold(seen,now)
 
@@ -515,7 +522,7 @@ class GraspPolicy:
                 if np.mean([(base[0]+i,base[1]+j) in seen for i,j in offsets])<.85:
                     continue
                 tool = np.array((*(self.plan[:2]+move),self.plan[2],self.plan[3]))
-                if np.any(tool[:3]<self.rig.low) or np.any(tool[:3]>self.rig.high):
+                if not self.rig.reaches(tool[None])[0]:
                     continue
                 if not grasp_model.clear(tool[None],self.target,self.rig,margin=BACK)[0]:
                     continue
@@ -546,7 +553,7 @@ class GraspPolicy:
         x,y,_,yaw = self.goal_spot
         # The object hangs below the hand and can sag, so it needs the room above whatever it passes.
         hang = self.plan[2]-self.target.support
-        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+RISE,self._highest_on_the_way()+hang+.045)))
+        height = float(min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise,self._highest_on_the_way()+hang+.045)))
         if now.tool[2]<height-.003 and np.linalg.norm(np.subtract(now.tool[:2],(x,y)))>.01:
             return self._gentle(now,now.tool[0],now.tool[1],height,yaw,"carry")
         if not self._there(now,x,y,height):
@@ -620,7 +627,7 @@ class GraspPolicy:
     def _step_aside(self, seen, now):
         """The hand can hide what it just put down. Go back the way it came, open, then look once more."""
         x,y,_,yaw = self.plan
-        height = max(self.travel+.02,self.plan[2]+RISE)
+        height = min(self.rig.high[2],max(self.travel+.02,self.plan[2]+self.rig.rise))
         if not self._there(now,x,y,height):
             goal = (x,y,height) if now.tool[2]>=height-.003 else (now.tool[0],now.tool[1],height)
             delta = np.subtract(goal,now.tool)

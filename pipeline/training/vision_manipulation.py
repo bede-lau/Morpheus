@@ -13,17 +13,14 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from . import carry_monitor, grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, semantic_scene
+from . import carry_monitor, grasp_model, robots, semantic_lift, semantic_model, semantic_owl, semantic_ranking, semantic_scene
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import ATTEMPTS, DIRECTIONS, VERSION, GraspPolicy
 from .kitchen_manipulation import _library, _seed, lift_replay_span
-from .kitchen_manipulation_physics import HEIGHT, HOLD, PAD_FORCE, STATIONS, ManipulationBench
-from .policy_rig import G1
+from .kitchen_manipulation_physics import HEIGHT, HOLD, PAD_FORCE, STATIONS
 from .policy_runner import run_episode
 from .semantic_perception import LABEL, SelectionError, SemanticTracker
 from .semantic_request import UNSUPPORTED, UnsupportedRequest, claims_functional_state
-from .vision_camera import HeadCamera, mount
-from .vision_perception import WORK_VOLUMES
 from .vision_policy import Blind
 from .vision_verifier import CameraRun, manipulation_verdict, verify_lift_identity
 
@@ -64,8 +61,8 @@ def goals(query, place):
     return result
 
 
-def provenance(model):
-    return dict(schema=SCHEMA,mode="vision-policy",policy=VERSION,grasp_model=model.digest,rig=G1.name,
+def provenance(model, rig=None):
+    return dict(schema=SCHEMA,mode="vision-policy",policy=VERSION,grasp_model=model.digest,rig=(rig or robots.get().rig).name,
                 recognition=semantic_model.MODEL,revision=semantic_model.REVISION,
                 confirmer=semantic_owl.MODEL,confirmer_revision=semantic_owl.REVISION,
                 selector=semantic_ranking.digest())
@@ -176,9 +173,9 @@ def _kitchen_scene(seed, pose_seed, categories, layout, options, station):
 
 def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, prop_revision=None, skill=None,
         frame_hook=None, check=None, record=True, control_counter=None, disturb=None, station="kitchen",
-        tracker_factory=SemanticTracker, progress=None, room=None, point=None, examples=None):
+        tracker_factory=SemanticTracker, progress=None, room=None, point=None, examples=None, robot="g1", weights=None):
     """One request, one episode. ``point`` is a person's answer to an ``unsure`` refusal, in pixels of its picture.
-    ``examples`` are pictures of the object that a person has shown (``recognition.example``). ``disturb`` and ``tracker_factory`` exist for evaluation.
+    ``examples`` are pictures of the object that a person has shown (``recognition.example``). ``disturb``, ``tracker_factory`` and ``weights`` exist for evaluation.
 
     ``room`` is a measured room (``room_manipulation.Place``). Its objects start as measured, or shifted a little by ``pose_seed``."""
     parsed = parse(task)
@@ -187,11 +184,14 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     query,place = parsed
     if room is None and station not in STATIONS:
         raise ValueError("Unknown work station.")
+    body = robots.get(robot)
+    if room is not None and robot!="g1":
+        raise ValueError("In your own room only the Unitree G1 can do this.")
     counter = control_counter if control_counter is not None else semantic_lift.ControlCounter()
     before = counter.steps
     if room is not None:
         station = layout = "room"
-    base = dict(task=task,seed=seed,layout=layout,categories=categories,station=station,goals=goals(query,place),trials=0,frames=[],
+    base = dict(task=task,seed=seed,layout=layout,categories=categories,station=station,robot=robot,goals=goals(query,place),trials=0,frames=[],
                 success=False,score=-99.,evidence=None,mode="frozen" if skill is not None else "policy",
                 attempts=[],recoveries=[])
     if room is not None:
@@ -202,8 +202,8 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
                     recognition=dict(status=code,query=query),perception=dict(blind=False,blind_reason=None),
                     reason="Static camera views cannot verify the requested functional state.")
     poll(check)
-    grasps = grasp_model.load()
-    provenance_now = provenance(grasps)
+    grasps = grasp_model.load(weights,rig=body.rig)
+    provenance_now = provenance(grasps,body.rig)
     reference,prior,verified_reference = None,None,False
     if skill is not None:
         examples = examples or skill.get("shown")
@@ -221,28 +221,25 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
             variation,objects,revisions = _kitchen_scene(seed,pose_seed,categories,layout,options,station)
     except OSError as exc:
         raise semantic_model.ModelUnavailable(str(exc)) from exc
-    bench = ManipulationBench(semantic_lift.goals(query),variation,wrist_yaw=True)
-    if room is not None:
-        pose,backdrop,sensor = room.camera_pose,False,room.sensor(bench)
-    else:
-        info = STATIONS[station]
-        pose,backdrop = None if info.camera is None else mount(*info.camera),info.kitchen
-        sensor = HeadCamera(bench.model,kitchen=backdrop,manipulating=True,visuals=bench.visuals,scale=4,pose=pose)
+    bench = body.bench(variation)
     supports = partial(semantic_lift._supports_description,model=model,confirmer=confirmer)
     tracker = partial(tracker_factory,query=query,score=model.score,cache={},confirm=confirmer.score,embed=model.embed,
                       primary_evidence=getattr(model,"evidence",None),reference=reference,
                       verified_reference=verified_reference,supports_clause=supports,
                       **{k:v for k,v in (("point",point),("examples",examples)) if v is not None})
-    camera = CameraRun(bench.model,(LABEL,),"reuse" if skill is not None else "policy",frame_hook,scene="manipulation",
-                       publish=record,tracker=tracker,visuals=bench.visuals,recognition_sensor=sensor,
-                       pose=pose,backdrop=backdrop,room=room)
+    phase = "reuse" if skill is not None else "policy"
+    if room is not None:
+        camera = CameraRun(bench.model,(LABEL,),phase,frame_hook,scene="manipulation",publish=record,tracker=tracker,visuals=bench.visuals,
+                           recognition_sensor=room.sensor(bench),pose=room.camera_pose,backdrop=False,room=room)
+    else:
+        camera = robots.cameras(body,bench,STATIONS[station],tracker=tracker,hook=frame_hook,publish=record,phase=phase)
     policy = GraspPolicy(grasps,place=place,prior=prior)
     on_phase = None if progress is None else lambda phase,attempt:progress(
         dict(stage="policy",phase=phase,trial=attempt,budget=ATTEMPTS,best=None,segments=None))
     reason = rejection = None
     watch = FixtureWatch(disturb) if room is not None else None
     try:
-        result = run_episode(bench,policy,camera,G1,record=record,check=check,on_control_step=counter.issued,
+        result = run_episode(bench,policy,camera,body.rig,record=record,check=check,on_control_step=counter.issued,
                              disturb=watch or disturb,on_phase=on_phase)
     except SelectionError as exc:
         reason,rejection = str(exc),exc.evidence
@@ -360,21 +357,25 @@ def revalidate(skill, *, starts=3, check=None, control_counter=None, first=907, 
     return dict(passed=passed,total=len(cases),as_is=passed,replanned=0,unsafe=unsafe,cases=cases)
 
 
-def _key(task):
+def _key(task, robot="g1"):
     parsed = parse(task)
-    return None if parsed is None else json.dumps(parsed,separators=(",",":"))
+    if parsed is None:
+        return None
+    # A skill belongs to one robot. The G1's keep the key they had before there were others.
+    return json.dumps(parsed if robot=="g1" else (*parsed,robot),separators=(",",":"))
 
 
 SAVED = ("task","seed","layout","categories","station","provenance","grasp_memory","visual_reference")
 
 
-def load_skill(path, task):
+def load_skill(path, task, robot="g1"):
     """A saved skill for this request that the installed policy can still run, else None."""
-    entry = _library(Path(path)).get(_key(task))
+    entry = _library(Path(path)).get(_key(task,robot))
     if entry is None:
         return None
     try:
-        _check_skill(entry,task,parse(task)[0],provenance(grasp_model.load()))
+        rig = robots.get(robot).rig
+        _check_skill(entry,task,parse(task)[0],provenance(grasp_model.load(rig=rig),rig))
     except (ValueError,TypeError):
         return None
     return entry
@@ -384,19 +385,20 @@ def save_skill(path, skill, held, *, check=None, control_counter=None, room=None
     """Save only a verified lift or carry that passed every held start and passes once more from its saved form."""
     if not skill.get("success") or held["total"]<3 or held["passed"]!=held["total"]:
         raise ValueError("Only skills that pass every held start can be saved.")
-    entry = {k:skill[k] for k in SAVED}
+    robot = skill.get("robot","g1")     # results from before there was a choice are the G1's
+    entry = dict({k:skill[k] for k in SAVED},robot=robot)
     for key in ("visual_reference_evidence","prop_revisions","shown"):
         if key in skill:
             entry[key] = skill[key]
     entry = json.loads(json.dumps(entry,allow_nan=False))
     replay = run(entry["task"],seed=entry["seed"],layout=entry["layout"],categories=entry["categories"],station=entry["station"],
-                 prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter,
+                 robot=robot,prop_revision=entry.get("prop_revisions"),skill=entry,record=True,check=check,control_counter=control_counter,
                  **(dict(room=room) if room is not None else {}))
     if not replay["success"]:
         raise ReplayFailed(_case(replay,None))
     path = Path(path)
     entries = _library(path)
-    key = _key(skill["task"])
+    key = _key(skill["task"],robot)
     entries.pop(key,None)
     entries[key] = entry
     while len(entries)>64:
