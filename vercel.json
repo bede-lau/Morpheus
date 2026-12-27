@@ -6,7 +6,7 @@
   "regions": ["iad1"],
   "functions": {
     "api/morpheus.py": {
-      "maxDuration": 60,
+      "maxDuration": 150,
       "includeFiles": "{pipeline/**,output/kitchen/**,output/simready/**,rollouts/kitchen/**,licenses/**}",
       "excludeFiles": "{node_modules/**,src/**,public/**,dist/**,docs/**,scripts/**,tests/**,sites/**,output/discovery/**,output/visitors/**,output/simready/prepared/*/visual.obj,**/*.pyi,**/tests/**,**/__pycache__/**}"
     }
