@@ -85,6 +85,7 @@ class RigContract:
         policy.rig,policy.plan,policy.goal_spot = self.robot.rig,plan,spot
         policy.target = Target(np.array((plan[:3],plan[:3])),support,tuple(plan[:3]),np.empty((0,3)),np.empty((0,3)))
         policy.clutter,policy.travel,policy.wait = policy.target.clutter,self.robot.rig.high[2]-.02,0
+        policy.shift,policy.creeping = None,False
         return policy
 
     def test_a_carry_and_the_way_back_reach_their_end(self):

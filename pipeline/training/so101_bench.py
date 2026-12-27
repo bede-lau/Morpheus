@@ -198,6 +198,7 @@ class So101Bench:
         self.q = np.array([int(m.joint(n).qposadr[0]) for n in JOINTS])
         self.ctrl = np.array([m.actuator(n).id for n in JOINTS])
         self.hand = m.body(FINGERS[0]).id
+        self.materials = {}         # measured friction, which only measured rooms have
         self.selected = None
         self.base = m.body("base").id
         robot = {i for i in range(m.nbody) if m.body_rootid[i]==self.base}

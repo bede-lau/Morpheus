@@ -93,7 +93,7 @@ class Geometry(unittest.TestCase):
             self.assertTrue(rig.reaches(plan[None])[0])
             block = np.stack(np.meshgrid(plan[0]+side,plan[1]+side,np.linspace(-.09,-.05,5)),axis=-1).reshape(-1,3)
             policy = GraspPolicy(None,place=place)
-            policy.rig,policy.plan,policy.clutter = rig,plan,np.empty((0,3))
+            policy.rig,policy.plan,policy.clutter,policy.creeping = rig,plan,np.empty((0,3)),False
             policy.target = Target(block,-R.MOUNT,tuple(plan[:3]),policy.clutter,counter)
             spot = policy._spot(counter)
             self.assertIsNotNone(spot,plan)
@@ -118,7 +118,7 @@ class Geometry(unittest.TestCase):
         plan = np.array((.21,.223,-.03,1.571))          # the bottle of development scene 62700011
         block = np.stack(np.meshgrid(plan[0]+side,plan[1]+side,np.linspace(-.09,-.01,7)),axis=-1).reshape(-1,3)
         policy = GraspPolicy(None,place="back")
-        policy.rig,policy.plan,policy.clutter = R.SO101,plan,np.empty((0,3))
+        policy.rig,policy.plan,policy.clutter,policy.creeping = R.SO101,plan,np.empty((0,3)),False
         policy.target = Target(block,-R.MOUNT,tuple(plan[:3]),policy.clutter,counter)
         self.assertIsNotNone(policy._spot(counter))
         self.assertGreater(policy.landing[0]-.02,low)
