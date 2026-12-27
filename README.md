@@ -1,5 +1,7 @@
 <p align="center"><img src="src/assets/morpheus-gradient-logo-transparent.png" width="480" alt="Morpheus — gradient ribbon logo" /></p>
 
+**Working on G1 camera skills?** Start with the [developer handoff](docs/DEVELOPER_HANDOFF.md).
+
 <p align="center">
   🏆 <b>1st Place @ OpenAI DevDay Exchange Community Hackathon, London</b><br/>
   <sub>1 November 2026 · Built in one day · An event with 1,000+ applicants</sub>
@@ -26,6 +28,10 @@
 </p>
 
 ---
+
+## Train a robot
+
+[Open the local training guide](docs/TRAINING.md) for natural-language tasks, live MuJoCo 4.1 verification and intervention tests with G1, Go2 and Stretch.
 
 ## ▍The problem
 
@@ -211,6 +217,8 @@ Every frame of every committed rollout is tested to stay inside the room interio
 
 ## ▍Run it
 
+For the standalone [3D robot library](docs/ROBOT_LIBRARY.md), run `npm ci` and `npm run dev`, then open **Robot library**. Browse 94 models and variants, adjust joints, or play the recorded SO-101 arm motion. Stretch 3, Go2 and G1 have kitchen task profiles.
+
 Requirements: Node 24, Python 3.12, a WebGL2 browser (Chrome).
 
 ```sh
@@ -231,6 +239,7 @@ pipeline/.venv/bin/python -m pipeline.object_server     # :8001  SimReady object
 | --- | --- |
 | `/` | The demo: blank canvas → bloom → morph to sim → robots |
 | `/?view=workspace` | Task runner, robot POV, verdicts, compare, fly camera |
+| `/?view=vision` | [First-person kitchen tracking](docs/KITCHEN_VISION.md) with G1 or Go2. Requires the local camera worker. |
 | `/?view=objects` | Manual select → identify with Decisions → replace |
 | `/?view=builder` | Collider editing, scale calibration, MuJoCo validate/export |
 

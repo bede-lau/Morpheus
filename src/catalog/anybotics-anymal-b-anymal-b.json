@@ -1,0 +1,336 @@
+{
+ "robot": "anybotics-anymal-b-anymal-b",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "anymal_b.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.0007025158159956954,
+ "bounds": {
+  "min": [
+   -0.284,
+   -0.4715,
+   0.0
+  ],
+  "max": [
+   0.284,
+   0.4715,
+   0.8603
+  ]
+ },
+ "faces": 65265,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.5793
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "LF_HAA",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "LF_HIP",
+   "position": [
+    0.116,
+    -0.277,
+    0.5793
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "LF_HFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "LF_THIGH",
+   "position": [
+    0.157,
+    -0.3405,
+    0.5793
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "LF_KFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "LF_SHANK",
+   "position": [
+    0.266,
+    -0.3405,
+    0.3293
+   ]
+  },
+  "link_5": {
+   "parent": "link_1",
+   "joint": {
+    "name": "RF_HAA",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "RF_HIP",
+   "position": [
+    -0.116,
+    -0.277,
+    0.5793
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "RF_HFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "RF_THIGH",
+   "position": [
+    -0.157,
+    -0.3405,
+    0.5793
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "RF_KFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "RF_SHANK",
+   "position": [
+    -0.266,
+    -0.3405,
+    0.3293
+   ]
+  },
+  "link_8": {
+   "parent": "link_1",
+   "joint": {
+    "name": "LH_HAA",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "LH_HIP",
+   "position": [
+    0.116,
+    0.277,
+    0.5793
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "LH_HFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "LH_THIGH",
+   "position": [
+    0.157,
+    0.3405,
+    0.5793
+   ]
+  },
+  "link_10": {
+   "parent": "link_9",
+   "joint": {
+    "name": "LH_KFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "LH_SHANK",
+   "position": [
+    0.266,
+    0.3405,
+    0.3293
+   ]
+  },
+  "link_11": {
+   "parent": "link_1",
+   "joint": {
+    "name": "RH_HAA",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "RH_HIP",
+   "position": [
+    -0.116,
+    0.277,
+    0.5793
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "RH_HFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "RH_THIGH",
+   "position": [
+    -0.157,
+    0.3405,
+    0.5793
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "RH_KFE",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "RH_SHANK",
+   "position": [
+    -0.266,
+    0.3405,
+    0.3293
+   ]
+  }
+ },
+ "actuators": 12,
+ "joints": 13
+}

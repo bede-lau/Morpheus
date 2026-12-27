@@ -1,0 +1,548 @@
+"""One background discovery worker and persisted, read-only run snapshots."""
+
+import asyncio
+from base64 import b64encode
+from dataclasses import asdict
+import json
+import re
+import secrets
+from tempfile import NamedTemporaryFile
+import threading
+import time
+from zipfile import BadZipFile, ZipFile
+
+from . import discovery, kitchen_manipulation as manipulation
+from . import local_props, semantic_lift, semantic_scene
+from .semantic_assets import asset as semantic_asset
+from .semantic_model import ModelUnavailable
+from .discovery_requests import EXAMPLES, parse_request
+from .discovery_rooms import get_room
+from .vision_camera import calibration, merge_backdrops
+from .vision_perception import MAX_COAST
+from .vision_verifier import MAX_BYTES, MAX_FRAMES
+
+
+def _read_lift_evidence(record):
+    evidence = record.get("evidence") or {}
+    if record.get("failure_code")!="unverified_target" and not evidence.get("association_unverified"):
+        return record
+    evidence = semantic_lift.reported_evidence(dict(evidence,association_unverified=True))
+    hold = dict.fromkeys(key for key in ("lift_hold","lift_hold_s") if key in record)
+    return dict(record,evidence=evidence,**hold)
+
+
+def _read_snapshot(run, *, archived=True):
+    snapshot = _read_lift_evidence(run)
+    if (archived and run.get("room")=="kitchen" and not run.get("camera_backdrop")
+            and not (run.get("observation") or {}).get("backdrop")):
+        snapshot = dict(snapshot,camera_backdrop=dict(
+            status="legacy_unrecorded",registered_kitchen=False,fallback=False,sample_free=False,
+            reason="Legacy run saved before camera backdrop provenance was recorded."))
+    held = snapshot.get("revalidation")
+    if held and isinstance(held.get("cases"),list):
+        cases = [_read_lift_evidence(case) for case in held["cases"]]
+        if any(case is not original for case,original in zip(cases,held["cases"])):
+            snapshot = dict(snapshot,revalidation=dict(held,cases=cases))
+    return snapshot
+
+
+class DiscoveryJobs:
+    def __init__(self, storage):
+        self.storage = storage
+        self.task = None
+        self.cancel = threading.Event()
+        self.current = None
+        self.current_images = {}
+        self.lock = threading.Lock()
+        self.condition = threading.Condition(self.lock)
+        self.paused_at = None
+        self.paused_for = 0.
+
+    @property
+    def active(self):
+        return self.task is not None and not self.task.done()
+
+    def _archive(self, run, images):
+        self.storage.mkdir(parents=True,exist_ok=True)
+        if images:
+            with NamedTemporaryFile(dir=self.storage,delete=False) as out:
+                temp = self.storage / out.name
+                try:
+                    with ZipFile(out,"w") as archive:
+                        for k,pair in images.items():
+                            for channel,body in pair.items():
+                                archive.writestr(f"{k}/{channel}",body)
+                    out.flush()
+                    if temp.stat().st_size>MAX_BYTES:
+                        raise OSError("Camera archive too large")
+                    temp.replace(self.storage / (run["id"]+".camera.zip"))
+                finally:
+                    temp.unlink(missing_ok=True)
+        with NamedTemporaryFile("w",dir=self.storage,delete=False) as out:
+            temp = self.storage / out.name
+            try:
+                json.dump(run,out,allow_nan=False)
+                out.flush()
+                temp.replace(self.storage / (run["id"]+".json"))
+            finally:
+                temp.unlink(missing_ok=True)
+
+    def read(self, ident):
+        if not re.fullmatch(r"[0-9a-f]{24}",ident):
+            return None
+        with self.lock:
+            if self.current and ident==self.current["id"]:
+                return _read_snapshot(self.current.copy(),archived=False)
+        path = self.storage / (ident+".json")
+        if path.is_file() and path.stat().st_size <= 4_000_000:
+            old = json.loads(path.read_text())
+            old.setdefault("kind","push")
+            return _read_snapshot(old)
+        return None
+
+    def read_camera(self, ident, k, channel):
+        if (not re.fullmatch(r"[0-9a-f]{24}",ident) or not 0<=k<MAX_FRAMES
+                or channel not in ("rgb","depth")):
+            return None
+        with self.lock:
+            if self.current and ident==self.current["id"]:
+                return self.current_images.get(k,{}).get(channel)
+        path = self.storage / (ident+".camera.zip")
+        try:
+            if path.stat().st_size>MAX_BYTES:
+                return None
+            with ZipFile(path) as archive:
+                entry = archive.getinfo(f"{k}/{channel}")
+                return archive.read(entry) if entry.file_size<=160*120*3+1024 else None
+        except (OSError,KeyError,BadZipFile):
+            return None
+
+    def stop(self, ident):
+        with self.condition:
+            if (self.current and ident==self.current["id"] and self.current["status"]=="refine"
+                    and self.current["progress"]["stage"]!="finalizing"):
+                self.cancel.set()
+                self.condition.notify_all()
+                return True
+        return False
+
+    def pause(self, ident, paused):
+        with self.condition:
+            if (not self.current or ident!=self.current["id"] or self.current["status"]!="refine"
+                    or self.current["progress"]["stage"]=="finalizing" or self.cancel.is_set()):
+                return False
+            if paused and self.paused_at is None:
+                self.paused_at = time.monotonic()
+            elif not paused and self.paused_at is not None:
+                self.paused_for += time.monotonic()-self.paused_at
+                self.paused_at = None
+                self.condition.notify_all()
+            self.current["paused"] = paused
+            return True
+
+    def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None):
+        scene = get_room(room)
+        seed = manipulation._seed(seed)
+        query = semantic_lift.parse(text)
+        if props is not None:
+            if scene.name!="kitchen" or not query:
+                raise ValueError("Custom props require a language-selected kitchen lift.")
+            props = semantic_scene.validate_categories(props)
+        semantic_scene.validate_revision(props,prop_revision)
+        if layout is not None and (not query or layout not in semantic_lift.LAYOUTS):
+            raise ValueError("Layout must be a supported language-lift layout.")
+        spec = None if query else manipulation.parse_task(text)
+        if query:
+            if scene.name!="kitchen" or variation is not None:
+                raise ValueError("Language-selected lifts require a seeded kitchen scene without variation overrides.")
+            goals = semantic_lift.goals(query)
+        elif spec is not None:
+            if scene.name!="kitchen":
+                raise ValueError("Cupboard and lift tasks are supported only in the kitchen.")
+            goals, object_seed = spec
+            variation = manipulation.scene_variation(goals,seed,object_seed,variation)
+        else:
+            if variation is not None:
+                raise ValueError("Variation is supported only for kitchen manipulation.")
+            goals = parse_request(room,text)
+        if self.active:
+            raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
+        run = dict(id=secrets.token_hex(12),room=room,task=text,goals=goals,status="refine",
+                   kind="semantic-lift" if query else "manipulation" if spec else "push",
+                   progress=dict(stage="search",trial=0,budget=semantic_lift.BUDGET if query else discovery.DEFAULT_BUDGET,
+                                 best=None,segments=None),
+                   frames=[],revalidation=dict(passed=0,total=3,as_is=0,replanned=0),paused=False)
+        run.update(observation=dict(mode="camera",camera=calibration()),
+                   camera=dict(frames=[],stride=8,stored=0),
+                   perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}))
+        if spec or query:
+            run.update(seed=seed,variation=variation,evidence=None,
+                       revalidation=dict(run["revalidation"],cases=[]))
+        if query:
+            run["layout"] = layout or "tabletop"
+        if props is not None:
+            run["props"] = list(props)
+        if prop_revision is not None:
+            run["prop_revision"] = prop_revision
+        self.cancel.clear()
+        with self.lock:
+            self.paused_at = None
+            self.paused_for = 0.
+            self.current = run
+            self.current_images = {}
+        self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed))
+        return {"id":run["id"],"status":"refine"}
+
+    def _manipulation(self, run, result, *, check, active_clock, set_progress):
+        task, seed, variation = run["task"],run["seed"],run["variation"]
+        library = self.storage / ("camera-"+manipulation.LIBRARY_NAME)
+        skill = manipulation.load_skill(library,task,observation="camera")
+        nominal = None
+        if skill is not None:
+            _, object_seed = manipulation.parse_task(task)
+            nominal = manipulation.evaluate(skill,seed=seed,variation=variation,object_seed=object_seed,
+                                            record=True,check=check)
+            if not nominal["success"]:
+                if nominal.get("perception",{}).get("blind"):
+                    self._camera_result(result,nominal,legacy_manipulation=True)
+                    return
+                skill = None
+            else:
+                set_progress(dict(run["progress"],source="reuse"))
+        if skill is None:
+            skill = manipulation.discover(task,seed=seed,variation=variation,check=check,
+                                          clock=active_clock,progress=set_progress,observation="camera")
+            nominal = skill
+        result.update(frames=nominal["frames"],evidence=nominal.get("evidence"),
+                      failure_code=nominal.get("failure_code"))
+        if self._camera_result(result,nominal,legacy_manipulation=True):
+            return
+        if skill["status"]!="passed":
+            result["error"] = skill["reason"].replace("_"," ").capitalize()+"."
+            return
+        set_progress(dict(run["progress"],stage="revalidate",segments=len(skill["segments"])))
+        held = manipulation.revalidate(skill,starts=3,seed=907,check=check,clock=active_clock)
+        result["revalidation"] = held
+        if held["passed"]==held["total"] and check():
+            if nominal is skill:
+                manipulation.save_skill(library,skill,check=check)
+            result.update(status="passed",error=None)
+        else:
+            result["error"] = "A manipulation program did not pass all unseen starts."
+
+    def _execute(self, run, seed=0):
+        def active_clock():
+            with self.lock:
+                return (time.monotonic() if self.paused_at is None else self.paused_at)-self.paused_for
+
+        deadline = active_clock()+(65. if run["kind"]=="semantic-lift" else 28.)
+        library = self.storage / "camera-skills.json"
+
+        def check():
+            with self.condition:
+                self.condition.wait_for(lambda: self.paused_at is None or self.cancel.is_set())
+                return not self.cancel.is_set() and time.monotonic()-self.paused_for<deadline
+
+        def set_progress(progress):
+            with self.lock:
+                run["progress"] = progress
+
+        result = dict(status="failed",frames=[],error="No validated program was found.")
+        if run["room"]=="kitchen":
+            result["camera_backdrop"] = dict(merge_backdrops([]),status="unrecorded",
+                                             reason="No camera backdrop provenance was reported for this run.")
+        control_counter = semantic_lift.ControlCounter() if run["kind"]=="semantic-lift" else None
+        try:
+            if run["kind"]=="semantic-lift":
+                self._semantic(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
+                               control_counter=control_counter)
+            elif run["kind"]=="manipulation":
+                self._manipulation(run,result,check=check,active_clock=active_clock,set_progress=set_progress)
+            else:
+                self._push(run,result,seed,library,check,active_clock,set_progress)
+        except ModelUnavailable as exc:
+            result["error"] = str(exc)
+        except semantic_scene.PropRevisionError as exc:
+            result.update(failure_code="prop_revision_mismatch",error=str(exc))
+        except Exception:
+            result.update(status="failed",error="Discovery could not verify or save a simulated program.")
+        if control_counter is not None:
+            result["commanded_control_steps"] = control_counter.steps
+        while True:
+            allowed = check()
+            with self.lock:
+                if self.paused_at is not None and not self.cancel.is_set():
+                    continue
+                if self.cancel.is_set():
+                    result.update(status="failed",error="Discovery cancelled.")
+                elif not allowed:
+                    result.update(status="failed",error="Discovery stopped at the CPU time limit.")
+                run["progress"] = dict(run["progress"],stage="finalizing")
+                final = dict(run,**result,paused=False)
+                break
+        final["progress"] = dict(run["progress"],stage="blind" if final["perception"]["blind"] else "done")
+        images = final.pop("camera_images",{})
+        try:
+            self._archive(final,images)
+        except OSError:
+            final.update(status="failed",error="Could not save the discovery run.")
+        with self.lock:
+            run.update(final)
+            self.current_images = images
+
+    @staticmethod
+    def _camera_result(result, nominal, *, legacy_manipulation=False):
+        result.update({k:nominal[k] for k in ("camera","camera_images","perception","observation","camera_backdrop")
+                       if k in nominal})
+        if nominal.get("perception",{}).get("scan_failed"):
+            result.update(status="failed",failure_code=nominal["failure_code"],error=nominal["reason"])
+            return True
+        if nominal.get("perception",{}).get("blind"):
+            result["error"] = "camera blind: "+nominal["perception"]["blind_reason"]
+            if legacy_manipulation and nominal.get("failure_code")=="blind":
+                result.update(failure_code="blind",evidence=nominal["evidence"],frames=nominal["frames"],
+                              steps=nominal["steps"])
+            return True
+        return False
+
+    def _semantic(self, run, result, *, check, active_clock, set_progress, control_counter=None):
+        task,seed,layout = run["task"],run["seed"],run["layout"]
+        props = run.get("props")
+        library = self.storage / semantic_lift.LIBRARY_NAME
+        scene = dict(seed=seed,layout=layout,categories=props,skill_library=library)
+        skill = semantic_lift.load_skill(library,task)
+        if "prop_revision" in run:
+            scene["prop_revision"] = run["prop_revision"]
+        skill,nominal,source = semantic_lift.nominal_lift(
+            task,scene,skill,new_discovery=True,record_attempts=props is not None,check=check,clock=active_clock,
+            progress=set_progress,control_counter=control_counter,require_registered_kitchen=True)
+        success = semantic_lift.verified_result(nominal)
+        evidence = semantic_lift.reported_evidence(nominal.get("evidence"))
+        if source=="frozen_replay" and success:
+            set_progress(dict(run["progress"],source="reuse"))
+        elif source=="visual_transfer":
+            set_progress(dict(run["progress"],source=source))
+        failure_code = "unverified_target" if (evidence or {}).get("association_unverified") else nominal.get("failure_code")
+        result.update(frames=nominal["frames"],evidence=evidence,
+                      recognition=nominal.get("recognition"),failure_code=failure_code,
+                      source=source,mode=nominal.get("mode"),grasp_transfer=nominal.get("grasp_transfer"))
+        if props is not None:
+            result["wrist_attempts"] = nominal.get("wrist_attempts",[])
+        if "prop_revisions" in nominal:
+            result["prop_revisions"] = nominal["prop_revisions"]
+        if "prop_revision_diagnostics" in nominal:
+            result["prop_revision_diagnostics"] = nominal["prop_revision_diagnostics"]
+        if "reuse_skip_reason" in nominal:
+            result["reuse_skip_reason"] = nominal["reuse_skip_reason"]
+        if self._camera_result(result,nominal):
+            return
+        if not success:
+            result["error"] = nominal.get("reason") or "Could not verify a language-selected lift."
+            return
+        if not semantic_lift.registered_kitchen_success(nominal):
+            code,reason = semantic_lift.backdrop_failure(nominal.get("camera_backdrop"))
+            result.update(status="failed",failure_code=code,error=reason)
+            return
+        set_progress(dict(run["progress"],stage="revalidate",segments=len(skill["segments"])))
+        held_scene = dict(scene,prop_revision=nominal["prop_revisions"]) if nominal.get("prop_revisions") else scene
+        held = semantic_lift.revalidate(skill,scene=held_scene,check=check,clock=active_clock,
+                                       control_counter=control_counter,require_registered_kitchen=True)
+        result["revalidation"] = held
+        for case in held.get("cases",[]):
+            if (case.get("failure_code") or "").startswith("camera_backdrop_"):
+                result.update(status="failed",failure_code=case["failure_code"],error="Unseen start: "+case["reason"],
+                              camera_backdrop=case["camera_backdrop"])
+                return
+        if held["passed"]!=3 or held["total"]!=3 or not check():
+            result["failure_code"] = "held_starts_failed"
+            result["error"] = "Language-selected lift did not pass all unseen starts."
+            return
+        if held.get("registered_kitchen_passed")!=3:
+            unregistered = next((c.get("camera_backdrop") for c in held.get("cases",[])
+                                 if not c["registered_kitchen_success"]),None)
+            code,reason = semantic_lift.backdrop_failure(unregistered)
+            result.update(status="failed",failure_code=code,error="Unseen start: "+reason)
+            return
+        if source in ("search","rediscovery"):
+            try:
+                semantic_lift.save_skill(library,skill,check=check,control_counter=control_counter,
+                                         require_registered_kitchen=True)
+            except semantic_lift.UnregisteredBackdrop as exc:
+                result.update(status="failed",failure_code=exc.failure_code,error="Save replay: "+str(exc),
+                              save_replay_camera_backdrop=exc.backdrop)
+                return
+        result.update(status="passed",error=None)
+
+    @staticmethod
+    def _push(run,result,seed,library,check,active_clock,set_progress):
+        room,goals = run["room"],run["goals"]
+        skill = discovery.load_skill(library,room,goals,observation="camera")
+        nominal = discovery.replay(room,skill,record=True,check=check) if skill is not None else None
+        if nominal is not None and not nominal["success"]:
+            if DiscoveryJobs._camera_result(result,nominal):
+                return
+            skill = None
+        if skill is None:
+            kwargs = {"seed":seed} if seed else {}
+            skill = discovery.discover(room,goals,check=check,clock=active_clock,**kwargs,
+                                       observation="camera",progress=lambda p:set_progress(dict(p,source="search")))
+            nominal = skill
+        else:
+            set_progress(dict(run["progress"],source="reuse"))
+        if DiscoveryJobs._camera_result(result,nominal):
+            return
+        if skill["status"]=="passed" and check():
+            set_progress(dict(run["progress"],stage="revalidate",segments=len(skill["segments"])))
+            held = discovery.revalidate(room,skill,goals,starts=3,seed=907,check=check)
+            result["frames"] = nominal["frames"]
+            result["revalidation"] = {k:held[k] for k in ("passed","total","as_is","replanned")}
+            if held["success"] and nominal["success"] and check():
+                discovery.save_skill(library,skill)
+                result.update(status="passed",error=None)
+            else:
+                result["error"] = "A candidate did not pass all unseen starts."
+        elif skill["status"]!="passed":
+            result["frames"] = skill["frames"]
+            result["error"] = skill["reason"].replace("_"," ").capitalize()+"."
+
+    async def shutdown(self):
+        if self.active:
+            self.stop(self.current["id"])
+            await self.task
+
+
+def public_room(room):
+    scene = get_room(room)
+    result = {"examples":list(EXAMPLES[room]),"scene":asdict(scene)}
+    if room=="kitchen":
+        result["examples"] = [*manipulation.EXAMPLES,*result["examples"]]
+        result["experimental_examples"] = [manipulation.TASKS[2]]
+        result["language_examples"] = ["Pick up the avocado","Pick up the water bottle"]
+        result["language_layouts"] = list(semantic_lift.LAYOUTS)
+        result["prop_catalogue"] = semantic_scene.catalogue()
+        result["prop_labels"] = local_props.listing()
+        result["max_props"] = semantic_scene.MAX_PROPS
+    return result
+
+
+def run_busy(training_jobs, discovery_jobs):
+    return discovery_jobs.active or any(job.active for job in training_jobs.values())
+
+
+def register_discovery(service, prefix, discovery, creation, busy):
+    from aiohttp import web
+
+    def revision_options(data, props):
+        if "prop_revision" not in data:
+            return {}
+        revision = data["prop_revision"]
+        if revision is None:
+            raise ValueError("Expected a local prop revision.")
+        semantic_scene.validate_revision(props,revision)
+        return {"prop_revision":revision}
+
+    async def create(req):
+        data = await req.json()
+        if not isinstance(data,dict) or not {"room","task"}<=set(data)<={"room","task","seed","variation","observation","layout","props","prop_revision"}:
+            raise ValueError("Expected a discovery room and task.")
+        props = semantic_scene.validate_categories(data["props"]) if "props" in data else None
+        options = revision_options(data,props)
+        if data.get("observation","camera")!="camera":
+            raise web.HTTPBadRequest(text="New discovery jobs require camera observation.")
+        if "variation" in data and not isinstance(data["variation"],dict):
+            raise ValueError("Variation must be an object.")
+        async with creation:
+            if busy():
+                raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
+            if props and (len(props)>3 or any(name.startswith("local-") for name in props)):
+                if data["room"]!="kitchen" or not semantic_lift.parse(data["task"]):
+                    raise ValueError("Custom props require a language-selected kitchen lift.")
+                await asyncio.to_thread(semantic_scene.scene,manipulation._seed(data.get("seed",0)),
+                                        categories=props,layout=data.get("layout") or "tabletop",**options)
+            run = discovery.launch(data["room"],data["task"],seed=data.get("seed",0),variation=data.get("variation"),
+                                   layout=data.get("layout"),props=props,**options)
+        return web.json_response(run,status=202)
+
+    async def preview(req):
+        data = await req.json()
+        if not isinstance(data,dict) or not {"room","props"}<=set(data)<={"room","props","seed","layout","prop_revision"} or data["room"]!="kitchen":
+            raise ValueError("Expected a custom kitchen preview.")
+        props = semantic_scene.validate_categories(data["props"])
+        options = revision_options(data,props)
+        revision_report = {}
+        if options:
+            options["revision_report"] = revision_report
+        layout = data.get("layout","tabletop")
+        if layout not in semantic_lift.LAYOUTS:
+            raise ValueError("Layout must be a supported language-lift layout.")
+        seed = manipulation._seed(data.get("seed",0))
+        async with creation:
+            if busy():
+                raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
+            try:
+                images,depth_range,depth_colors,backdrop = await asyncio.to_thread(
+                    semantic_lift.preview_with_provenance,seed,layout=layout,categories=props,**options)
+            except OSError as exc:
+                raise ValueError("Could not render the custom kitchen preview.") from exc
+        result = {k:"data:image/png;base64,"+b64encode(v).decode("ascii") for k,v in images.items()}
+        result.update(depth_range_mm=depth_range,depth_colors=depth_colors,camera_backdrop=backdrop)
+        result.update(revision_report)
+        return web.json_response(result,headers={"Cache-Control":"no-store"})
+
+    async def read(req):
+        result = discovery.read(req.match_info["id"])
+        if result is None:
+            raise web.HTTPNotFound()
+        return web.json_response(result,headers={"Cache-Control":"no-store"})
+
+    async def prop(req):
+        name = req.match_info["name"]
+        if name.startswith("local-"):
+            revision = req.query.get("revision")
+
+            def baked():
+                if revision is not None and not local_props.is_revision(revision):
+                    raise ValueError("Archived prop revision is unavailable.")
+                return local_props.replay_glb(local_props.load(name,revision))
+
+            try:
+                body = await asyncio.to_thread(baked)
+            except ValueError:
+                raise web.HTTPNotFound()
+            return web.Response(body=body,content_type="model/gltf-binary",headers={"Cache-Control":"no-store"})
+        try:
+            path = semantic_asset(name)
+        except (ValueError, FileNotFoundError):
+            raise web.HTTPNotFound()
+        return web.FileResponse(path)
+
+    async def camera(req):
+        channel = req.query.get("channel","rgb")
+        body = discovery.read_camera(req.match_info["id"],int(req.match_info["k"]),channel)
+        if body is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=body,content_type="image/png",headers={"Cache-Control":"no-store"})
+
+    async def cancel(req):
+        if not discovery.stop(req.match_info["id"]):
+            raise web.HTTPNotFound()
+        return web.json_response({"status":"refine"},status=202)
+
+    async def pause(req):
+        paused = req.match_info["action"]=="pause"
+        if not discovery.pause(req.match_info["id"],paused):
+            raise web.HTTPNotFound()
+        return web.json_response({"status":"refine","paused":paused},status=202)
+
+    async def examples(req):
+        return web.json_response(public_room(req.query.get("room","kitchen")))
+
+    path = prefix+"/discovery"
+    service.router.add_post(path,create)
+    service.router.add_post(path+"/preview",preview)
+    service.router.add_get(path+"/examples",examples)
+    service.router.add_get(path+"/props/{name}",prop)
+    service.router.add_get(path+"/{id}",read)
+    service.router.add_get(path+r"/{id}/camera/{k:[0-9]{1,2}}",camera)
+    service.router.add_post(path+"/{id}/cancel",cancel)
+    service.router.add_post(path+"/{id}/{action:pause|resume}",pause)

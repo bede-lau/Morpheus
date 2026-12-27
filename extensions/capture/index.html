@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/view.css" />
+    <title>Morpheus · Capture</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #172a29;
+        background: #f5f6f2;
+        font:
+          14px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+      }
+      header,
+      .row,
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding: 14px 24px;
+        border-bottom: 1px solid #d4dad4;
+        background: white;
+      }
+      header strong {
+        font-size: 21px;
+        letter-spacing: -1px;
+      }
+      header span {
+        border-left: 1px solid #ccc;
+        padding-left: 14px;
+      }
+      #busy {
+        margin-left: auto;
+        color: #197662;
+      }
+      #busy:before {
+        content: '● ';
+        font-size: 11px;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 356px;
+        height: calc(100dvh - 62px);
+      }
+      article {
+        position: relative;
+        overflow: hidden;
+        background: #e4e9e6;
+      }
+      aside {
+        overflow: auto;
+        padding: 18px;
+        background: #fcfcf9;
+        border-left: 1px solid #d4dad4;
+      }
+      #view {
+        height: 100%;
+      }
+      canvas {
+        display: block;
+      }
+      nav,
+      #notice {
+        position: absolute;
+        left: 20px;
+        right: 20px;
+        z-index: 1;
+      }
+      nav {
+        top: 18px;
+      }
+      #notice {
+        bottom: 20px;
+        width: fit-content;
+        padding: 10px 14px;
+        color: white;
+        background: #17322fef;
+        border-radius: 9px;
+        max-width: 90%;
+      }
+      h1 {
+        font-size: 24px;
+        letter-spacing: -0.8px;
+        margin: 0 0 5px;
+      }
+      h2 {
+        font-size: 15px;
+        margin: 0 0 10px;
+      }
+      section {
+        border-top: 1px solid #dbe0dd;
+        padding: 16px 0 6px;
+        margin-top: 13px;
+      }
+      p,
+      summary,
+      label,
+      small {
+        color: #526560;
+        font-size: 13px;
+      }
+      p {
+        margin: 6px 0 10px;
+      }
+      summary {
+        cursor: pointer;
+        margin: 8px 0;
+      }
+      input,
+      select,
+      button,
+      a {
+        background: white;
+        font: inherit;
+        color: inherit;
+        border-radius: 7px;
+        padding: 9px 10px;
+        border: 1px solid #cad5d0;
+        min-width: 0;
+      }
+      input,
+      select {
+        width: 100%;
+        margin: 4px 0 7px;
+      }
+      button,
+      a {
+        cursor: pointer;
+        font-weight: 550;
+        font-size: 13px;
+        text-decoration: none;
+      }
+      button:hover,
+      a:hover {
+        border-color: #008b76;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button.primary {
+        background: #0a6356;
+        color: white;
+        border: 0;
+        padding: 12px;
+        width: 100%;
+      }
+      .row label,
+      .row button {
+        flex: 1;
+        min-width: 0;
+      }
+      input[type='checkbox'] {
+        width: auto;
+        accent-color: #0a6356;
+      }
+      #folder,
+      #errors {
+        overflow-wrap: anywhere;
+        font: 12px/1.5 monospace;
+      }
+      #errors {
+        color: #993d24;
+      }
+      .tag {
+        font: 11px monospace;
+        letter-spacing: 1px;
+        color: #086457;
+        text-transform: uppercase;
+      }
+      #score {
+        font-weight: 600;
+        margin: 8px 0;
+      }
+      #download {
+        margin-top: 12px;
+      }
+      #span {
+        flex: 2;
+      }
+      #review {
+        margin-top: 8px;
+      }
+      #files {
+        max-width: 100%;
+      }
+      #results {
+        padding: 10px;
+        background: #e3efe9;
+        border-radius: 8px;
+        margin: 8px 0;
+      }
+      #results[hidden] {
+        display: none;
+      }
+      #errors:empty {
+        display: none;
+      }
+      #empty {
+        position: absolute;
+        inset: 35% 8%;
+        text-align: center;
+      }
+      #empty h1 {
+        font-size: 32px;
+      }
+      @media (max-width: 820px) {
+        main {
+          display: block;
+          height: auto;
+        }
+        article {
+          height: 52dvh;
+        }
+        header {
+          padding: 10px 14px;
+        }
+        aside {
+          width: 100%;
+        }
+        nav {
+          top: 10px;
+          left: 10px;
+        }
+        #notice {
+          bottom: 8px;
+          left: 10px;
+          font-size: 12px;
+        }
+        header span {
+          display: none;
+        }
+      }
+      [hidden] {
+        display: none !important;
+      }
+      #arm-controls {
+        padding: 0;
+        margin-top: 14px;
+        border: 0;
+      }
+      #arm-controls h2 {
+        font-size: 20px;
+        letter-spacing: -0.5px;
+        margin: 7px 0;
+      }
+      .arm-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        justify-content: space-between;
+      }
+      #arm-instruction {
+        width: 100%;
+        border: 1px solid #ced6d2;
+        border-radius: 8px;
+        background: white;
+        padding: 10px;
+        font: inherit;
+        resize: vertical;
+        color: inherit;
+      }
+      #arm-live {
+        background: #f0f5f1;
+        border: 1px solid #d7e2db;
+        padding: 12px;
+        border-radius: 12px;
+        margin-top: 12px;
+      }
+      #arm-live strong {
+        font-size: 20px;
+        letter-spacing: -0.8px;
+      }
+      #curve {
+        display: block;
+        width: 100%;
+        height: 70px;
+        margin: 8px 0;
+        background: repeating-linear-gradient(0deg, #ccdcd4 0 1px, transparent 1px 33px);
+      }
+      #phase {
+        position: absolute;
+        bottom: 72px;
+        left: 20px;
+        background: #fff;
+        color: #0a6356;
+        letter-spacing: 0.6px;
+        border-radius: 6px;
+        padding: 7px 11px;
+        font: 600 12px system-ui;
+      }
+      #arm-controls label {
+        display: block;
+      }
+      #arm-controls .arm-line label:first-child {
+        flex: 1;
+      }
+      #arm-controls .arm-line label:last-child {
+        width: 85px;
+      }
+      #arm-controls button {
+        font-size: 13px;
+      }
+      #arm-controls .row {
+        margin-top: 8px;
+      }
+      #arm-controls .row button {
+        white-space: nowrap;
+      }
+      #arm-note {
+        margin-top: 6px;
+      }
+      #arm-start {
+        margin-top: 8px;
+      }
+      #arm-stop {
+        color: #973d27;
+      }
+      #arm-policy {
+        display: block;
+        text-align: center;
+        margin-top: 8px;
+      }
+      #arm-live .tag {
+        font-size: 10px;
+      }
+      #desk-link {
+        margin-left: 6px;
+      }
+      details#geometry[open] summary {
+        margin-top: 12px;
+      }
+      @media (max-width: 820px) {
+        #phase {
+          bottom: 60px;
+          left: 10px;
+        }
+        #busy {
+          font-size: 11px;
+        }
+        #desk-link {
+          padding: 7px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>morpheus</strong><span>Capture</span><button id="desk-link">Try SO-101 desk</button
+      ><small id="busy">Connecting</small>
+    </header>
+    <main>
+      <article>
+        <div id="view"></div>
+        <div id="empty">
+          <h1>Bring a room into Morpheus</h1>
+          <p>Save a processed scan in your inbox, or open the kitchen sample.</p>
+          <button id="sample">Load kitchen sample</button>
+        </div>
+        <nav hidden id="nav">
+          <button id="orbit">Overview</button><button id="top">Top view</button
+          ><button id="boxes">Show boxes</button><button id="inside">Inside</button
+          ><button id="play" hidden>Replay Go2</button>
+        </nav>
+        <div id="phase" hidden></div>
+        <div role="status" id="notice">Waiting for a scan</div>
+      </article>
+      <aside>
+        <div class="tag">Scaniverse · Local sync</div>
+        <select aria-label="Capture" id="files"></select>
+        <details id="help">
+          <summary>Connect a phone or change the up axis</summary>
+          <p>
+            In Scaniverse, export the processed SPZ or Gaussian PLY to Files → iCloud Drive → Morpheus
+            Inbox. Name desk exports table.desk.spz or table.desk.ply for automatic desk mode. For a
+            registered collider, save a same-name .glb beside it.
+          </p>
+          <p id="folder"></p>
+          <select id="inbox" aria-label="Inbox filename"></select>
+          <div class="row">
+            <label
+              >Source up<select id="axis">
+                <option>y-down</option>
+                <option>y-up</option>
+                <option>z-up</option>
+              </select></label
+            ><button id="desk-import">Import desk</button><button id="retry">Reimport</button
+            ><button id="demo">Sample</button>
+          </div>
+        </details>
+        <p id="errors"></p>
+        <div id="panel" hidden>
+          <p id="info"></p>
+          <section id="arm-controls" hidden>
+            <div class="tag">SO-101 · MuJoCo · PPO</div>
+            <h2>Pick and place</h2>
+            <p id="arm-note">
+              Select an item on the desk or use the menu. The arm mount is calculated from the pickup
+              and bowl.
+            </p>
+            <div class="arm-line">
+              <label>Pickup object<select id="pickup" aria-label="Pickup object"></select></label>
+              <label>Mass (g)<input id="grams" type="number" min="5" max="120" value="35" /></label>
+            </div>
+            <label>Destination<select id="bowl" aria-label="Bowl"></select></label>
+            <label for="arm-instruction">Instruction</label
+            ><textarea rows="2" id="arm-instruction">Pick it up and place it in the bowl.</textarea>
+            <button class="primary" id="arm-start" disabled>Train and watch</button>
+            <div id="arm-live" hidden>
+              <div class="arm-line">
+                <span class="tag" id="arm-step"></span><button id="arm-stop">Stop</button>
+              </div>
+              <div class="arm-line">
+                <strong id="arm-result"></strong><small id="arm-count"></small>
+              </div>
+              <svg
+                id="curve"
+                viewBox="0 0 280 70"
+                preserveAspectRatio="none"
+                aria-label="Placement rate per update"
+              >
+                <polyline
+                  id="series"
+                  fill="none"
+                  stroke="#087865"
+                  stroke-width="2.5"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <small id="arm-detail"></small>
+              <div class="row">
+                <button id="arm-before">Before</button><button id="arm-after">Replay policy</button>
+              </div>
+              <a id="arm-policy" hidden>Download SO-101 policy ↓</a>
+            </div>
+            <p>
+              Simulation only · rigid box contact model and circular bowl. Check sizes and mass before
+              training.
+            </p>
+          </section>
+          <details id="geometry" open>
+            <summary>Review measurements and objects</summary>
+            <section>
+              <h2>1　Set real scale</h2>
+              <div class="row">
+                <label id="span"
+                  >Scan X span (m)<input
+                    type="number"
+                    step="any"
+                    min=".3"
+                    max="100"
+                    id="width"
+                    placeholder="Measured width" /></label
+                ><button id="measure">Pick two points</button>
+              </div>
+              <div id="reference" hidden>
+                <label
+                  >Real distance between points (m)<input
+                    type="number"
+                    min=".01"
+                    step="any"
+                    id="known" /></label
+                ><button id="apply">Use distance</button>
+              </div>
+              <p id="extent"></p>
+            </section>
+            <section>
+              <h2>2　Check collision boxes</h2>
+              <select id="item" aria-label="Object"></select
+              ><label>Object name<input id="label" maxlength="80" /></label>
+              <div class="row">
+                <label>Width<input id="sx" type="number" step=".01" /></label
+                ><label>Depth<input id="sy" type="number" step=".01" /></label
+                ><label>Height<input id="sz" type="number" step=".01" /></label>
+              </div>
+              <details>
+                <summary>Centre position and visibility</summary>
+                <div class="row">
+                  <label>X<input id="px" type="number" step=".01" /></label
+                  ><label>Y<input id="py" type="number" step=".01" /></label
+                  ><label>Z<input id="pz" type="number" step=".01" /></label>
+                </div>
+                <label><input type="checkbox" id="enabled" /> Include in collisions</label>
+              </details>
+              <p id="units"></p>
+              <button id="save">Apply object edit</button>
+              <p>
+                <label
+                  ><input type="checkbox" id="confirm" /> I checked the scale, floor and collision boxes
+                  for simulation.</label
+                >
+              </p>
+              <button class="primary" id="review">Compile reviewed scene</button>
+            </section>
+          </details>
+          <section id="go2-controls">
+            <h2>3　Train Go2 in MuJoCo</h2>
+            <select id="target" aria-label="Destination"></select
+            ><button class="primary" id="train" disabled>Train and verify</button>
+            <div id="results" hidden>
+              <div id="score"></div>
+              <small id="trials"></small>
+            </div>
+          </section>
+          <section>
+            <div class="row" id="download">
+              <a id="export" hidden>MJCF + JSON ↓</a><a id="actor" hidden>Policy ↓</a>
+            </div>
+            <p>
+              Simulation only. Object shapes and friction are estimates. A passing trial does not
+              establish hardware safety.
+            </p>
+          </section>
+        </div>
+      </aside>
+    </main>
+    <script type="module" src="/view.js"></script>
+  </body>
+</html>

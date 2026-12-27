@@ -1,4 +1,6 @@
 import React from 'react';
+import type { ComponentType } from 'react';
+import { HOSTED, type LocalView } from './hosted';
 import { createRoot } from 'react-dom/client';
 
 // A random browser-local bearer ID keeps hosted saves separate without an account.
@@ -35,12 +37,40 @@ globalThis.fetch = async (input, init) => {
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   headers.set('X-Morpheus-Visitor', await visitor);
+  if(import.meta.env.VITE_MORPHEUS_VERCEL==='1'&&typeof init?.body==='string'&&init.body.length>1_000_000){
+    const {gzipSync,strToU8}=await import('fflate');
+    const body=gzipSync(strToU8(init.body));
+    headers.set('X-Morpheus-Body-Encoding','gzip');
+    return nativeFetch(input,{...init,headers,body:new Blob([body.slice().buffer])});
+  }
   return nativeFetch(input, { ...init, headers });
 };
 
 const view=new URLSearchParams(location.search).get('view');
+const root=()=>document.getElementById('root')!;
+// Views that need the loopback MuJoCo workers show a setup handoff on hosted
+// builds; everywhere else they load exactly as before.
+const gated=(kind:LocalView,load:()=>Promise<{default:ComponentType}>)=>{
+  // Hosted builds never download the worker views; they get a setup handoff.
+  if(HOSTED){void import('./local-worker').then(({WorkerHandoff})=>createRoot(root()).render(<WorkerHandoff kind={kind}/>));return;}
+  void load().then(({default:View})=>createRoot(root()).render(<View/>));
+};
 // `/` (and the `?view=demo` alias) is the showpiece demo; the full workspace lives at `?view=workspace`.
-if (view === 'objects') {
+if (view === 'robots') {
+  void import('./robot-library').then(({ default: RobotLibrary }) => {
+    createRoot(root()).render(<RobotLibrary/>);
+  });
+} else if (view === 'crossing') {
+  gated('crossing',()=>import('./crossing'));
+} else if (view === 'vision') {
+  gated('vision',()=>import('./vision'));
+} else if (view === 'discover') {
+  gated('discover',()=>import('./discovery-view'));
+} else if (view === 'train' && new URLSearchParams(location.search).get('robot')==='so101') {
+  gated('so101',()=>import('./so101-training'));
+} else if (view === 'train') {
+  gated('train',()=>import('./training'));
+} else if (view === 'objects') {
   void import('./object-workspace').then(({ default: Objects }) => {
     createRoot(document.getElementById('root')!).render(<Objects/>);
   });

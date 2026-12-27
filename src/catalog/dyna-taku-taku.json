@@ -1,0 +1,966 @@
+{
+ "robot": "dyna-taku-taku",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "taku.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 8.326672684688674e-17,
+ "bounds": {
+  "min": [
+   -0.3014,
+   -0.41,
+   -0.0
+  ],
+  "max": [
+   0.3013,
+   0.3674,
+   1.5642
+  ]
+ },
+ "faces": 77138,
+ "cameras": {
+  "head_camera_left_optical_center_frame": [
+   -0.0298,
+   -0.0484,
+   1.4973
+  ],
+  "head_camera_right_optical_center_frame": [
+   0.0302,
+   -0.0484,
+   1.4973
+  ],
+  "right_gripper_camera_frame": [
+   0.1902,
+   -0.0369,
+   0.6416
+  ],
+  "left_gripper_camera_frame": [
+   -0.1898,
+   -0.0369,
+   0.6416
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "agv_base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "agv_right_back_steering_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_right_back_steering_link",
+   "position": [
+    0.2045,
+    -0.2745,
+    0.2109
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "agv_right_back_rotate_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_right_back_wheel_link",
+   "position": [
+    0.2045,
+    -0.2895,
+    0.0625
+   ]
+  },
+  "link_4": {
+   "parent": "link_1",
+   "joint": {
+    "name": "agv_right_front_steering_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_right_front_steering_link",
+   "position": [
+    0.2045,
+    0.2745,
+    0.2109
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "agv_right_front_rotate_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_right_front_wheel_link",
+   "position": [
+    0.2045,
+    0.2595,
+    0.0625
+   ]
+  },
+  "link_6": {
+   "parent": "link_1",
+   "joint": {
+    "name": "agv_left_front_steering_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_left_front_steering_link",
+   "position": [
+    -0.2045,
+    0.2745,
+    0.2109
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "agv_left_front_rotate_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_left_front_wheel_link",
+   "position": [
+    -0.2045,
+    0.2595,
+    0.0625
+   ]
+  },
+  "link_8": {
+   "parent": "link_1",
+   "joint": {
+    "name": "agv_left_back_steering_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_left_back_steering_link",
+   "position": [
+    -0.2045,
+    -0.2745,
+    0.2109
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "agv_left_back_rotate_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "agv_left_back_wheel_link",
+   "position": [
+    -0.2045,
+    -0.2895,
+    0.0625
+   ]
+  },
+  "link_10": {
+   "parent": "link_1",
+   "joint": {
+    "name": "folding_low_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.15,
+    "range": [
+     -0.61,
+     0.6807
+    ]
+   },
+   "body": "folding_lower_joint_link",
+   "position": [
+    0.0002,
+    -0.125,
+    0.17
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "joint": {
+    "name": "folding_high_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.6,
+    "range": [
+     -0.785,
+     1.482
+    ]
+   },
+   "body": "folding_to_waist_link",
+   "position": [
+    0.0002,
+    0.1527,
+    0.5241
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "waist_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.45,
+    "range": [
+     -1.953,
+     1.081
+    ]
+   },
+   "body": "torso_waist_pitch_link",
+   "position": [
+    0.0002,
+    -0.1196,
+    0.8823
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "waist_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.133,
+     1.133
+    ]
+   },
+   "body": "torso_body_link",
+   "position": [
+    0.0002,
+    -0.1266,
+    1.0543
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "joint": {
+    "name": "head_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.046,
+     1.046
+    ]
+   },
+   "body": "head_yaw_link",
+   "position": [
+    0.0002,
+    -0.1266,
+    1.4173
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "joint": {
+    "name": "head_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.523
+    ]
+   },
+   "body": "head_pitch_link",
+   "position": [
+    0.0002,
+    -0.1266,
+    1.4588
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "joint": {
+    "name": "head_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.523,
+     0.523
+    ]
+   },
+   "body": "head_roll_link",
+   "position": [
+    0.0002,
+    -0.1246,
+    1.4588
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "body": "head_camera_base_frame",
+   "position": [
+    -0.0248,
+    -0.0816,
+    1.5073
+   ]
+  },
+  "link_18": {
+   "parent": "link_13",
+   "joint": {
+    "name": "right_shoulder_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.194650663,
+     1.119820701
+    ]
+   },
+   "body": "right_shoulder_pitch_link",
+   "position": [
+    0.1052,
+    -0.1266,
+    1.2973
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "right_shoulder_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.418747091,
+     0.284314135
+    ]
+   },
+   "body": "right_shoulder_roll_link",
+   "position": [
+    0.1902,
+    -0.1266,
+    1.2973
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "joint": {
+    "name": "right_shoulder_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.021248353,
+     2.006744667
+    ]
+   },
+   "body": "right_shoulder_yaw_link",
+   "position": [
+    0.1902,
+    -0.1266,
+    1.1723
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "joint": {
+    "name": "right_elbow_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.28638132,
+     0.056653388
+    ]
+   },
+   "body": "right_elbow_link",
+   "position": [
+    0.1902,
+    -0.1116,
+    1.0473
+   ]
+  },
+  "link_22": {
+   "parent": "link_21",
+   "joint": {
+    "name": "right_wrist_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.00293985,
+     1.988052191
+    ]
+   },
+   "body": "right_wrist_yaw_link",
+   "position": [
+    0.1902,
+    -0.1216,
+    0.9448
+   ]
+  },
+  "link_23": {
+   "parent": "link_22",
+   "joint": {
+    "name": "right_wrist_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.004227545,
+     1.157589626
+    ]
+   },
+   "body": "right_wrist_pitch_link",
+   "position": [
+    0.1902,
+    -0.1216,
+    0.7923
+   ]
+  },
+  "link_24": {
+   "parent": "link_23",
+   "joint": {
+    "name": "right_wrist_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.575683249,
+     1.577254045
+    ]
+   },
+   "body": "right_wrist_roll_link",
+   "position": [
+    0.1902,
+    -0.0931,
+    0.7923
+   ]
+  },
+  "link_25": {
+   "parent": "link_24",
+   "joint": {
+    "name": "right_gripper_front_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.01,
+    "range": [
+     -0.0345,
+     0.0055
+    ]
+   },
+   "body": "right_gripper_front_link",
+   "position": [
+    0.2232,
+    -0.1221,
+    0.6253
+   ]
+  },
+  "link_26": {
+   "parent": "link_24",
+   "joint": {
+    "name": "right_gripper_rear_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.01,
+    "range": [
+     -0.0055,
+     0.0345
+    ]
+   },
+   "body": "right_gripper_rear_link",
+   "position": [
+    0.1572,
+    -0.1212,
+    0.6253
+   ]
+  },
+  "link_27": {
+   "parent": "link_13",
+   "joint": {
+    "name": "left_shoulder_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.194650663,
+     1.119820701
+    ]
+   },
+   "body": "left_shoulder_pitch_link",
+   "position": [
+    -0.1048,
+    -0.1266,
+    1.2973
+   ]
+  },
+  "link_28": {
+   "parent": "link_27",
+   "joint": {
+    "name": "left_shoulder_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.284314135,
+     2.418747091
+    ]
+   },
+   "body": "left_shoulder_roll_link",
+   "position": [
+    -0.1898,
+    -0.1266,
+    1.2973
+   ]
+  },
+  "link_29": {
+   "parent": "link_28",
+   "joint": {
+    "name": "left_shoulder_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.006744667,
+     2.021248353
+    ]
+   },
+   "body": "left_shoulder_yaw_link",
+   "position": [
+    -0.1898,
+    -0.1266,
+    1.1723
+   ]
+  },
+  "link_30": {
+   "parent": "link_29",
+   "joint": {
+    "name": "left_elbow_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.28638132,
+     0.056653388
+    ]
+   },
+   "body": "left_elbow_link",
+   "position": [
+    -0.1898,
+    -0.1116,
+    1.0473
+   ]
+  },
+  "link_31": {
+   "parent": "link_30",
+   "joint": {
+    "name": "left_wrist_yaw_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.988052191,
+     2.00293985
+    ]
+   },
+   "body": "left_wrist_yaw_link",
+   "position": [
+    -0.1898,
+    -0.1216,
+    0.9448
+   ]
+  },
+  "link_32": {
+   "parent": "link_31",
+   "joint": {
+    "name": "left_wrist_pitch_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.004227545,
+     1.157589626
+    ]
+   },
+   "body": "left_wrist_pitch_link",
+   "position": [
+    -0.1898,
+    -0.1216,
+    0.7923
+   ]
+  },
+  "link_33": {
+   "parent": "link_32",
+   "joint": {
+    "name": "left_wrist_roll_joint",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.577254045,
+     1.575683249
+    ]
+   },
+   "body": "left_wrist_roll_link",
+   "position": [
+    -0.1898,
+    -0.0931,
+    0.7923
+   ]
+  },
+  "link_34": {
+   "parent": "link_33",
+   "joint": {
+    "name": "left_gripper_front_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.01,
+    "range": [
+     -0.0345,
+     0.0055
+    ]
+   },
+   "body": "left_gripper_front_link",
+   "position": [
+    -0.1568,
+    -0.1221,
+    0.6253
+   ]
+  },
+  "link_35": {
+   "parent": "link_33",
+   "joint": {
+    "name": "left_gripper_rear_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.01,
+    "range": [
+     -0.0055,
+     0.0345
+    ]
+   },
+   "body": "left_gripper_rear_link",
+   "position": [
+    -0.2228,
+    -0.1212,
+    0.6253
+   ]
+  }
+ },
+ "actuators": 31,
+ "joints": 34
+}

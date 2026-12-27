@@ -1,0 +1,145 @@
+select.mor-native[hidden] {
+  display: none !important;
+}
+select.mor-native:not([hidden]) {
+  position: absolute !important;
+  clip-path: inset(50%);
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.mor-mount {
+  display: block;
+  min-width: 0;
+  margin: 4px 0 7px;
+  width: 100%;
+}
+button.mor-menu.mor-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  background: #fff;
+  color: #1c2321;
+  border: 1px solid #dce0de;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px #1111;
+  font:
+    500 13px/1.35 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+  cursor: pointer;
+}
+button.mor-menu.mor-menu:hover,
+button.mor-menu.mor-menu[data-popup-open] {
+  background: #f5f6f6;
+}
+button.mor-menu.mor-menu:focus-visible {
+  outline: 3px solid #5d8b8050;
+  outline-offset: 1px;
+}
+button.mor-menu.mor-menu:disabled,
+.mor-choice[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.mor-menu > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.mor-menu svg,
+.mor-choice svg {
+  flex: none;
+  display: block;
+}
+.mor-menu svg {
+  opacity: 0.6;
+}
+.mor-position {
+  z-index: 100000;
+  isolation: isolate;
+  outline: none;
+}
+.mor-popup {
+  box-sizing: border-box;
+  min-width: min(max(150px, var(--anchor-width)), calc(100vw - 24px));
+  width: max-content;
+  max-width: min(400px, calc(100vw - 24px));
+  max-height: min(340px, var(--available-height));
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 9px;
+  background: white;
+  color: #171918;
+  box-shadow:
+    0 0 0 1px #14141418,
+    0 4px 8px -2px #14141412,
+    0 10px 22px -5px #14141415;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 0.1s,
+    transform 0.1s;
+  font:
+    400 14px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  outline: none;
+}
+.mor-popup[data-starting-style],
+.mor-popup[data-ending-style] {
+  opacity: 0;
+  transform: translateY(-3px) scale(0.97);
+}
+.mor-title {
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mor-sep {
+  height: 1px;
+  background: #e5e7e6;
+  margin: 3px -4px;
+}
+.mor-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  outline: 0;
+  cursor: pointer;
+  user-select: none;
+  overflow-wrap: anywhere;
+}
+.mor-choice[data-highlighted] {
+  background: #f1f2f2;
+}
+.workspace .mor-menu,
+.settings-row .mor-menu,
+.compact-label .mor-menu {
+  width: auto;
+  max-width: 65%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mor-popup {
+    transition: none;
+  }
+}

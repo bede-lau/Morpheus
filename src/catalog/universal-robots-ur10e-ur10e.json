@@ -1,0 +1,203 @@
+{
+ "robot": "universal-robots-ur10e-ur10e",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "ur10e.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 1.7600463031453017e-09,
+ "bounds": {
+  "min": [
+   -0.7419,
+   -0.2691,
+   -0.0
+  ],
+  "max": [
+   0.0949,
+   0.095,
+   0.8534
+  ]
+ },
+ "faces": 55394,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "shoulder_pan_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.5708,
+    "range": [
+     -6.28319,
+     6.28319
+    ]
+   },
+   "body": "shoulder_link",
+   "position": [
+    0.0,
+    0.0,
+    0.181
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "shoulder_lift_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.5708,
+    "range": [
+     -6.28319,
+     6.28319
+    ]
+   },
+   "body": "upper_arm_link",
+   "position": [
+    -0.0,
+    -0.176,
+    0.181
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "elbow_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.5708,
+    "range": [
+     -3.1415,
+     3.1415
+    ]
+   },
+   "body": "forearm_link",
+   "position": [
+    0.0,
+    -0.039,
+    0.794
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "wrist_1_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.5708,
+    "range": [
+     -6.28319,
+     6.28319
+    ]
+   },
+   "body": "wrist_1_link",
+   "position": [
+    -0.571,
+    -0.039,
+    0.794
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "wrist_2_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -1.5708,
+    "range": [
+     -6.28319,
+     6.28319
+    ]
+   },
+   "body": "wrist_2_link",
+   "position": [
+    -0.571,
+    -0.174,
+    0.794
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "wrist_3_joint",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -6.28319,
+     6.28319
+    ]
+   },
+   "body": "wrist_3_link",
+   "position": [
+    -0.691,
+    -0.174,
+    0.794
+   ]
+  }
+ },
+ "actuators": 6,
+ "joints": 6
+}

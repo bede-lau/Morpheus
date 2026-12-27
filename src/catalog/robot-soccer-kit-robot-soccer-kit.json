@@ -1,0 +1,1639 @@
+{
+ "robot": "robot-soccer-kit-robot-soccer-kit",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "robot_soccer_kit.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.011515192449092751,
+ "bounds": {
+  "min": [
+   -0.0814,
+   -0.0849,
+   -0.0
+  ],
+  "max": [
+   0.0761,
+   0.0851,
+   0.078
+  ]
+ },
+ "faces": 74532,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.0185
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "wheel1_speed",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "wheel_no_passives",
+   "position": [
+    0.0236,
+    0.0409,
+    0.0355
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring",
+   "position": [
+    0.0133,
+    0.0584,
+    0.0578
+   ]
+  },
+  "link_4": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_2",
+   "position": [
+    0.0081,
+    0.0614,
+    0.0513
+   ]
+  },
+  "link_5": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_3",
+   "position": [
+    0.0048,
+    0.0633,
+    0.0432
+   ]
+  },
+  "link_6": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_4",
+   "position": [
+    0.0039,
+    0.0638,
+    0.0343
+   ]
+  },
+  "link_7": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_5",
+   "position": [
+    0.0055,
+    0.0629,
+    0.0256
+   ]
+  },
+  "link_8": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_6",
+   "position": [
+    0.0092,
+    0.0607,
+    0.0178
+   ]
+  },
+  "link_9": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_7",
+   "position": [
+    0.0149,
+    0.0574,
+    0.0118
+   ]
+  },
+  "link_10": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_8",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_8",
+   "position": [
+    0.0219,
+    0.0534,
+    0.008
+   ]
+  },
+  "link_11": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_9",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_9",
+   "position": [
+    0.0296,
+    0.049,
+    0.007
+   ]
+  },
+  "link_12": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_10",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_10",
+   "position": [
+    0.0372,
+    0.0446,
+    0.0088
+   ]
+  },
+  "link_13": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_11",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_11",
+   "position": [
+    0.0439,
+    0.0407,
+    0.0131
+   ]
+  },
+  "link_14": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_12",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_12",
+   "position": [
+    0.0491,
+    0.0377,
+    0.0197
+   ]
+  },
+  "link_15": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_13",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_13",
+   "position": [
+    0.0524,
+    0.0358,
+    0.0278
+   ]
+  },
+  "link_16": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_14",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_14",
+   "position": [
+    0.0533,
+    0.0353,
+    0.0367
+   ]
+  },
+  "link_17": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_15",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_15",
+   "position": [
+    0.0517,
+    0.0362,
+    0.0454
+   ]
+  },
+  "link_18": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_16",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_16",
+   "position": [
+    0.048,
+    0.0384,
+    0.0532
+   ]
+  },
+  "link_19": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_17",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_17",
+   "position": [
+    0.0423,
+    0.0416,
+    0.0592
+   ]
+  },
+  "link_20": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_18",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_18",
+   "position": [
+    0.0353,
+    0.0457,
+    0.0629
+   ]
+  },
+  "link_21": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_19",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_19",
+   "position": [
+    0.0276,
+    0.0501,
+    0.064
+   ]
+  },
+  "link_22": {
+   "parent": "link_2",
+   "joint": {
+    "name": "wheel1_passive_20",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_20",
+   "position": [
+    0.02,
+    0.0545,
+    0.0622
+   ]
+  },
+  "link_23": {
+   "parent": "link_1",
+   "joint": {
+    "name": "wheel2_speed",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "wheel_no_passives_2",
+   "position": [
+    0.0236,
+    -0.0409,
+    0.0355
+   ]
+  },
+  "link_24": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_21",
+   "position": [
+    0.0521,
+    -0.036,
+    0.0443
+   ]
+  },
+  "link_25": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_22",
+   "position": [
+    0.0486,
+    -0.038,
+    0.0522
+   ]
+  },
+  "link_26": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_23",
+   "position": [
+    0.0431,
+    -0.0412,
+    0.0585
+   ]
+  },
+  "link_27": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_24",
+   "position": [
+    0.0362,
+    -0.0451,
+    0.0626
+   ]
+  },
+  "link_28": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_25",
+   "position": [
+    0.0286,
+    -0.0495,
+    0.064
+   ]
+  },
+  "link_29": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_26",
+   "position": [
+    0.021,
+    -0.0539,
+    0.0626
+   ]
+  },
+  "link_30": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_27",
+   "position": [
+    0.0533,
+    -0.0353,
+    0.0355
+   ]
+  },
+  "link_31": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive8",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_28",
+   "position": [
+    0.0521,
+    -0.036,
+    0.0267
+   ]
+  },
+  "link_32": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive9",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_29",
+   "position": [
+    0.0486,
+    -0.038,
+    0.0187
+   ]
+  },
+  "link_33": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive10",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_30",
+   "position": [
+    0.0431,
+    -0.0412,
+    0.0124
+   ]
+  },
+  "link_34": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive11",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_31",
+   "position": [
+    0.0362,
+    -0.0451,
+    0.0084
+   ]
+  },
+  "link_35": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive12",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_32",
+   "position": [
+    0.0286,
+    -0.0495,
+    0.007
+   ]
+  },
+  "link_36": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive13",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_33",
+   "position": [
+    0.021,
+    -0.0539,
+    0.0084
+   ]
+  },
+  "link_37": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive14",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_34",
+   "position": [
+    0.0141,
+    -0.0579,
+    0.0124
+   ]
+  },
+  "link_38": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive15",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_35",
+   "position": [
+    0.0086,
+    -0.0611,
+    0.0187
+   ]
+  },
+  "link_39": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive16",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_36",
+   "position": [
+    0.0141,
+    -0.0579,
+    0.0585
+   ]
+  },
+  "link_40": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive17",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_37",
+   "position": [
+    0.0086,
+    -0.0611,
+    0.0522
+   ]
+  },
+  "link_41": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive18",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_38",
+   "position": [
+    0.0051,
+    -0.0631,
+    0.0443
+   ]
+  },
+  "link_42": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive19",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_39",
+   "position": [
+    0.0039,
+    -0.0638,
+    0.0355
+   ]
+  },
+  "link_43": {
+   "parent": "link_23",
+   "joint": {
+    "name": "wheel2_passive20",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_40",
+   "position": [
+    0.0051,
+    -0.0631,
+    0.0267
+   ]
+  },
+  "link_44": {
+   "parent": "link_1",
+   "joint": {
+    "name": "wheel3_speed",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "wheel_no_passives_3",
+   "position": [
+    -0.0472,
+    -0.0,
+    0.0355
+   ]
+  },
+  "link_45": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_41",
+   "position": [
+    -0.0572,
+    0.0007,
+    0.064
+   ]
+  },
+  "link_46": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_42",
+   "position": [
+    -0.0572,
+    -0.0082,
+    0.0628
+   ]
+  },
+  "link_47": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_43",
+   "position": [
+    -0.0572,
+    -0.0162,
+    0.0589
+   ]
+  },
+  "link_48": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_44",
+   "position": [
+    -0.0572,
+    -0.0227,
+    0.0528
+   ]
+  },
+  "link_49": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_45",
+   "position": [
+    -0.0572,
+    -0.0269,
+    0.0449
+   ]
+  },
+  "link_50": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive6",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_46",
+   "position": [
+    -0.0572,
+    -0.0285,
+    0.0362
+   ]
+  },
+  "link_51": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive7",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_47",
+   "position": [
+    -0.0572,
+    -0.0273,
+    0.0273
+   ]
+  },
+  "link_52": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive8",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_48",
+   "position": [
+    -0.0572,
+    -0.0234,
+    0.0193
+   ]
+  },
+  "link_53": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive9",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_49",
+   "position": [
+    -0.0572,
+    -0.0173,
+    0.0128
+   ]
+  },
+  "link_54": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive10",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_50",
+   "position": [
+    -0.0572,
+    -0.0094,
+    0.0086
+   ]
+  },
+  "link_55": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive11",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_51",
+   "position": [
+    -0.0572,
+    -0.0007,
+    0.007
+   ]
+  },
+  "link_56": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive12",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_52",
+   "position": [
+    -0.0572,
+    0.0082,
+    0.0082
+   ]
+  },
+  "link_57": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive13",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_53",
+   "position": [
+    -0.0572,
+    0.0162,
+    0.012
+   ]
+  },
+  "link_58": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive14",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_54",
+   "position": [
+    -0.0572,
+    0.0227,
+    0.0182
+   ]
+  },
+  "link_59": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive15",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_55",
+   "position": [
+    -0.0572,
+    0.0269,
+    0.026
+   ]
+  },
+  "link_60": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive16",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_56",
+   "position": [
+    -0.0572,
+    0.0094,
+    0.0624
+   ]
+  },
+  "link_61": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive17",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_57",
+   "position": [
+    -0.0572,
+    0.0173,
+    0.0581
+   ]
+  },
+  "link_62": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive18",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_58",
+   "position": [
+    -0.0572,
+    0.0234,
+    0.0517
+   ]
+  },
+  "link_63": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive19",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_59",
+   "position": [
+    -0.0572,
+    0.0273,
+    0.0437
+   ]
+  },
+  "link_64": {
+   "parent": "link_44",
+   "joint": {
+    "name": "wheel3_passive20",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "pin_bearing_oring_60",
+   "position": [
+    -0.0572,
+    0.0285,
+    0.0348
+   ]
+  },
+  "link_65": {
+   "parent": "link_1",
+   "joint": {
+    "name": "kicker",
+    "type": "slide",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.01,
+     0.0
+    ]
+   },
+   "body": "kicker_front",
+   "position": [
+    0.0405,
+    -0.0,
+    0.0262
+   ]
+  }
+ },
+ "actuators": 4,
+ "joints": 65
+}

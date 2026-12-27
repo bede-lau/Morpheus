@@ -1,0 +1,542 @@
+{
+ "robot": "robotis-op3-op3",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "op3.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": -0.020849999769142525,
+ "bounds": {
+  "min": [
+   -0.3254,
+   -0.1039,
+   -0.0
+  ],
+  "max": [
+   0.3254,
+   0.0704,
+   0.5109
+  ]
+ },
+ "faces": 55656,
+ "cameras": {
+  "egocentric": [
+   0.0,
+   0.0232,
+   0.4939
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "free": true,
+   "body": "body_link",
+   "position": [
+    0.0,
+    0.0,
+    0.2792
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "head_pan",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "head_pan_link",
+   "position": [
+    -0.0,
+    -0.001,
+    0.4157
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "head_tilt",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "head_tilt_link",
+   "position": [
+    -0.019,
+    0.009,
+    0.4442
+   ]
+  },
+  "link_4": {
+   "parent": "link_1",
+   "joint": {
+    "name": "l_sho_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_sho_pitch_link",
+   "position": [
+    -0.06,
+    -0.001,
+    0.3902
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "l_sho_roll",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_sho_roll_link",
+   "position": [
+    -0.0885,
+    0.018,
+    0.3802
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "l_el",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_el_link",
+   "position": [
+    -0.1789,
+    0.018,
+    0.3801
+   ]
+  },
+  "link_7": {
+   "parent": "link_1",
+   "joint": {
+    "name": "r_sho_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_sho_pitch_link",
+   "position": [
+    0.06,
+    -0.001,
+    0.3902
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "r_sho_roll",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_sho_roll_link",
+   "position": [
+    0.0885,
+    0.018,
+    0.3802
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "joint": {
+    "name": "r_el",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_el_link",
+   "position": [
+    0.1789,
+    0.018,
+    0.3801
+   ]
+  },
+  "link_10": {
+   "parent": "link_1",
+   "joint": {
+    "name": "l_hip_yaw",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_hip_yaw_link",
+   "position": [
+    -0.035,
+    0.0,
+    0.2792
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "joint": {
+    "name": "l_hip_roll",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_hip_roll_link",
+   "position": [
+    -0.035,
+    -0.024,
+    0.2507
+   ]
+  },
+  "link_12": {
+   "parent": "link_11",
+   "joint": {
+    "name": "l_hip_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_hip_pitch_link",
+   "position": [
+    -0.054,
+    0.0001,
+    0.2507
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "joint": {
+    "name": "l_knee",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_knee_link",
+   "position": [
+    -0.054,
+    0.0001,
+    0.1405
+   ]
+  },
+  "link_14": {
+   "parent": "link_13",
+   "joint": {
+    "name": "l_ank_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_ank_pitch_link",
+   "position": [
+    -0.054,
+    0.0001,
+    0.0305
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "joint": {
+    "name": "l_ank_roll",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "l_ank_roll_link",
+   "position": [
+    -0.035,
+    -0.024,
+    0.0305
+   ]
+  },
+  "link_16": {
+   "parent": "link_1",
+   "joint": {
+    "name": "r_hip_yaw",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_hip_yaw_link",
+   "position": [
+    0.035,
+    -0.0,
+    0.2792
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "joint": {
+    "name": "r_hip_roll",
+    "type": "hinge",
+    "axis": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_hip_roll_link",
+   "position": [
+    0.035,
+    -0.024,
+    0.2507
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "joint": {
+    "name": "r_hip_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_hip_pitch_link",
+   "position": [
+    0.054,
+    0.0001,
+    0.2507
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "r_knee",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_knee_link",
+   "position": [
+    0.054,
+    0.0001,
+    0.1405
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "joint": {
+    "name": "r_ank_pitch",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_ank_pitch_link",
+   "position": [
+    0.054,
+    0.0001,
+    0.0305
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "joint": {
+    "name": "r_ank_roll",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": null
+   },
+   "body": "r_ank_roll_link",
+   "position": [
+    0.035,
+    -0.024,
+    0.0305
+   ]
+  }
+ },
+ "actuators": 20,
+ "joints": 21
+}

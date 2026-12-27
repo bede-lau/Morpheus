@@ -314,13 +314,13 @@ def geodesic(free, sources):
 
 def mesh_clusters(grids, values, predicate, side, min_area=MIN_SURFACE_AREA):
     """4-connected clusters of cells passing predicate, split by which side of the room they face."""
-    from scipy import ndimage
+    from .raster import label
     step = GRID
     out = []
     keep = predicate(values) & grids["obstacle"]
     for s in np.unique(side[keep]):
         mask = keep & (side == s)
-        labels, n = ndimage.label(mask)
+        labels, n = label(mask)
         for k in range(1, n + 1):
             cells = labels == k
             if cells.sum() * step * step < min_area:
@@ -397,7 +397,7 @@ def load_review():
 
 
 def compute_mesh_landmarks(floor, floor_z, boxes, rects, grids):
-    from scipy import ndimage
+    from .raster import distance_transform_edt, label, largest_label
     from .room_mesh import obstacle_distance
     notes = []
     xs, ys = grids["xs"], grids["ys"]
@@ -410,9 +410,9 @@ def compute_mesh_landmarks(floor, floor_z, boxes, rects, grids):
     interior, obstacle = grids["interior"], grids["obstacle"]
     # Distance to the outside of the room (cells that are neither interior floor nor scanned obstacle).
     void = ~(interior | obstacle | grids["floor"])
-    void_dist = ndimage.distance_transform_edt(~void) * GRID
+    void_dist = distance_transform_edt(~void) * GRID
     # Which side of the interior each obstacle cell faces (offset to its nearest interior cell).
-    idist, (ni, nj) = ndimage.distance_transform_edt(~interior, return_indices=True)
+    idist, (ni, nj) = distance_transform_edt(~interior, return_indices=True)
     di, dj = np.indices(interior.shape)[0] - ni, np.indices(interior.shape)[1] - nj
     side = np.where(np.abs(dj) >= np.abs(di), np.where(dj >= 0, 1, 3), np.where(di >= 0, 0, 2))  # 0 N,1 E,2 S,3 W
     near = idist * GRID <= ACCESS_BAND
@@ -420,8 +420,8 @@ def compute_mesh_landmarks(floor, floor_z, boxes, rects, grids):
 
     # Reachability: stretch-sized free interior, largest component.
     reach = mesh_free(grids, rects, 0.39)
-    labels, n = ndimage.label(reach, structure=np.ones((3, 3)))
-    main = int(np.argmax(ndimage.sum(reach, labels, range(1, n + 1)))) + 1 if n else 0
+    labels, n = label(reach, diagonal=True)
+    main = largest_label(labels, n)
     gx, gy = np.meshgrid(xs, ys)
     reachable_pts = np.stack([gx[labels == main], gy[labels == main]], 1) if main else np.zeros((0, 2))
 
@@ -452,10 +452,10 @@ def compute_mesh_landmarks(floor, floor_z, boxes, rects, grids):
 
     # Spawn: interior cell with Go2 clearance, geodesically farthest from the table/counters.
     spawn_free = mesh_free(grids, rects, DOOR_CLEARANCE)
-    labels, n = ndimage.label(spawn_free, structure=np.ones((3, 3)))
+    labels, n = label(spawn_free, diagonal=True)
     if not n:
         raise ValueError("no interior cell has Go2 clearance")
-    big = labels == int(np.argmax(ndimage.sum(spawn_free, labels, range(1, n + 1)))) + 1
+    big = labels == largest_label(labels, n)
     fi, fj = np.nonzero(big)
     pts = np.stack([xs[fj], ys[fi]], 1)
     # Counters line both long walls of the galley, so the distance to the *nearest* surface peaks mid-aisle.

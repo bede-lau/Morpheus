@@ -1,0 +1,6 @@
+-r ../../requirements-vision.txt
+mcp==1.30.0
+scipy==1.18.1
+trimesh==5.2.5
+plyfile==1.1.5
+spz @ git+https://github.com/nianticlabs/spz.git@467602e5fb483717f1b83a7cc3b63a11d1f1b6ab

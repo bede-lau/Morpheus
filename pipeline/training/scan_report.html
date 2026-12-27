@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Missing kitchen scans · Morpheus</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f8f4;color:#203b30;font:16px/1.5 -apple-system,"Helvetica Neue",sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{max-width:1080px;margin:auto;padding:32px 5% 48px}
+h1{font:600 clamp(32px,4.1vw,50px)/1.1 -apple-system,"Helvetica Neue",sans-serif;letter-spacing:-.035em;text-wrap:balance;margin:30px 0 12px}
+p{max-width:72ch;margin:8px 0;color:#435d50;text-wrap:pretty}
+header,form,.key{display:flex;align-items:center;gap:12px 26px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #c6d4cb;padding-bottom:14px;font-size:14px}
+form{margin:24px 0 18px;padding:16px 0;border-block:1px solid #c6d4cb}
+label{display:flex;align-items:center;gap:10px;font-weight:500}
+input,select{font:inherit;accent-color:#126047;color:inherit}
+input[type=checkbox]{width:20px;height:20px;margin:0}
+input[type=range]{width:118px;min-height:32px}
+select{height:36px;padding:0 11px;border:1px solid #dce0de;border-radius:8px;background:white;color:#1c2321;font:500 13px/1.35 system-ui;box-shadow:0 1px 2px #1111;cursor:pointer}
+select:hover{background:#f5f6f6}
+@supports (appearance:base-select){
+ select,select::picker(select){appearance:base-select}
+ select{align-items:center;gap:9px}
+ select::picker-icon{opacity:.6}
+ select::picker(select){margin-block:5px;padding:4px;min-width:150px;border:1px solid #14141418;border-radius:9px;background:white;color:#171918;box-shadow:0 4px 8px -2px #14141412,0 10px 22px -5px #14141415;font:400 14px/1.4 system-ui}
+ select::picker(select)::before{display:block;padding:6px 8px;border-bottom:1px solid #e5e7e6;margin-bottom:3px;font:600 13px system-ui}
+ #area::picker(select)::before{content:"Missing area"}
+ #survey::picker(select)::before{content:"Measurements"}
+ option{padding:7px 8px;gap:20px;border-radius:5px;cursor:pointer}
+ option:hover,option:focus{background:#f1f2f2}
+ option::checkmark{order:1;margin-left:auto}
+}
+:focus-visible{outline:3px solid #126047;outline-offset:4px}
+output{min-width:56px}
+.maps{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(10px,3vw,36px)}
+figure{margin:0;min-width:0}
+figcaption{margin-bottom:9px;font-weight:600}
+svg{display:block;width:100%;max-height:40vh;background:#edf3eb}
+.key{font-size:14px;margin:16px 0 24px;gap:8px 18px}
+.key span{display:flex;align-items:center;gap:7px}
+.key i{display:inline-block;width:16px;height:13px;background:var(--fill)}
+h2{font-size:22px;line-height:1.25;letter-spacing:-.02em;margin:0 0 6px}
+aside{border-top:1px solid #c6d4cb;padding-top:19px}
+small:not([hidden]){display:block;margin-top:18px;color:#50685c}
+@media(max-width:630px){main{padding:18px 4%}form{gap:12px;justify-content:space-between}header{gap:5px}figcaption{font-size:13px}label{font-size:14px}input[type=range]{width:85px}.key{font-size:12px}h2{font-size:20px}}
+</style>
+<main>
+<header><strong>Morpheus</strong><span>Rustic kitchen · MuJoCo simulation</span></header>
+<h1>Can the robot trust a missing patch of floor?</h1>
+<p>Both rooms start with the same partial scan. Switch the hidden obstacle on and off, then try a new viewpoint. The 16 model guesses stay fixed.</p>
+<form>
+<label>Missing area <select id="area"><option value="25">25%</option><option value="50">50%</option></select></label>
+<label>Measurements <select id="survey"><option value="original">Original scan</option><option value="camera_1">First suggested view</option><option value="camera_2">Follow-up if needed</option><option value="fixed_gap">Blind spot remains</option><option value="new_view">New viewpoint</option><option value="stale_once">First view outdated</option><option value="stale_all">All views outdated</option></select></label>
+<label>Sample <input id="sample" type="range" min="1" max="16" value="1"><output for="sample"></output></label>
+<label><input id="extra" type="checkbox" checked>Hidden obstacle</label>
+</form>
+<div class="maps">
+<figure><figcaption id="caption">Partial scan</figcaption><svg role="img" aria-label="Current measurements with the unobserved floor hatched" viewBox="0 0 48 80"></svg></figure>
+<figure><figcaption>Model guess</figcaption><svg role="img" aria-label="Diffusion sample with inferred obstacles in gold" viewBox="0 0 48 80"></svg></figure>
+<figure><figcaption>Test room</figcaption><svg role="img" aria-label="Withheld collision geometry and selected obstacle" viewBox="0 0 48 80"></svg></figure>
+</div>
+<div class="key"><span><i style="--fill:#365949"></i>Solid surface</span><span><i style="--fill:repeating-linear-gradient(135deg,#d6dbcf 0 3px,#879487 3px 4px)"></i>Unknown</span><span><i style="--fill:#bd8127"></i>Inferred surface</span><span><i style="--fill:#a53b28"></i>Hidden obstacle</span><span><i style="--fill:#c8e7fb;border:1px dashed #16567d"></i>Robot path</span><span><i style="--fill:transparent;border:3px solid #123c69"></i>Rescan target</span></div>
+<aside aria-live="polite"><h2></h2><p id="outcome"></p><p id="guidance"></p></aside>
+<small id="camera" hidden></small>
+<small id="method" hidden>Each rescan combines 12 simulated views. The blind spot hides a 5 cm strip. A new viewpoint restores readings there after four views. We allow up to 2° of rotation, 2% scale error and 5 cm of shift per axis.</small>
+<small>Top view of a 2.4 × 4 m area at estimated scale. The probe is a 50 cm square moving up the aisle. The model predicts floor occupancy from a grid. It does not reconstruct the room’s appearance.</small>
+</main>
+<script>
+const data=/*SCAN_DATA*/;
+const one=s=>document.querySelector(s);
+const rects=(boxes,color,extra='')=>boxes.map(([x,y,w,h])=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+color+'" '+extra+'/>').join('');
+function draw(){
+ const c=data[one('#area').value],n=Number(one('#sample').value),extra=one('#extra').checked;
+ const pick=c.samples[n-1],votes=c.samples.filter(s=>s.clear).length,hit=extra?c.hit:c.baseHit;
+ one('output').textContent=n+' of '+c.samples.length;
+ const mode=one('#survey').value;
+ const measured=mode==='original'?c:(extra?c.withObstacle:c.withoutObstacle)[mode];
+ const stale=mode==='stale_once'||mode==='stale_all';
+ one('#caption').textContent=mode==='original'?'Partial scan':stale?'Checked map':'Rescan';
+ const eyes=measured.eyes||[];
+ one('#method').hidden=mode==='original'||eyes.length>0;
+ one('#camera').hidden=!eyes.length;
+ const follow=eyes.length===2?'The second camera position is '+Math.round(5*Math.hypot(eyes[1][0]-eyes[0][0],eyes[1][1]-eyes[0][1]))+' cm from the first. ':mode==='camera_2'?'One view was enough. ':'';
+ one('#camera').textContent=follow+'Purple dots mark the suggested camera positions. The lines point toward the missing floor. These simulated depth readings assume a camera 1.25 m high and perfect alignment.';
+ const marks=eyes.map(([x,y],i)=>`<g data-view="${i+1}"><path d="M${x} ${y} L${measured.aim.join(' ')}" stroke="#652d88" stroke-width=".65" stroke-dasharray="1.5 1"/><circle cx="${x}" cy="${y}" r="2.3" fill="#652d88" stroke="white" stroke-width=".45"/><text x="${x}" y="${y+1.1}" fill="white" font-size="3.1" text-anchor="middle">${i+1}</text></g>`).join('');
+
+ const layers=[
+ '<defs><pattern id="h" width="2" height="2" patternUnits="userSpaceOnUse"><rect width="2" height="2" fill="#d6dbcf"/><path d="M0 2L2 0" stroke="#879487" stroke-width=".35"/></pattern></defs>'+rects(measured.known,'#365949')+rects(measured.unknown,'url(#h)'),
+ rects(c.known,'#365949')+rects(pick.extra,'#bd8127'),
+ rects(c.truth,'#365949')+(extra?rects(c.obstacle,'#a53b28'):'')];
+ document.querySelectorAll('svg').forEach((svg,i)=>{
+   svg.innerHTML='<rect width="48" height="80" fill="#e2ecdf"/>'+layers[i]+rects(c.route,'#53b5ec','fill-opacity=".16" stroke="#16567d" stroke-width=".45" stroke-dasharray="1.25 .8"')+
+    (i===0&&measured.status!=='blocked'?rects(measured.rescan,'none','stroke="#123c69" stroke-width="1.15"'):'')+(i===0?marks:'');
+ });
+ one('h2').textContent=votes+' of '+c.samples.length+' layouts leave the path clear.';
+ one('#outcome').textContent='Sample '+n+' predicts '+(pick.clear?'a clear path. ':'an obstruction. ')+(hit?'In the test room, the robot footprint hits the hidden obstacle.':'The footprint clears the test room.');
+ const decisions={
+   conflict:'Stop. The first view missed the obstacle. A later view contradicts it. Scan the outlined area again.',
+   unknown:'Wait. A second camera position still needs to confirm part of the path.',
+   blocked:'Stop. The rescan found an obstacle in the path.',
+   clear:'The rescan verifies the full path for this simulated footprint.',
+   rescan:'Wait. '+measured.area+' m² of the path still lacks measurements. '+(eyes.length?'Choose “Follow-up if needed” to see the second view.':'Try the new viewpoint.')
+ };
+ if(stale){
+   one('#camera').textContent=(mode==='stale_once'?'The first image comes from the earlier room. Later images are current. ':'Every image comes from the earlier room. ')+
+    'Each new floor cell needs readings from two positions at least 20 cm apart. Purple dots show the camera positions.';
+   decisions.clear=hit?'Unsafe result. Every view missed the obstacle. A fresh scan is needed before training on this route.':
+    'The views agree and the test path is clear. Switch on the hidden obstacle to test a change in the room.';
+ }
+ one('#guidance').textContent=decisions[measured.status]||'Rescan the '+c.size+' strip outlined in solid blue before relying on this route. Use the generated layouts to vary training conditions.';
+}
+const saved=new URLSearchParams(location.hash.slice(1));
+if(['25','50'].includes(saved.get('missing')))one('#area').value=saved.get('missing');
+if(/^(?:[1-9]|1[0-6])$/.test(saved.get('sample')))one('#sample').value=saved.get('sample');
+if(['fixed_gap','new_view','camera_1','camera_2','stale_once','stale_all'].includes(saved.get('survey')))one('#survey').value=saved.get('survey');
+one('#extra').checked=saved.get('obstacle')!=='0';
+one('form').addEventListener('input',()=>{
+ draw();
+ const params=new URLSearchParams({missing:one('#area').value,survey:one('#survey').value,sample:one('#sample').value,obstacle:one('#extra').checked?'1':'0'});
+ history.replaceState(null,'','#'+params);
+});
+draw();
+</script></html>

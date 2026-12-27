@@ -1,0 +1,575 @@
+{
+ "robot": "trossen-wxai-wxai-follower-biarm",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "wxai_follower_biarm.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 1.679884104217877e-09,
+ "bounds": {
+  "min": [
+   -0.0713,
+   -0.718,
+   -0.0
+  ],
+  "max": [
+   0.1093,
+   0.6827,
+   0.5978
+  ]
+ },
+ "faces": 54926,
+ "cameras": {
+  "left/wrist_cam": [
+   0.01,
+   -0.6808,
+   0.4912
+  ],
+  "right/wrist_cam": [
+   0.028,
+   0.2536,
+   0.2178
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "left/base_link",
+   "position": [
+    0.019,
+    -0.41,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "left/joint_0",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.05433,
+     3.05433
+    ]
+   },
+   "body": "left/link_1",
+   "position": [
+    0.019,
+    -0.41,
+    0.0573
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "left/joint_1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.00231776,
+    "range": [
+     0.0,
+     3.14159
+    ]
+   },
+   "body": "left/link_2",
+   "position": [
+    0.019,
+    -0.39,
+    0.1035
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "left/joint_2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 1.10539,
+    "range": [
+     0.0,
+     2.35619
+    ]
+   },
+   "body": "left/link_3",
+   "position": [
+    0.019,
+    -0.654,
+    0.1029
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "left/joint_3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.652472,
+    "range": [
+     -1.5708,
+     1.5708
+    ]
+   },
+   "body": "left/link_4",
+   "position": [
+    0.019,
+    -0.5982,
+    0.3489
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "left/joint_4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.000250995,
+    "range": [
+     -1.5708,
+     1.5708
+    ]
+   },
+   "body": "left/link_5",
+   "position": [
+    0.019,
+    -0.6557,
+    0.4069
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "left/joint_5",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.000167313,
+    "range": [
+     -3.14159,
+     3.14159
+    ]
+   },
+   "body": "left/link_6",
+   "position": [
+    0.019,
+    -0.6164,
+    0.4439
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "body": "left/camera_mount_d405",
+   "position": [
+    0.019,
+    -0.6187,
+    0.4556
+   ]
+  },
+  "link_9": {
+   "parent": "link_8",
+   "body": "left/camera_link",
+   "position": [
+    0.01,
+    -0.6808,
+    0.4912
+   ]
+  },
+  "link_10": {
+   "parent": "link_7",
+   "joint": {
+    "name": "left/right_carriage_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.02178,
+    "range": [
+     -0.01,
+     0.045
+    ]
+   },
+   "body": "left/carriage_right",
+   "position": [
+    0.0638,
+    -0.6327,
+    0.5288
+   ]
+  },
+  "link_11": {
+   "parent": "link_10",
+   "body": "left/gripper_right",
+   "position": [
+    0.0638,
+    -0.6327,
+    0.5288
+   ]
+  },
+  "link_12": {
+   "parent": "link_7",
+   "joint": {
+    "name": "left/left_carriage_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0217803,
+    "range": [
+     -0.01,
+     0.045
+    ]
+   },
+   "body": "left/carriage_left",
+   "position": [
+    -0.0258,
+    -0.6327,
+    0.5288
+   ]
+  },
+  "link_13": {
+   "parent": "link_12",
+   "body": "left/gripper_left",
+   "position": [
+    -0.0258,
+    -0.6327,
+    0.5288
+   ]
+  },
+  "link_14": {
+   "parent": "robot",
+   "body": "right/base_link",
+   "position": [
+    0.019,
+    0.41,
+    0.0
+   ]
+  },
+  "link_15": {
+   "parent": "link_14",
+   "joint": {
+    "name": "right/joint_0",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.05433,
+     3.05433
+    ]
+   },
+   "body": "right/link_1",
+   "position": [
+    0.019,
+    0.41,
+    0.0573
+   ]
+  },
+  "link_16": {
+   "parent": "link_15",
+   "joint": {
+    "name": "right/joint_1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     3.14159
+    ]
+   },
+   "body": "right/link_2",
+   "position": [
+    0.019,
+    0.39,
+    0.1035
+   ]
+  },
+  "link_17": {
+   "parent": "link_16",
+   "joint": {
+    "name": "right/joint_2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     2.35619
+    ]
+   },
+   "body": "right/link_3",
+   "position": [
+    0.019,
+    0.654,
+    0.1035
+   ]
+  },
+  "link_18": {
+   "parent": "link_17",
+   "joint": {
+    "name": "right/joint_3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.5708,
+     1.5708
+    ]
+   },
+   "body": "right/link_4",
+   "position": [
+    0.019,
+    0.409,
+    0.1635
+   ]
+  },
+  "link_19": {
+   "parent": "link_18",
+   "joint": {
+    "name": "right/joint_4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.5708,
+     1.5708
+    ]
+   },
+   "body": "right/link_5",
+   "position": [
+    0.019,
+    0.3412,
+    0.209
+   ]
+  },
+  "link_20": {
+   "parent": "link_19",
+   "joint": {
+    "name": "right/joint_5",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.14159,
+     3.14159
+    ]
+   },
+   "body": "right/link_6",
+   "position": [
+    0.019,
+    0.3123,
+    0.1635
+   ]
+  },
+  "link_21": {
+   "parent": "link_20",
+   "body": "right/camera_mount_d405",
+   "position": [
+    0.019,
+    0.3003,
+    0.1635
+   ]
+  },
+  "link_22": {
+   "parent": "link_21",
+   "body": "right/camera_link",
+   "position": [
+    0.028,
+    0.2536,
+    0.2178
+   ]
+  },
+  "link_23": {
+   "parent": "link_20",
+   "joint": {
+    "name": "right/right_carriage_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.01,
+     0.045
+    ]
+   },
+   "body": "right/carriage_right",
+   "position": [
+    -0.004,
+    0.2258,
+    0.1635
+   ]
+  },
+  "link_24": {
+   "parent": "link_23",
+   "body": "right/gripper_right",
+   "position": [
+    -0.004,
+    0.2258,
+    0.1635
+   ]
+  },
+  "link_25": {
+   "parent": "link_20",
+   "joint": {
+    "name": "right/left_carriage_joint",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.01,
+     0.045
+    ]
+   },
+   "body": "right/carriage_left",
+   "position": [
+    0.042,
+    0.2258,
+    0.1635
+   ]
+  },
+  "link_26": {
+   "parent": "link_25",
+   "body": "right/gripper_left",
+   "position": [
+    0.042,
+    0.2258,
+    0.1635
+   ]
+  }
+ },
+ "actuators": 14,
+ "joints": 16
+}

@@ -1,0 +1,265 @@
+{
+ "robot": "arx-l5-arx-l5",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "arx_l5.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 2.953562335678006e-09,
+ "bounds": {
+  "min": [
+   -0.087,
+   -0.2657,
+   -0.0
+  ],
+  "max": [
+   0.087,
+   0.2616,
+   0.3568
+  ]
+ },
+ "faces": 55014,
+ "cameras": {
+  "wrist_cam": [
+   -0.0,
+   0.1467,
+   0.3285
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base_link",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "joint1",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.14,
+     3.14
+    ]
+   },
+   "body": "link1",
+   "position": [
+    0.0,
+    0.0,
+    0.0565
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "joint2",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.251,
+    "range": [
+     0.0,
+     3.14
+    ]
+   },
+   "body": "link2",
+   "position": [
+    0.0,
+    0.02,
+    0.1035
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "joint3",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.314,
+    "range": [
+     0.0,
+     3.14
+    ]
+   },
+   "body": "link3",
+   "position": [
+    -0.0,
+    -0.2357,
+    0.1691
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "joint4",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.7,
+     1.7
+    ]
+   },
+   "body": "link4",
+   "position": [
+    -0.0001,
+    0.005,
+    0.2444
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "joint5",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.7,
+     1.7
+    ]
+   },
+   "body": "link5",
+   "position": [
+    -0.0,
+    0.0735,
+    0.3323
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "joint": {
+    "name": "joint6",
+    "type": "hinge",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -3.14,
+     3.14
+    ]
+   },
+   "body": "link6",
+   "position": [
+    -0.0,
+    0.104,
+    0.2506
+   ]
+  },
+  "link_8": {
+   "parent": "link_7",
+   "joint": {
+    "name": "joint7",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.044,
+    "range": [
+     0.0,
+     0.044
+    ]
+   },
+   "body": "link7",
+   "position": [
+    -0.0689,
+    0.1904,
+    0.2558
+   ]
+  },
+  "link_9": {
+   "parent": "link_7",
+   "joint": {
+    "name": "joint8",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": -0.044,
+    "range": [
+     -0.044,
+     0.0
+    ]
+   },
+   "body": "link8",
+   "position": [
+    0.0689,
+    0.1904,
+    0.2558
+   ]
+  }
+ },
+ "actuators": 7,
+ "joints": 8
+}

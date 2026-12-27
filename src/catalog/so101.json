@@ -1,0 +1,218 @@
+{
+ "robot": "so101",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "so101.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.0024000013986285006,
+ "bounds": {
+  "min": [
+   -0.0808,
+   -0.031,
+   0.0
+  ],
+  "max": [
+   0.0552,
+   0.3986,
+   0.2681
+  ]
+ },
+ "faces": 55584,
+ "cameras": {
+  "wrist_cam": [
+   -0.0543,
+   0.3463,
+   0.2365
+  ]
+ },
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "base",
+   "position": [
+    0.0,
+    0.0,
+    0.0024
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "shoulder_pan",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.91986,
+     1.91986
+    ]
+   },
+   "body": "shoulder",
+   "position": [
+    0.0,
+    0.0388,
+    0.0648
+   ]
+  },
+  "link_3": {
+   "parent": "link_2",
+   "joint": {
+    "name": "shoulder_lift",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.7453293,
+     1.7453293
+    ]
+   },
+   "body": "upper_arm",
+   "position": [
+    0.0183,
+    0.0692,
+    0.119
+   ]
+  },
+  "link_4": {
+   "parent": "link_3",
+   "joint": {
+    "name": "elbow_flex",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.69,
+     1.69
+    ]
+   },
+   "body": "lower_arm",
+   "position": [
+    0.0183,
+    0.0972,
+    0.2316
+   ]
+  },
+  "link_5": {
+   "parent": "link_4",
+   "joint": {
+    "name": "wrist_flex",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -1.658063,
+     1.658063
+    ]
+   },
+   "body": "wrist",
+   "position": [
+    0.0183,
+    0.2321,
+    0.2368
+   ]
+  },
+  "link_6": {
+   "parent": "link_5",
+   "joint": {
+    "name": "wrist_roll",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -2.7438473,
+     2.8412063
+    ]
+   },
+   "body": "gripper",
+   "position": [
+    0.0002,
+    0.2932,
+    0.2368
+   ]
+  },
+  "link_7": {
+   "parent": "link_6",
+   "body": "camera_mount",
+   "position": [
+    0.0002,
+    0.2932,
+    0.2368
+   ]
+  },
+  "link_8": {
+   "parent": "link_6",
+   "joint": {
+    "name": "gripper",
+    "type": "hinge",
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     -0.174533,
+     1.7453292
+    ]
+   },
+   "body": "moving_jaw_so101_v1",
+   "position": [
+    -0.0176,
+    0.3166,
+    0.2579
+   ]
+  }
+ },
+ "actuators": 6,
+ "joints": 6
+}

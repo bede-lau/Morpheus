@@ -1,0 +1,91 @@
+{
+ "robot": "franka-emika-panda-hand",
+ "source": "google-deepmind/mujoco_menagerie",
+ "model": "hand.xml",
+ "forward": "+y",
+ "units": "m",
+ "liftZ": 0.025946000647181083,
+ "bounds": {
+  "min": [
+   -0.1039,
+   -0.0315,
+   0.0
+  ],
+  "max": [
+   0.1006,
+   0.0315,
+   0.1382
+  ]
+ },
+ "faces": 8326,
+ "cameras": {},
+ "bodies": {
+  "link_1": {
+   "parent": "robot",
+   "body": "hand",
+   "position": [
+    0.0,
+    0.0,
+    0.0259
+   ]
+  },
+  "link_2": {
+   "parent": "link_1",
+   "joint": {
+    "name": "finger_joint1",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.04
+    ]
+   },
+   "body": "left_finger",
+   "position": [
+    0.0,
+    0.0,
+    0.0843
+   ]
+  },
+  "link_3": {
+   "parent": "link_1",
+   "joint": {
+    "name": "finger_joint2",
+    "type": "slide",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "anchor": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "home": 0.0,
+    "range": [
+     0.0,
+     0.04
+    ]
+   },
+   "body": "right_finger",
+   "position": [
+    0.0,
+    0.0,
+    0.0843
+   ]
+  }
+ },
+ "actuators": 1,
+ "joints": 2
+}
