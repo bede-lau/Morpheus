@@ -1,6 +1,9 @@
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -48,6 +51,55 @@ class HostedVisitorIsolationTests(unittest.TestCase):
                 return response.status, json.load(response)
         except HTTPError as exc:
             return exc.code, json.load(exc)
+
+    def test_cold_start_binds_railway_port_without_contacting_asset_host(self):
+        with (patch.dict(os.environ, {"PORT": "9151"}),
+              patch.object(hosted, "seed_output"),
+              patch.object(hosted, "prepare_collider") as fetch,
+              patch.object(hosted, "ThreadingHTTPServer") as server):
+            hosted.main()
+        server.assert_called_once_with(("0.0.0.0", 9151), hosted.HostedHandler)
+        server.return_value.serve_forever.assert_called_once()
+        fetch.assert_not_called()
+
+    def test_unavailable_collider_blocks_only_custom_plans_and_recovers(self):
+        token = "1" * 64
+        task = {"task": "Inspect the kitchen", "robot": "g1"}
+        started, release = threading.Event(), threading.Event()
+
+        def offline():
+            started.set()
+            if not release.wait(5):
+                raise AssertionError("A recorded task waited on the download")
+            raise OSError("Temporary network failure")
+
+        with (patch.object(hosted, "prepare_collider", side_effect=offline) as fetch,
+              patch("pipeline.task_api.plan_and_write", return_value=("inspect-the-kitchen", {})) as plan,
+              ThreadPoolExecutor(max_workers=1) as pool):
+            pending = pool.submit(self.request, "/api/tasks/plan", token, task)
+            try:
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.request("/api/health")[0], 200)
+                self.assertEqual(self.request("/api/tasks/plan", token, {"task": "Counter reach"})[0], 200)
+            finally:
+                release.set()
+            self.assertEqual(pending.result()[0], 503)
+            fetch.assert_called_once()
+            plan.assert_not_called()
+            fetch.side_effect = None
+            self.assertEqual(self.request("/api/tasks/plan", token, task)[0], 200)
+            plan.assert_called_once()
+
+    def test_bad_download_never_reaches_the_planner(self):
+        path = self.root / "bad-collider.glb"
+        with (patch.dict(os.environ, {"MORPHEUS_COLLIDER_PATH": str(path)}),
+              patch("urllib.request.urlopen", return_value=io.BytesIO(b"invalid")),
+              patch("pipeline.task_api.plan_and_write") as plan):
+            status, body = self.request("/api/tasks/plan", "2" * 64, {"task": "Inspect the kitchen"})
+        self.assertEqual(status, 503)
+        self.assertIn("collider", body["error"])
+        self.assertFalse(path.exists())
+        plan.assert_not_called()
 
     def test_existing_visitors_receive_the_current_builtin_catalog(self):
         token = 'c' * 64
@@ -145,7 +197,7 @@ class HostedVisitorIsolationTests(unittest.TestCase):
             (Path(replays) / 'stretch.json').write_text(json.dumps(baseline))
             return 'private-task', {'stretch': baseline}
 
-        with patch('pipeline.task_api.plan_and_write', side_effect=fake_plan):
+        with patch.object(hosted, "prepare_collider"), patch('pipeline.task_api.plan_and_write', side_effect=fake_plan):
             self.assertEqual(self.request('/api/tasks/plan', a, {'task': 'private task', 'robot': 'stretch'})[0], 200)
         self.assertTrue(seen[0].is_file())
         self.assertIn('private-task', [t['slug'] for t in self.request('/api/tasks', a)[1]['tasks']])

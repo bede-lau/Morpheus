@@ -46,3 +46,7 @@ Demo motion uses `demo-placement.ts` floor probing and the corrected x1.95, y−
 ## Verification
 
 27 frontend tests pass, including stale-revision/robot rejection, backend HTTP failures, no invented backend gait, exact transforms, saved-object source/alignment/mask checks, and actual source-mesh clipping regression. TypeScript/Vite production build passes (existing large Spark/Three chunk warning). Browser verified connected room,111 saved collider shapes, missing-replay controls, native ZIP download with passed validation, demo playback, and clearing demo motion when switching back to backend. No real robot rollout is available for an end-to-end motion check yet.
+
+## Hosted deployments and local-worker views
+
+`?view=train` (including `robot=so101`), `?view=discover`, `?view=vision` and `?view=crossing` drive the loopback MuJoCo workers (`pipeline.training.server` on 8097, the optional arm worker, and the vision worker on 8099). Hosted builds cannot reach them, so `src/hosted.ts` marks deployments at build time: Vercel already builds with `VITE_MORPHEUS_VERCEL=1`, and the Docker/Railway image builds with `VITE_MORPHEUS_HOSTED=1`. On marked builds `src/main.tsx` routes those views to `src/local-worker.tsx`, an honest handoff with setup-guide and back-to-demo links; the worker view chunks are not even emitted. Unmarked builds (local dev, custom self-hosting) load every view unchanged. The demo's training links are labelled `local` on hosted builds.

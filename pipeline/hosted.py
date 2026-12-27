@@ -1,18 +1,21 @@
 """Serve the Morpheus UI and both APIs from one Railway service."""
+from http.client import HTTPException
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
+import threading
 import urllib.request
 from urllib.parse import urlparse
 
-from . import landmarks, object_server, server
+from . import gateway, landmarks, object_server, server
 from .read_api import EnvironmentStore, ROBOTS, validate_replay
 from .task_api import TaskStore
 
 ROOT = Path(__file__).resolve().parents[1]
+COLLIDER_LOCK = threading.Lock()
 
 
 class VisitorEnvironmentStore(EnvironmentStore):
@@ -57,7 +60,7 @@ def prepare_collider():
     if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest() == expected:
         return
     url = "https://wlt-ai-cdn.art/example_exports/rustic_kitchen_with_natural_light/rustic_kitchen_with_natural_light_collider.glb"
-    with urllib.request.urlopen(url, timeout=60) as response:
+    with urllib.request.urlopen(url, timeout=15) as response:
         data = response.read(8_000_001)
     if len(data) > 8_000_000 or hashlib.sha256(data).hexdigest() != expected:
         raise ValueError("Downloaded collider did not match the expected checksum")
@@ -82,19 +85,37 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         return self._allowed_origin()
 
     def end_headers(self):
-        if not urlparse(self.path).path.startswith('/api/'):
+        path = urlparse(self.path).path
+        if path.startswith("/api/"):
+            revision = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")
+            if re.fullmatch(r"[0-9a-f]{40}", revision):
+                self.send_header("X-Morpheus-Revision", revision)
+        if not path.startswith('/api/'):
             self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
     def visitor_path(self, digest):
         return ROOT / "output" / "visitors" / digest
 
-    def prepare_visitor(self):
-        token = self.headers.get("X-Morpheus-Visitor", "")
-        if not re.fullmatch(r"[0-9a-f]{64}", token):
-            self._json(401, {"error": "A valid visitor session is required"})
+    def prepare_plan(self):
+        # Cold starts, health probes and recorded tasks need no outbound network.
+        # Verify the shared file under a separate lock before any new planning.
+        try:
+            with COLLIDER_LOCK:
+                prepare_collider()
+            return True
+        except (OSError, HTTPException, ValueError) as exc:
+            self.log_error("Kitchen collider unavailable: %s", exc)
             return False
-        visitor = self.visitor_path(hashlib.sha256(token.encode()).hexdigest())
+
+    def prepare_visitor(self):
+        visitor = getattr(self, "request_directory", None)
+        if visitor is None:
+            token = self.headers.get("X-Morpheus-Visitor", "")
+            if not re.fullmatch(r"[0-9a-f]{64}", token):
+                self._json(401, {"error": "A valid visitor session is required"})
+                return False
+            visitor = self.visitor_path(hashlib.sha256(token.encode()).hexdigest())
         rollouts = visitor / "rollouts"
         self.scene_path = visitor / "scene.json"
         baseline = Path("/seed-output/simready/scene.json")
@@ -102,7 +123,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         self.environment_store = VisitorEnvironmentStore(visitor)
         self.task_store = TaskStore(rollouts=rollouts, replays=visitor / "replays",
                                     environment=self.environment_store,
-                                    builtin_rollouts=ROOT / "rollouts" / "kitchen")
+                                    builtin_rollouts=ROOT / "rollouts" / "kitchen",
+                                    prepare_plan=self.prepare_plan, steps_info=getattr(self, "plan_steps", None))
         return True
 
     def do_GET(self):
@@ -116,6 +138,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         return SimpleHTTPRequestHandler.do_GET(self)
 
     def do_POST(self):
+        if self.path == gateway.ENDPOINT:
+            return gateway.dispatch(self)
         path = urlparse(self.path).path
         if (path == "/api/objects/scene" or path == "/api/tasks/plan") and not self.prepare_visitor():
             return
@@ -132,7 +156,6 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
 
 def main():
     seed_output()
-    prepare_collider()
     port = int(os.environ.get("PORT", "8080"))
     httpd = ThreadingHTTPServer(("0.0.0.0", port), HostedHandler)
     print(f"Morpheus listening on {port}", flush=True)

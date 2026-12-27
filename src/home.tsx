@@ -3,12 +3,13 @@ import { ArrowRight } from 'lucide-react';
 import { Shell } from './ui/shell';
 import { readRecent } from './ui/recent';
 import { discoveryUrl } from './discovery-player';
+import { HOSTED } from './hosted';
 import g1 from './catalog/unitree-g1-g1.webp';
 import go2 from './catalog/unitree-go2-go2.webp';
 import stretch from './catalog/hello-robot-stretch-3-stretch.webp';
 import './home.css';
 
-const ideas = ['Pick up the avocado', 'Move the avocado to the left', 'Open the cupboard'];
+const ideas = ['Pick up the cup', 'Move the sponge to the left', 'Open the cupboard'];
 const teach = (task: string) => '/?' + new URLSearchParams({ view: 'discover', room: 'kitchen', ...(task.trim() ? { task: task.trim() } : {}) });
 
 export default function Home() {
@@ -23,6 +24,7 @@ export default function Home() {
           <div className="home-ask"><input id="home-task" value={task} maxLength={500} placeholder={ideas[0]} onChange={e => setTask(e.currentTarget.value)}/>
             <button className="primary big">Set it up<ArrowRight size={18} aria-hidden="true"/></button></div>
         </form>
+        {HOSTED&&<p className="hint">Teaching runs on your own computer; you will get a setup guide. The <a href="/?view=demo">tour</a> and the <a href="/?view=workspace">robot comparison</a> work right here.</p>}
         <ul className="chips" aria-label="Task ideas">{ideas.map(text => <li key={text}><a className="btn" href={teach(text)}>{text}</a></li>)}</ul>
       </div>
       <figure className="stage home-picture">
@@ -54,7 +56,7 @@ export default function Home() {
     <section className="home-more">
       <div><h2>New here?</h2><p>The tour turns the sample kitchen from a raw scan into a working simulation while you watch. It takes about a minute.</p>
         <a className="btn" href="/?view=demo">Take the tour</a></div>
-      <div><h2>What the results mean</h2><p>Everything runs in simulation, on your computer. A skill counts as verified only when a separate check confirms it from new starting positions. Nothing here has been proven on a physical robot.</p></div>
+      <div><h2>What the results mean</h2><p>Everything runs in simulation. A skill counts as verified only when a separate check confirms it from new starting positions. Nothing here has been proven on a physical robot.</p></div>
     </section>
   </Shell>;
 }

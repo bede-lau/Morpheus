@@ -1,5 +1,10 @@
 .git
 .venv
+.venv-*
+.hypothesis
+.pytest_cache
+.ruff_cache
+.vercel
 node_modules
 .env
 .env.*
@@ -9,5 +14,23 @@ node_modules
 dist
 outputs
 public/samples
+public/policies
+# Only the shipped fixtures may seed a deployment. Local visitor saves, scans,
+# training traces and derived caches must never enter the build context.
+output/*
+!output/discovery
+output/discovery/*
+!output/discovery/*.json
+!output/kitchen
+output/kitchen/*
+!output/kitchen/scene.json
+!output/kitchen/spawn-candidates.json
+!output/kitchen/landmark-review.json
+!output/kitchen/replays
+!output/simready
+output/simready/*
+!output/simready/catalogue.json
+!output/simready/scene.json
+!output/simready/prepared
 *.tsbuildinfo
 __pycache__

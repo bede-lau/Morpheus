@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 import traceback
+import zlib
 from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,7 @@ os.environ.setdefault("MORPHEUS_COLLIDER_PATH", str(ROOT / "output/kitchen/colli
 os.environ.setdefault("MORPHEUS_MESH_CACHE", "/tmp/morpheus-mesh-grid.npz")
 
 from pipeline.hosted import HostedHandler
+from pipeline import railway_proxy
 from pipeline.visitor_blob import SnapshotConflict, VisitorBlob, read_files, restore_files
 
 LOG = logging.getLogger("morpheus.api")
@@ -37,20 +39,33 @@ class FunctionRequest(HostedHandler):
         self.rfile, self.wfile = environ["wsgi.input"], io.BytesIO()
         self.status, self.response_headers = "500 Internal Server Error", []
         self.digest, self.saved, self.etag = None, {}, None
+        self.changes = {}
 
     def unpack_body(self):
         if self.headers.get("X-Morpheus-Body-Encoding") != "gzip":
             return
-        with gzip.GzipFile(fileobj=self.rfile) as body:
+        # WSGI input may be a persistent socket. Do not wait for connection
+        # close when gzip looks ahead for another member.
+        size = int(self.headers.get("Content-Length", "-1"))
+        if not 0 < size <= 12_000_000:
+            raise ValueError("Invalid compressed request size")
+        wire = self.rfile.read(size)
+        if len(wire) != size:
+            raise ValueError("Truncated compressed request")
+        with gzip.GzipFile(fileobj=io.BytesIO(wire)) as body:
             document = body.read(12_000_001)
         if len(document) > 12_000_000:
             raise ValueError("Request exceeds 12 MB after decompression")
         self.rfile = io.BytesIO(document)
-        self.headers.replace_header("Content-Length", str(len(document)))
+        del self.headers["Content-Length"]
+        self.headers["Content-Length"] = str(len(document))
 
-    def visitor_path(self, digest):
+    def load_snapshot(self, digest):
         self.digest = digest
         self.saved, self.etag = VisitorBlob().load(digest)
+
+    def visitor_path(self, digest):
+        self.load_snapshot(digest)
         restore_files(self.visitor_directory, self.saved)
         return self.visitor_directory
 
@@ -83,20 +98,25 @@ def app(environ, start_response):
     try:
         with TemporaryDirectory(prefix="morpheus-visitor-") as directory:
             req = FunctionRequest(environ, path, directory)
-            if method in {"GET", "HEAD"}:
+            host = os.environ.get("MORPHEUS_RAILWAY_HOST")
+            remote = host and path not in railway_proxy.LOCAL_ROUTES and method != "OPTIONS"
+            if method == "POST":
+                try:
+                    req.unpack_body()
+                except (ValueError, OSError, EOFError, zlib.error):
+                    return failure(start_response, "400 Bad Request", "Invalid compressed request")
+            if remote:
+                railway_proxy.forward(req, host)
+            elif method in {"GET", "HEAD"}:
                 req.do_GET()
             elif method == "OPTIONS":
                 req.do_OPTIONS()
             else:
-                try:
-                    req.unpack_body()
-                except (ValueError, OSError, EOFError):
-                    return failure(start_response, "400 Bad Request", "Invalid compressed request")
                 req.do_POST()
-                if req.digest and req.status.startswith("2"):
-                    current = read_files(req.visitor_directory)
-                    if current != req.saved:
-                        VisitorBlob().save(req.digest, current, req.etag)
+            if method == "POST" and req.digest and req.status.startswith("2"):
+                current = {**req.saved, **req.changes} if remote else read_files(req.visitor_directory)
+                if current != req.saved:
+                    VisitorBlob().save(req.digest, current, req.etag)
             body = req.wfile.getvalue() if method != "HEAD" else b""
             if len(body) > 4_000_000:
                 # Vercel allows streaming responses above its buffered response limit.
