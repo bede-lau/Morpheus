@@ -26,10 +26,12 @@ All of these come from development scenes. The final check on unseen scenes has 
 | Website: type check and Node tests, this code | 154 pass, 0 fail |
 | SO-101, shared rig, room pictures, training floor, this code | 82 pass, 0 fail |
 | Recognition and the Discover service, this code | 136 pass, 1 fail (below) |
-| Full suite, on an earlier version (before the SO-101 fix and the refit) | still running when this was written: 78 of 120 files run, 72 clean |
+| Policy service, this code | 22 pass after correcting one test |
+| Full suite, on an earlier version (before the SO-101 fix and the refit) | still running when this was written: 93 of 120 files run; 5 had failures and 1 was skipped |
 
 - **Known failure:** `test_the_robot_asks_only_when_the_object_fits_no_other_name`. It caught the real change described above, so it stays failing.
-- **Files with a failure in the earlier full run:** `test_rig_contract` (the SO-101 crashed; fixed), `test_room_pictures` (outdated test; corrected), `test_training_floor` (passes when rerun) and `test_sensor_integrity` (pinned hashes, see Known limits).
+- **Files with a failure in the earlier full run:** `test_rig_contract` (the SO-101 crashed; fixed), `test_room_pictures` (outdated test; corrected), `test_training_floor` (passes when rerun), `test_manipulation_service` (one test sent placements and several-step requests down the single-move route; corrected) and `test_sensor_integrity` (pinned hashes, see Known limits).
+- **Skipped:** `test_glb_face_swatches`, because the `fast_simplification` package is not installed here.
 - **Not run:** the browser check with a live worker, the rehearsal, the several-step requests and the final check.
 
 ## Before a release

@@ -56,7 +56,7 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
 
     async def job(self, task="Pick up the cup", **options):
-        response = await self.client.post(PREFIX,json=dict(room="kitchen",task=task,controller="vision",**options))
+        response = await self.client.post(PREFIX,json={**dict(room="kitchen",task=task,controller="vision"),**options})
         self.assertEqual(response.status,202,await response.text())
         ident = (await response.json())["id"]
         await self.jobs.task
@@ -181,7 +181,8 @@ class VisionPolicyServiceTest(unittest.IsolatedAsyncioTestCase):
                 V.grasp_model._load.cache_clear()
                 for task in ("Pick up the cup","Move the cup to the left","Put the cup beside the sponge","Move the cup to the left, then pick up the sponge"):
                     with self.subTest(words=words,task=task):
-                        job = await self.job(task)
+                        # The page sends placements and several steps to the step runner.
+                        job = await self.job(task,controller="steps" if "beside" in task or "then" in task else "vision")
                         self.assertEqual(job["status"],"failed")
                         self.assertEqual(job["error"],"The robot did not move, because its grasp weights (grasp-v2.pt) "+words+
                                          ": run python pipeline/training/prepare_vision.py --model manipulation.")
