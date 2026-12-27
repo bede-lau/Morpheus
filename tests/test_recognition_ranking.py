@@ -114,6 +114,44 @@ def test_a_neighbour_that_another_name_explains_better_is_not_a_second_copy():
     assert index==0 and evidence["copies"]==0
 
 
+def test_a_foreground_patch_cannot_be_its_own_occluder():
+    # The nearer object's curved edge is between two depth samples. There
+    # is no third surface between the two objects, so keep them separate.
+    y,x = np.indices((9,6))
+    depth = np.full(x.shape,1.)
+    depth[:,1] = .97
+    points = np.stack((x*depth/300,y*depth/300,depth),axis=-1)
+    parts = (np.nonzero(x<=1),np.nonzero(x==2))
+    assert len(tuple(perception.proposal_components(parts,points,1,np.zeros(3),calibrated=True)))==2
+    # The cascade was trained with a merged foreground silhouette.
+    assert len(tuple(perception.proposal_components(parts,points,1,np.zeros(3))))==1
+
+
+def test_a_clear_surface_outranks_a_tiny_fragment_only_after_the_closer_look():
+    model = Model("lamp",[{"request":9.},{"request":7.}])
+    def choose_fragment(pixels,closer):
+        return ranking.decide("lamp",model.request,*model.looks(),np.array(pixels),ranking.calibration(),closer=closer)
+    assert choose_fragment([45,200],False)[:2]==(None,"ambiguous")
+    assert choose_fragment([45,200],True)[:2]==(1,"selected")
+    assert choose_fragment([200,200],True)[:2]==(None,"ambiguous")
+
+
+def test_a_high_absolute_score_does_not_overrule_a_better_rival():
+    index,evidence = choose("teapot",[{"request":7.,"lamp":7.6}])
+    assert index is None and evidence["status"]=="absent"
+    assert evidence["margin"] < -ranking.RIVAL_LEAD
+
+
+def test_the_isolated_surface_can_contradict_a_context_match():
+    model = Model("teapot",[{"request":6.}])
+    context,alone = model.looks()
+    isolated = np.array([model.vector({"request":1.,"lamp":12.})])
+    def ask(foreground):
+        return ranking.decide("teapot",model.request,context,foreground,np.array([400]),ranking.calibration(),closer=True)
+    assert ask(alone)[0]==0
+    assert ask(isolated)[0] is None
+
+
 def test_a_request_does_not_compete_with_its_own_name():
     names = ("mug","cup","water bottle","bottle","toy car","toy truck","can")
     allowed = lambda query:{n for n,ok in zip(names,ranking.rival_mask(query,names)) if ok}
@@ -149,6 +187,24 @@ def tracker(query, matches, **options):
     model = Model(query,matches)
     return perception.SemanticTracker(camera=CAMERA,query=query,score=model.score,cache={},confirm=None,
                                       embed=model.embed,reference=options.pop("reference",None),**options)
+
+
+@pytest.mark.parametrize("selector",["calibrated","cascade"])
+def test_tracker_uses_its_selectors_proposals_without_mutating_camera(monkeypatch,selector):
+    rgb,depth,found = scene(1)
+    calls = []
+    def proposals(rgb,depth,camera):
+        calls.append(camera.get("calibrated_proposals",False))
+        return found
+    monkeypatch.setattr(perception,"SELECTOR",selector)
+    monkeypatch.setattr(perception,"discover_candidates",proposals)
+    chosen = perception.SemanticTracker(CAMERA,"teapot",None,{},None,None,None)
+    chosen.competition = object()  # A calibrated model is available. This test only observes discovery.
+    monkeypatch.setattr(chosen,"_choose",lambda *args:None)
+    chosen.recognize(rgb,depth,0.,CAMERA)
+    chosen.update(rgb,depth,.1)
+    assert calls==[selector=="calibrated"]*2
+    assert "calibrated_proposals" not in CAMERA
 
 
 def test_the_tracker_uses_the_calibrated_selector_and_refuses_with_its_reason(monkeypatch):

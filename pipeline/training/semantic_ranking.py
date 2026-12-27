@@ -40,6 +40,9 @@ FIRST_LOOK = 2.                         # extra that the first picture needs to 
 UNSURE = -1.5                           # a refused request scoring above this could still be in view
 UNNAMED = 3.0                           # and an object scoring below this for its own best name is not recognised at all
 RESEMBLES = 3.                          # similarity any match needs, however little other names fit
+ISOLATED_SHARE = .25                    # the object on grey contributes a second vote, without nearby objects
+RIVAL_LEAD = .30                        # a larger lead for another name needs an explicit picture to overrule it
+SELECTOR_VERSION = "context-and-isolated-v1"
 # Another proposal that could also be the requested object.
 COPY_PIXELS = 60
 COPY_LIKENESS = .50                     # it looks like the chosen object
@@ -72,7 +75,7 @@ def calibration():
 
 def digest():
     """Identifies the fitted selector. Skills saved with another one are not reused."""
-    return calibration()["digest"][:16]
+    return sha256((SELECTOR_VERSION+calibration()["digest"]).encode("ascii")).hexdigest()[:16]
 
 
 @lru_cache(maxsize=1)
@@ -243,16 +246,31 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
     if not all(np.isfinite(v).all() for v in (request,context,alone,*(v for v in (modifier,shown) if v is not None))):
         return None,"absent",dict(INVALID)
     weights = fitted["both" if closer else "first"]
-    similarity,everything = 100.*context@request,100.*context@fitted["rivals"].T
-    others = np.where(_allowed(query),everything,-np.inf)
+    # Both embeddings are already computed for copy detection. Score the
+    # isolated object against its own strongest rival, which may differ from
+    # the rival in the full crop. Keep the original context similarity floor.
+    images = np.concatenate((context,alone),axis=0)
+    matches = 100.*images@request
+    all_names = 100.*images@fitted["rivals"].T
+    others = np.where(_allowed(query),all_names,-np.inf)
     if modifier is not None:
-        others = np.column_stack((others,100.*context@modifier))
-    rows = features(similarity,others)
-    scores = rows@weights[:-1]+weights[-1]
+        others = np.column_stack((others,100.*images@modifier))
+    rows,isolated = np.split(features(matches,others),2)
+    similarity,everything = matches[:len(context)],all_names[:len(context)]
+    contextual_score = rows@weights[:-1]+weights[-1]
+    isolated_score = isolated@weights[:-1]+weights[-1]
+    scores = (1.-ISOLATED_SHARE)*contextual_score + ISOLATED_SHARE*isolated_score
     scores = by_name = np.where(similarity>=RESEMBLES,scores,np.minimum(scores,min(UNSURE,BAR-REMEMBERED_GAP)-.01))
     if shown is not None and len(shown):
         slope,offset = fitted["shown"]
         scores = np.maximum(scores,BAR+slope*(unit(context)@unit(shown).T).max(axis=1)+offset)
+    # A tiny fragment cannot count as a second copy. Do not let one
+    # outrank a visible surface that independently passes in both crops.
+    # Use the closer picture for this decision and retain all visible rivals.
+    if closer and np.any(pixels<COPY_PIXELS):
+        confirmed = (contextual_score>=BAR) & (isolated_score>=BAR)
+        if np.any((pixels>=COPY_PIXELS)&(by_name>=BAR)&confirmed):
+            scores = np.where(pixels<COPY_PIXELS,-np.inf,scores)
     order = np.argsort(-scores,kind="stable")
     best = int(order[0])
     rival,top = int(others[best].argmax()),int(everything[best].argmax())
@@ -261,7 +279,7 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
     chance = 1./(1.+np.exp(-np.clip(scores,-50.,50.)))
     evidence = dict(confidence=float(chance[best]),runner_up=float(chance[order[1]]) if len(order)>1 else 0.,
                     threshold=float(1./(1.+np.exp(-BAR))),closest=best,similarity=float(similarity[best]),
-                    margin=float(rows[best,1]),looks="closer" if closer else "first",
+                    margin=float(rows[best,1]),isolated_margin=float(isolated[best,1]),looks="closer" if closer else "first",
                     nearest_name=rivals()[rival] if rows[best,1]<0. and similarity[best]>=NAMEABLE and named>=UNNAMED
                                  and rival<len(rivals()) else None)
     if not closer:
@@ -277,6 +295,10 @@ def decide(query, request, context, alone, pixels, fitted, *, closer=False, modi
         evidence["branch"] = "shown"
     elif modifier is not None and others[best,-1]>=similarity[best]:
         return None,"absent",evidence       # an avocado is not an "avocado sticker"
+    elif evidence.get("branch")!="saved-picture" and (
+            rows[best,1] < -RIVAL_LEAD or isolated_score[best]<BAR-REMEMBERED_GAP):
+        # Surroundings cannot rescue a surface too weak even for a remembered match.
+        return None,"absent",evidence
     look = unit(alone)
     rest = copies(best,scores-BAR,look@look[best],pixels,*(() if closer else (FIRST_COPY,)))
     evidence["copies"] = len(rest)

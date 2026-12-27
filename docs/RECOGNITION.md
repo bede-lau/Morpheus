@@ -3,6 +3,64 @@
 This is the work for [issue 29](https://github.com/bede-lau/Morpheus/issues/29): fewer false refusals on unfamiliar
 objects, without more wrong reaches. Everything here is simulation. The action policy is the same in every comparison.
 
+## Checking the isolated surface against the scene
+
+The selector now compares each crop with its strongest competing name twice, once in context and once with the
+surroundings removed. Both crops already existed. The isolated crop contributes one quarter of the score and can
+veto a weak match. A closer look can resolve a tiny fragment when a larger surface independently passes in both
+views. Two visible copies still block selection. Depth proposals can no longer count their own edges as an occluder.
+
+On development seeds 60004000–60004199, a fragment competed with the water bottle at 60004015 and two mugs
+merged at 60004059. Correct choices rose from 542 to 551 of 584. False selections fell from 21 to 8 of 9,807
+absent requests and from 1 to 0 of 25 clear duplicates. We froze these changes before scoring the separate
+240-scene regression set (60005000–60005239). These are familiar object types. The benchmark measures selection
+without moving the arm.
+
+| Requests | Earlier calibration on original code | 706b576 | Updated selector |
+|---|---:|---:|---:|
+| Correct, target present (700) | 456 | 639 | 630 |
+| Wrong object, target present (700) | 2 | 0 | 0 |
+| Selected when absent (11,768) | 54 | 46 | 12 |
+| Selected with two clear copies (29) | 1 | 0 | 0 |
+| Selected with one mostly hidden copy (11) | 4 | 2 | 2 |
+| Water bottle (51) | 50 | 49 | 50 |
+| Sponge (53) | 46 | 50 | 48 |
+| Bottle (48) | 7 | 44 | 41 |
+| Tape roll (54) | 1 | 53 | 51 |
+
+The updated selector refused 70 valid requests, up from 61. It still selected a cup for “trophy” at 60005118
+and one of two mugs at 60005137. The original pre-refit water bottle result is restored. **The calibration
+exception remains.** Running both calibration files on the updated selector gives 51/51 water bottles with
+the earlier file and 50/51 with the shipped file. Every other criterion in `check-release-recognition.py` passes.
+Do not tune on these regression scenes.
+
+Run the following in each checkout (706b576 and updated), with the same assets and separate local caches.
+The first two columns above use the earlier and shipped files respectively in 706b576. The last column uses
+the shipped file in the updated checkout.
+
+```sh
+mkdir -p .morpheus/training
+git show 57b2925:pipeline/training/semantic_ranking.npz > .morpheus/training/pre-refit.npz
+MORPHEUS_SIGLIP_DEVICE=mps python scripts/check-release-recognition.py \
+  .morpheus/training/pre-refit.npz pipeline/training/semantic_ranking.npz
+```
+
+**Motion controls.** We also ran 20 paired requests on kitchen seeds 60007000, 60007100, 60007200, 60007300
+and 60007400 (duplicates at each seed plus one), with the same grasp policy (SHA-256 prefix `2daabd9de8b01a18`).
+Both selectors had five correct choices and five verified lifts, zero false refusals, zero wrong selections and
+zero control steps or successes on the 15 missing-lookalike, unrelated-absent and duplicate requests. This small
+smoke test does not establish a lift improvement or cover the full unfamiliar-object benchmark. It does not
+exercise skill storage. Use the updated script for both runs, starting with an empty results file.
+
+```sh
+python scripts/benchmark-recognition.py --split release-controls --selectors calibrated \
+  --name updated --out .morpheus/training/paired.jsonl
+MORPHEUS_CODE_ROOT=/path/to/706b576 python scripts/benchmark-recognition.py --split release-controls \
+  --selectors calibrated --name before --out .morpheus/training/paired.jsonl
+```
+
+## Earlier rounds
+
 There were three rounds. Round 1 is in draft PR 39. Rounds 2 and 3 build on it. Round 3 is described first.
 
 **Result.** On a third new held-out set, round 3 picks the right object in 197 of 240 requests, against 182 for round 1 and

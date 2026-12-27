@@ -19,7 +19,7 @@ from .policy_interface import InvalidObservation, Setpoint, Stop, Target, check_
 from .policy_perception import _against, make_target, visibility, without_hand
 from .policy_rig import G1, command, rig, to_base
 from .policy_runner import _Eyes, _issued, run_episode
-from .semantic_perception import LABEL, SelectionError, SemanticTracker, discover_candidates
+from .semantic_perception import LABEL, SelectionError, SemanticTracker, calibrated_candidates
 from .sensor_integrity import integrity_reason
 from .task_grader import TaskGrader
 from .task_push import PushPolicy
@@ -52,6 +52,9 @@ class _Bench(ManipulationBench):
 
 class _Chosen(SemanticTracker):
     """Follows the surface that the last look settled on. Names were matched there, not here."""
+    # Follow the same calibrated surface even after recognition hands off to tracking.
+    _discover = staticmethod(calibrated_candidates)
+
     def __init__(self, camera, points, name):
         super().__init__(camera,name,None,{},None,None,None)
         self.points = points
@@ -59,7 +62,7 @@ class _Chosen(SemanticTracker):
     def recognize(self, rgb, depth, time, camera):
         if self.selection is not None or self.error is not None:
             return
-        found = discover_candidates(rgb,depth,camera)
+        found = self._discover(rgb,depth,camera)
         shares = [float(np.mean(_close_to(self.points,c.grasp_cloud[0],.012))) for c in found]
         if not shares or max(shares)<.5:
             self.error = SelectionError("The object is no longer where it was seen.",status="target_lost",query=self.query)
@@ -274,7 +277,7 @@ class SimulatedWorld:
 
     def observe(self, names, known):
         frame = self._still()
-        found = discover_candidates(frame.rgb,frame.depth,self.camera)
+        found = calibrated_candidates(frame.rgb,frame.depth,self.camera)
         image = places.point_image(frame.depth,self.camera)[frame.depth>0]
         objects = {}
         again = {name:self._again(name,known.get(name),frame,found,image) for name in names}

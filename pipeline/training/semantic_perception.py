@@ -101,13 +101,19 @@ def components(mask, points):
             yield np.asarray(pixels).T
 
 
-def proposal_components(parts, points, scale, eye):
+def proposal_components(parts, points, scale, eye, *, calibrated=False):
     parts = tuple(parts)
     sizes = [len(y) for y,_ in parts]
     boxes = [(int(x.min()),int(y.min()),int(x.max()),int(y.max())) for y,x in parts]
     eligible = [i for i,(l,t,r,d) in enumerate(boxes)
                 if sizes[i]<=450*scale**2 and r-l<=50*scale and d-t<=55*scale]
     roots = list(range(len(parts)))
+    # The nearer side of a curved object can lie between two samples. It is
+    # not a third surface hiding a gap between them.
+    if calibrated:
+        labels = np.full(points.shape[:2],-1,dtype=np.int32)
+        for i,(ys,xs) in enumerate(parts):
+            labels[ys,xs] = i
 
     def root(i):
         while roots[i]!=i:
@@ -147,7 +153,11 @@ def proposal_components(parts, points, scale, eye):
             # Require an observed foreground occluder, not an empty gap.
             delta = np.linalg.norm(center-eye,axis=1)
             expected = np.minimum(np.linalg.norm(first-eye,axis=1),np.linalg.norm(last-eye,axis=1))
-            if np.any((np.linalg.norm(first-last,axis=1)<.046) & (delta>.10) & (delta+.018<expected)):
+            interrupted = (delta>.10) & (delta+.018<expected)
+            if calibrated:
+                blocker = np.array([root(i) for i in roots]+[-1])[labels[mid[:,0],mid[:,1]]]
+                interrupted &= (blocker!=a) & (blocker!=b)
+            if np.any((np.linalg.norm(first-last,axis=1)<.046) & interrupted):
                 boxes[a],sizes[a],roots[b] = union,sizes[a]+sizes[b],a
     buckets = {}
     for i,part in enumerate(parts):
@@ -193,9 +203,9 @@ def depth_estimate(xyz, support, eye):
     return Estimate(LABEL,tuple(center),tuple(extent),len(xyz),1.,"tracked")
 
 
-def _depth_proposals(valid, points, support, above, scale, eye, plane):
+def _depth_proposals(valid, points, support, above, scale, eye, plane, *, calibrated):
     regular = np.zeros_like(valid)
-    for ys,xs in proposal_components(components(above,points),points,scale,eye):
+    for ys,xs in proposal_components(components(above,points),points,scale,eye,calibrated=calibrated):
         if not _within(ys,xs,scale,SEEN_AT_MOST):
             if (scale==1 or not _within(ys,xs,scale,LARGE_AT_MOST)
                     or np.quantile(points[ys,xs,2],.04)-support>RESTS):
@@ -248,6 +258,11 @@ def _thin_surface_components(valid, points, support, plane, claimed):
             yield ys,xs
 
 
+def calibrated_candidates(rgb, depth, camera):
+    """Opt in for calibrated recognition. Legacy cascade and standalone geometry keep the original fragments."""
+    return discover_candidates(rgb,depth,dict(camera,calibrated_proposals=True))
+
+
 def discover_candidates(rgb, depth, camera):
     points = point_image(depth,camera)
     support_data = _depth_support(depth,points,camera)
@@ -260,7 +275,9 @@ def discover_candidates(rgb, depth, camera):
     candidates = []
     thin_enabled = scale==1 and camera.get("thin_surface_association",False)
     claimed = np.zeros_like(valid) if thin_enabled else None
-    for ys,xs,proposal_support,shallow in _depth_proposals(valid,points,support,above,scale,eye,plane):
+    proposals = _depth_proposals(valid,points,support,above,scale,eye,plane,
+                                 calibrated=camera.get("calibrated_proposals",False))
+    for ys,xs,proposal_support,shallow in proposals:
         if claimed is not None:
             claimed[ys,xs] = True
         xyz = points[ys,xs]
@@ -1351,10 +1368,18 @@ class SemanticTracker:
         self.selection = None
         self.error = None
 
+    @property
+    def _calibrated(self):
+        return self.competition is not None and SELECTOR=="calibrated"
+
+    def _discover(self,rgb,depth,camera):
+        discover = calibrated_candidates if self._calibrated else discover_candidates
+        return discover(rgb,depth,camera)
+
     def recognize(self,rgb,depth,time,camera):
         if self.selection is not None or self.error is not None:
             return
-        self._choose(discover_candidates(rgb,depth,camera),rgb,depth,camera)
+        self._choose(self._discover(rgb,depth,camera),rgb,depth,camera)
 
     @property
     def looking_again(self):
@@ -1368,7 +1393,7 @@ class SemanticTracker:
 
     def _choose(self, candidates, rgb, depth, camera, closer=None):
         try:
-            calibrated = self.competition is not None and SELECTOR=="calibrated"
+            calibrated = self._calibrated
             if calibrated:
                 selected,selection = self._select_calibrated(candidates,rgb,depth,camera,closer)
                 estimate = selected.estimate
@@ -1495,7 +1520,7 @@ class SemanticTracker:
             candidates = ()
         else:
             camera = dict(self.camera,thin_surface_association=True) if surface_association else self.camera
-            candidates = discover_candidates(rgb,depth,camera)
+            candidates = self._discover(rgb,depth,camera)
         estimate = None
         if prior.pos_base is not None and not self.surface_locked:
             nearby = sorted((np.linalg.norm(np.subtract(c.estimate.pos_base,prior.pos_base)),i)

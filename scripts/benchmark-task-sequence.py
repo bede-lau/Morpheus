@@ -77,13 +77,14 @@ SHOWN = 66900000
 def point_out(kind, session):
     """One picture of the object from a scene of its own, where the evaluator points at it as a person would."""
     from pipeline.training import semantic_model, semantic_perception, semantic_ranking
+    discover = getattr(semantic_perception,"calibrated_candidates",semantic_perception.discover_candidates)
     for seed in range(SHOWN+100*session,SHOWN+100*session+40):
         rng = np.random.default_rng(seed)
         others = [str(k) for k in rng.choice([k for k in (*KINDS,"book") if k!=kind],2,replace=False)]
         view = dict(seed=seed,station=("kitchen","workshop")[seed%2],layout="tabletop",wide=bool(seed//2%2),duplicate=None,
                     categories=[scenes.asset(k) for k in rng.permutation([kind,*others])])
         rgb,depth,shown,camera,truth = scenes.frame(view)
-        for c in semantic_perception.discover_candidates(rgb,depth,camera):
+        for c in discover(rgb,depth,camera):
             i = scenes.owner(c,shown,camera)
             if i>=0 and view["categories"][i]==scenes.asset(kind) and len(c.grasp_cloud[0])>=100:
                 fine = scenes.frame(view,8)
