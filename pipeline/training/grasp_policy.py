@@ -15,7 +15,7 @@ from .policy_interface import Done, Episode, Look, Setpoint, Stop
 from .policy_perception import clusters, make_target, seen_past, visibility, without_hand
 from .semantic_perception import discover_candidates, point_image
 
-VERSION = 3
+VERSION = 4
 ATTEMPTS = 4
 MIN_SCORE = .08
 GONE = .22              # share of the remembered surface the camera now sees past
@@ -280,6 +280,18 @@ class GraspPolicy:
             self.low = now.tool[2] if self.low is None else self.low
             if now.tool[2]<min(self.low+.05,self.clear_height)-.001:
                 return self._to(*now.tool[:2],min(now.tool[2]+.003,self.clear_height),now.yaw,0.,"travel")
+            if now.tool[2]>=self.clear_height-.004:
+                return self._look("clearance")
+        return self._draw_back(seen,now)
+
+    def _after_clearance(self, seen, now):
+        """An open finger can still hook the object. Check before sweeping sideways."""
+        held = self._between(seen)
+        if held is not None and held[1]+held[2]>np.max(self.target.points[:,2])+TEST_RISE:
+            return Stop("The object may still be caught on the open hand. Stopped before moving sideways.","release_uncertain")
+        self._enter("draw_back")
+
+    def _draw_back(self, seen, now):
         x,y = self.rig.aside(now.tool)
         if not self._there(now,x,y,self.clear_height):
             up = now.tool[2]<self.clear_height-.004

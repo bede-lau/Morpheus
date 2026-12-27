@@ -245,6 +245,20 @@ def test_unsafe_contact_and_camera_faults_end_the_task_for_good(tmp_path, code, 
     assert caught.value.code=="checkpoint_final" and len(room.log)==act+1
 
 
+def test_a_snag_cannot_be_reopened_by_an_approved_rollback(tmp_path):
+    room,path = Room(),tmp_path/"c.json"
+    room.provenance = {"policy":4,"grasp_model":"weights"}
+    room.faults[0] = "release_uncertain"
+    drive(room,path)
+    before,commands = path.read_bytes(),room.commands
+    assert S.load(path)["schema"]==2  # the version 3 reader rejects anything except schema 1
+    room.provenance = {"policy":3,"grasp_model":"weights"}
+    with pytest.raises(S.CheckpointError) as caught:
+        S.resume(path,room,accept_policy="weights",operator="Sam",approved=("weights",))
+    assert caught.value.code=="checkpoint_final"
+    assert room.commands==commands and path.read_bytes()==before
+
+
 @pytest.mark.parametrize("code",sorted(S.RETRY))
 def test_replanning_is_bounded(tmp_path, code):
     room = Room()

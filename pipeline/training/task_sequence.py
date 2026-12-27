@@ -15,6 +15,9 @@ from tempfile import NamedTemporaryFile
 from . import task_plan
 
 SCHEMA = 1
+# Older workers allow resuming unknown stops. Only checkpoints with the new terminal stop
+# need a new schema, so an approved rollback can still resume ordinary interrupted tasks.
+SNAG_SCHEMA = 2
 STEP_REPLANS = 2
 TASK_REPLANS = 3
 UNCLEAR = .04           # m more that the camera must see after a try that failed or that nobody saw the end of
@@ -25,7 +28,7 @@ POLICY_KEYS = {"policy","grasp_model"}      # what may differ when an operator l
 RETRY = {"slipped","missed","loose","slip","lift_short","grasp_miss","destination_moved","target_moved","placement_unverified","not_complete"}
 # Nothing the robot saw can be trusted, or it touched what it should not have.
 NEVER_RESUMED = {"not_confirmed","blind","stale_observation","invalid_observation","distractor_contact","fixture_contact","distractor_motion","unverified_target",
-                 "neighbour_moved","unstable","wrong_identity","grader_disagrees",
+                 "neighbour_moved","unstable","wrong_identity","grader_disagrees","release_uncertain",
                  "carry_lost","carry_unseen","carry_slipping","identity_conflict"}
 REASONS = {
     "absent":"I cannot find it in view.",
@@ -133,9 +136,11 @@ def load(path):
         raise CheckpointError("checkpoint_corrupt") from exc
     if not isinstance(record,dict) or record.get("sha256")!=_digest(record):
         raise CheckpointError("checkpoint_corrupt")
-    if record.get("schema")!=SCHEMA:
+    if record.get("schema") not in (SCHEMA,SNAG_SCHEMA):
         raise CheckpointError("checkpoint_schema")
     try:
+        if record["schema"]==SNAG_SCHEMA:
+            assert record["status"]=="stopped" and record["stop"]["code"]=="release_uncertain"
         plan = task_plan.validate(record["plan"],record["text"])
         steps = record["steps"]
         assert len(steps)==len(plan.steps) and record["status"] in _STATUS
@@ -186,7 +191,8 @@ class Run:
 
     def _stop(self, code, reason=None, status="stopped", i=None, state=None):
         steps = self._step(i,state=state) if state else self.record["steps"]
-        self._write(status=status,steps=steps,stop=dict(code=code,reason=reason or REASONS.get(code,"I stopped."),
+        schema = SNAG_SCHEMA if code=="release_uncertain" else SCHEMA
+        self._write(schema=schema,status=status,steps=steps,stop=dict(code=code,reason=reason or REASONS.get(code,"I stopped."),
                                                         step=None if i is None else i+1))
         return self.record
 

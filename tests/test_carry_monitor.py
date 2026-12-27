@@ -110,6 +110,25 @@ EVENTS = dict(
 
 
 class MonitorTests(unittest.TestCase):
+    def test_open_hand_clearance_uses_the_visible_surface_above_the_counter(self):
+        bench = Bench()
+        tool = bench.start+(0.,0.,.1)
+        now = Setpoint(tuple(tool),0.,0.)
+        for snag in (False,True):
+            policy = GraspPolicy(None)
+            policy.reset(bench.monitor.target,G1)
+            policy.skin = np.array([HAND])
+            held = ((-.011,0.,0.),bench.block,RED) if snag else None
+            others = bench.others if snag else [*bench.others,(bench.start,bench.block,RED)]
+            rgb,depth = draw(tool,0.,held,others)
+            seen = PolicyInput(.05,rgb,depth,CAMERA,(now,now),None,Detail(rgb,depth,CAMERA))
+            stop = policy._after_clearance(seen,now)
+            if snag:
+                self.assertEqual(stop.code,"release_uncertain")
+            else:
+                self.assertIsNone(stop)
+                self.assertEqual(policy.phase,"draw_back")
+
     def test_a_healthy_carry_and_set_down_never_stops(self):
         bench = Bench()
         self.assertIsNone(bench.carry(30))
