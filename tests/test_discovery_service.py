@@ -87,7 +87,7 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
         shown = await (await self.client.get(PREFIX+"/examples?room=kitchen")).json()
         there = {item["category"] for item in semantic_scene.scene(0)}
         for text in (*shown["language_examples"],*shown["policy_examples"],*shown["step_examples"]):
-            named = {kind for kind in semantic_scene.catalogue() if kind in text.lower()}
+            named = {kind for kind in semantic_scene.catalogue() if kind in text.lower().replace("water bottle","" if kind=="bottle" else "water bottle")}
             self.assertTrue(named and named<=there and named<={"cup","sponge","water bottle"},(text,there))
 
     async def test_custom_prop_validation_and_stationary_preview(self):
