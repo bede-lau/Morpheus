@@ -301,7 +301,7 @@ def test_a_large_thing_can_be_found_but_is_never_lifted(monkeypatch):
     model = Model("book",[{"request":8.}])
     found = perception.discover_candidates(rgb,depth,camera)
     assert ranking.locate(found,["book"],rgb,depth,camera,model)["book"][0] is found[0]
-    tracker = SimpleNamespace(query="book",competition=Model("book",[{"request":8.}]),reference=None,point=None,examples=None)
+    tracker = SimpleNamespace(query="book",competition=Model("book",[{"request":8.}]),reference=None,point=None,examples=None,album=None)
     with pytest.raises(perception.SelectionError,match="too large") as refused:
         perception.SemanticTracker._select_calibrated(tracker,found,rgb,depth,camera)
     assert refused.value.evidence["status"]=="too_large"
@@ -384,3 +384,18 @@ def test_the_list_knows_near_names_that_no_one_wrote_down_for_a_test():
 
 def test_an_everyday_two_word_name_is_not_split_but_a_new_phrase_is():
     assert ranking.describing_word("water bottle")=="" and ranking.describing_word("fish-shaped spoon")=="fish"
+
+
+def test_a_rooms_own_pictures_count_only_after_the_name_failed_in_the_closer_picture():
+    """Several names at once use the same rule as one name: the pictures of a room's model help, and the answer says so."""
+    visible = [SimpleNamespace(crop=None,foreground=0),SimpleNamespace(crop=None,foreground=1)]
+    album = SimpleNamespace(alike=lambda crops,model:np.array([.95,.40]))
+    def ask(name_finds):
+        return lambda memory: ((1,"selected",dict(branch="joint")) if name_finds else (0,"selected",dict(branch="saved-picture")) if memory==0
+                               else (None,"unsure",{}))
+    assert ranking._with_album(ask(False),album,visible,None,None)[0] is None               # the first picture alone never asks for it
+    index,_,evidence = ranking._with_album(ask(False),album,visible,None,"closer")
+    assert index==0 and evidence["matched_by"]=="picture"
+    index,_,evidence = ranking._with_album(ask(True),album,visible,None,"closer")
+    assert index==1 and evidence["matched_by"]=="name"
+    assert ranking._with_album(ask(False),None,visible,None,"closer")[0] is None

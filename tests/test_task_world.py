@@ -486,7 +486,7 @@ def test_shape_tells_a_moved_object_from_a_tipped_one():
 def test_an_unsure_name_gets_a_closer_picture_without_any_motion(tmp_path, station):
     """The first picture settles nothing. The second look must be of the same moment, twice as fine, and for all names at once."""
     asked = []
-    def locate(found, names, rgb, depth, camera, model, *, closer=None, examples=None):
+    def locate(found, names, rgb, depth, camera, model, *, closer=None, examples=None, albums=None):
         asked.append((tuple(names),None if closer is None else closer[0].shape))
         return {n:(None,dict(status="absent",query=n,look_again=True)) if closer is None else (None,dict(status="unsure",query=n)) for n in names}
     items = semantic_scene.scene(82000000,categories=("cup","sponge"))
