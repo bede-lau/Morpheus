@@ -71,8 +71,10 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
           wrist_yaw=False):
     root = ET.Element("mujoco", model="G1 kitchen cupboard")
     ET.SubElement(root, "compiler", angle="radian")
+    # With the default pyramidal cone and impratio 1, a held object creeps out of a grip that is strong enough.
+    # The SO-101 bench uses the same two settings.
     ET.SubElement(root, "option", timestep=str(timestep), integrator="implicitfast",
-                  iterations=str(iterations), gravity="0 0 -9.81")
+                  iterations=str(iterations), gravity="0 0 -9.81", cone="elliptic", impratio="10")
     default = ET.SubElement(root, "default")
     ET.SubElement(default, "geom", condim="4", friction=_vec((.9*friction_scale,.008,.001)),
                   solref=".008 1")
