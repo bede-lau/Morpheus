@@ -37,33 +37,31 @@ def _can(radius, half, z, shade=1., x=0., y=0.):
     return dict(shape="cylinder",size=(radius,half),xyz=(x,y,z),yaw=0.,shade=shade)
 
 
-def _wall(radius, thick, half, z, n=12, shade=1.):
-    return [_box((radius*math.tan(math.pi/n),thick,half),(radius*math.cos(a),radius*math.sin(a),z),a+math.pi/2,shade)
-            for a in np.arange(n)*math.tau/n]
-
-
 def families(rng):
-    """Shapes that neither the trainer nor an earlier benchmark uses. Half extents in metres, resting on z = 0."""
+    """Shapes that no trainer and no earlier grasp benchmark uses. Half extents in metres, resting on z = 0."""
     u = lambda low,high: float(rng.uniform(low,high))
-    r,h = u(.026,.040),u(.010,.018)
-    goblet = u(.022,.030),u(.012,.020)
-    waist = u(.020,.034)
-    a,b,t = u(.028,.052),u(.018,.036),u(.008,.014)
-    step = u(.010,.016)
-    hub = u(.024,.040)
+    a,b,t,h=u(.028,.044),u(.020,.032),u(.006,.009),u(.018,.028)
+    side,wall=u(.050,.072),u(.005,.008)
+    rail,gap=u(.040,.056),u(.018,.030)
+    mouth,rise=u(.026,.042),u(.006,.010)
+    arm=u(.014,.022); off=.8*arm
+    tall,low=u(.028,.036),u(.014,.022)
+    bar=u(.030,.043)
     return {
-        "bowl":[_can(.6*r,.004,.004),*_wall(.72*r,.004,h*.6,.008+h*.6),*_wall(r,.004,h*.6,.008+1.6*h,shade=.9)],
-        "goblet":[_can(goblet[0],.004,.004),_can(.010,goblet[1],.008+goblet[1],.85),_can(goblet[0]*.95,.018,.026+2*goblet[1])],
-        "hourglass":[_can(waist,.011,.011),_can(waist*.6,.012,.034,.85),_can(waist,.011,.057)],
-        "tee":[_box((a,t,.022),(0,0,.022)),_box((t,b*.6,.022),(0,t+b*.6,.022),0.,.85)],
-        "zigzag":[_box((a*.5,t,.020),(-a*.45,-t*.9,.020)),_box((a*.5,t,.020),(a*.45,t*.9,.020),0.,.85)],
-        "stairs":[_box((a,b,step),(0,0,step)),_box((a*.66,b,step),(-a*.34,0,3*step),0.,.92),_box((a*.33,b,step),(-a*.67,0,5*step),0.,.85)],
-        "wheel":[_can(hub,.009,.009),_can(hub*.45,.012,.030,.8)],
-        "clamp":[_box((t,b,.024),(t-a*.8,0,.024)),_box((a*.8,t,.024),(0,t-b,.024),0.,.9),_box((t,b*.6,.024),(a*.8-t,-b*.4,.024),0.,.85)],
+        "comb":[_box((a,t,h),(0,-b,h)),*[_box((t,b,h),(x,0.,h),0.,.85) for x in (t-a,0.,a-t)]],
+        "triangle":[_box((side/2,wall,h),(side/(2*math.sqrt(3))*math.cos(q),side/(2*math.sqrt(3))*math.sin(q),h),q+math.pi/2,1-.08*k)
+                    for k,q in enumerate((math.pi/2,math.pi*7/6,math.pi*11/6))],
+        "ladder":[_box((rail,.007,.020),(0,s*gap,.020)) for s in (-1,1)]+[_box((.006,gap,.010),(x,0,.020),0.,.85) for x in (-.6*rail,0.,.6*rail)],
+        "funnel":[_can(mouth*(.45+.55*k/3),rise,rise*(2*k+1),1-.06*k) for k in range(4)],
+        "pinwheel":[_box((arm,.007,h),(math.cos(q)*off-math.sin(q)*.007,math.sin(q)*off+math.cos(q)*.007,h),q,1-.05*k)
+                    for k,q in enumerate(np.arange(4)*math.pi/2)],
+        "towers":[_box((a,.8*b,.005),(0,0,.005)),_box((.32*a,.7*b,tall),(-.6*a,0,.010+tall),0.,.9),_box((.32*a,.7*b,low),(.6*a,0,.010+low),0.,.82)],
+        "lattice":[_box((bar,.006,.012),(0,s*.45*bar,.012)) for s in (-1,1)]+[_box((.006,bar,.012),(s*.45*bar,0,.036),0.,.85) for s in (-1,1)],
+        "cradle":[_box((a,b,.007),(0,0,.007)),*[_box((.007,b,h),(s*(a-.007),0,.014+h),0.,.88) for s in (-1,1)]],
     }
 
 
-FAMILIES = ("bowl","goblet","hourglass","tee","zigzag","stairs","wheel","clamp")
+FAMILIES = ("comb","triangle","ladder","funnel","pinwheel","towers","lattice","cradle")
 LAYOUTS = ("tabletop","pantry","scatter","huddle")      # the last two are used by no trainer and no saved skill
 
 

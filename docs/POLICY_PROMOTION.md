@@ -54,9 +54,28 @@ safely makes neither. In the same change the watch for harm became longer, which
 
 A rejection is final. A changed split, rule, policy code, robot or incumbent means a new evaluation.
 
-**What the sample can show.** A stage has 400 starts with unseen families and 240 with earlier tasks. A candidate that truly gains 6 points and loses
-2 passes a stage with 87% probability, 8 and 2 with 99%, and one that is no better with under 5%. Rule 3 is strict: a candidate that is
-equal on earlier tasks but wins and loses 1% of them passes a stage only about 60% of the time. No unsafe episode in 676 starts still allows a true rate of up to 0.4%.
+**What the sample can show.** A stage has 740 starts: 448 with unseen shapes (192 lifts, 256 moves), 256 with earlier objects (half lifts, half moves),
+24 whole requests with recognition and 12 for an object that is not there. A candidate that truly gains 5 points and loses 1 passes rule 2 in one
+stage with 97% probability, 8 and 2 with 99%, and one that is no better with under 5%. Rule 3 is strict: a candidate that is
+equal on earlier tasks but wins and loses 1% of them passes a stage only about 60% of the time. No unsafe episode in 740 starts still allows a true rate of up to 0.4%.
+
+**This gate may reject every policy until moves get safer.** Rule 1 allows no unsafe episode at all, so a policy with a small true rate of unsafe
+episodes will usually fail, however much better it is:
+
+| True rate of unsafe episodes | Passes rule 1 in one stage | In both |
+|---|---|---|
+| 0.01% | 93% | 86% |
+| 0.02% | 86% | 74% |
+| 0.05% | 69% | 48% |
+| 0.1% | 48% | 23% |
+| 0.2% | 23% | 5% |
+| 0.5% | 2% | 0.1% |
+| 1% | 0.1% | 0% |
+
+The limit stays at zero because the issue asks for it. If no candidate passes, the report says so and the limit is not raised.
+
+**The stand-in.** `scripts/promotion-passing.py` walks one promotion through the whole gate in a registry of its own. Its incumbent is made bad on purpose
+and its candidate is the ordinary first policy. It shows that the path works. It is not a learned improvement.
 
 ## What training and prompts may see
 
@@ -85,4 +104,6 @@ The digests expose accidents and careless edits. They do not stop someone who ca
 
 - Only grasp weights can be promoted. New policy code is a new release and needs a new comparison.
 - The target starts are given the correct visible surface, so they measure the hand and not recognition. A smaller group runs the whole request.
+- The split is a draft until a commit freezes it under a new id. Some unseen shapes resemble shapes that the second scorer was trained on
+  (pinwheel and cross, lattice and cased, towers and stack). Comb and pinwheel were used elsewhere for recognition only.
 - The gate measures these families, layouts and stations. It says nothing about others or about a real robot.

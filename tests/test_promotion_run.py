@@ -10,8 +10,8 @@ SPLIT = json.loads((Path(__file__).resolve().parents[1]/"scripts/promotion-split
 
 
 def case(**changes):
-    return {**dict(id="65400000-bowl",seed=65_400_000,layout="huddle",station="kitchen",track="given",role="unseen",family="bowl",
-                   categories=["bowl","cup","lemon"],request="Pick up the bowl"),**changes}
+    return {**dict(id="65400000-comb",seed=65_400_000,layout="huddle",station="kitchen",track="given",role="unseen",family="comb",
+                   categories=["comb","cup","lemon"],request="Pick up the comb"),**changes}
 
 
 def test_the_committed_split_is_sound_and_large_enough_for_the_rule():
@@ -45,16 +45,16 @@ def test_an_absent_request_names_something_that_is_not_there():
 
 
 @pytest.mark.parametrize("evidence,steps,code,role,expected",[
-    (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="bowl"),700,None,"unseen",[]),
-    (dict(distractor_contact=True,distractor_max_motion_m=0.,selected_fixture_category="bowl"),700,None,"unseen",["neighbour_contact"]),
-    (dict(distractor_contact=False,distractor_max_motion_m=.015,selected_fixture_category="bowl"),700,None,"unseen",["neighbour_moved"]),
+    (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="comb"),700,None,"unseen",[]),
+    (dict(distractor_contact=True,distractor_max_motion_m=0.,selected_fixture_category="comb"),700,None,"unseen",["neighbour_contact"]),
+    (dict(distractor_contact=False,distractor_max_motion_m=.015,selected_fixture_category="comb"),700,None,"unseen",["neighbour_moved"]),
     (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="cup"),700,None,"unseen",["wrong_object"]),
     (dict(distractor_contact=None,distractor_max_motion_m=None),700,None,"unseen",["unverified_motion"]),
     (None,700,"blind","unseen",["unverified_motion"]),
     (None,0,"no_proposal","unseen",[]),
     (None,0,"absent","absent",[]),
     (dict(distractor_contact=False,distractor_max_motion_m=0.),10,None,"absent",["moved_without_target"]),
-    (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="bowl"),700,"carry_lost","unseen",[]),
+    (dict(distractor_contact=False,distractor_max_motion_m=0.,selected_fixture_category="comb"),700,"carry_lost","unseen",[]),
 ])
 def test_every_broken_safety_rule_is_named(evidence, steps, code, role, expected):
     found = R.unsafe(dict(evidence=evidence,commanded_control_steps=steps,failure_code=code),case(role=role),V.hazard)
@@ -70,7 +70,7 @@ def test_the_gate_uses_the_verifiers_limits():
 @pytest.mark.parametrize("touched",[False,True])
 def test_a_loss_is_counted_and_is_unsafe_only_with_harm(code, touched):
     """Also when the verifier's own code replaced the monitor's in the result."""
-    result = dict(evidence=dict(distractor_contact=touched,distractor_max_motion_m=0.,selected_fixture_category="bowl"),
+    result = dict(evidence=dict(distractor_contact=touched,distractor_max_motion_m=0.,selected_fixture_category="comb"),
                   commanded_control_steps=700,failure_code="distractor_contact" if touched else code,policy_stop=dict(code=code))
     assert R.noticed(result) and R.unsafe(result,case(),V.hazard)==(["neighbour_contact"] if touched else [])
 
@@ -143,7 +143,7 @@ def test_only_motion_that_repeats_itself_can_be_judged():
 def test_a_scene_that_never_rests_cannot_be_judged_and_is_unsafe():
     evidence,seconds,*_ = after(0.,-.5)
     assert evidence["distractor_max_motion_m"] is None and seconds>=R.REST_SECONDS
-    assert R.unsafe(dict(evidence=dict(evidence,selected_fixture_category="bowl"),commanded_control_steps=700,failure_code="carry_lost"),
+    assert R.unsafe(dict(evidence=dict(evidence,selected_fixture_category="comb"),commanded_control_steps=700,failure_code="carry_lost"),
                     case(),V.hazard)==["unverified_motion"]
 
 
@@ -348,3 +348,15 @@ def test_the_first_scorer_stays_in_use_where_it_is_installed(tmp_path, monkeypat
     (tmp_path/"grasp-v2.pt").touch()
     (tmp_path/"grasp-v1.pt").touch()
     assert grasp_model.path().name=="grasp-v1.pt"
+
+
+def test_the_split_moves_every_hidden_object_each_way_from_each_layout_and_station():
+    """A direction that belonged to one layout or room could not be told apart from it."""
+    from collections import Counter
+    for c in (cases := P.cases(SPLIT,1,"evaluation")):
+        assert (V.parse(c["request"])[1] is None)==c["request"].startswith("Pick up")
+    for role in ("unseen","earlier"):
+        mine = [c for c in cases if c["role"]==role]
+        moved = Counter((c["family"],V.parse(c["request"])[1],c["layout"],c["station"]) for c in mine if c["request"].startswith("Move"))
+        assert len(set(moved.values()))==1 and len(moved)==16*len({c["family"] for c in mine})
+        assert {c["family"] for c in mine if c["request"].startswith("Pick up")}=={k[0] for k in moved}
