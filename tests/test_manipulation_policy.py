@@ -434,9 +434,10 @@ class TaskTests(unittest.TestCase):
         good = dict(task="Pick up the cup",provenance=current,grasp_memory=dict(rise=.5,yaw=0.,elongation=2.),
                     visual_reference=reference)
         self.assertEqual(V._check_skill(good,"Lift the cup","cup",current)[1],good["grasp_memory"])
+        V._check_skill(dict(good,shown=[reference]),"Pick up the cup","cup",current)       # a person once pointed it out
         for change in (dict(provenance=dict(schema=0)),dict(task="Pick up the lemon"),dict(visual_reference=[2.]+reference[1:]),
                        dict(grasp_memory=dict(rise=math.nan,yaw=0.,elongation=2.)),dict(grasp_memory=dict(rise=.5,yaw=9.,elongation=2.)),
-                       dict(grasp_memory=dict(rise=.5)),dict(task="Move the cup to the left")):
+                       dict(grasp_memory=dict(rise=.5)),dict(task="Move the cup to the left"),dict(shown=[[1.,2.]]),dict(shown="cup")):
             with self.assertRaises(ValueError,msg=change):
                 V._check_skill(dict(good,**change),"Pick up the cup","cup",current)
 

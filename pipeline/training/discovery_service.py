@@ -4,6 +4,7 @@ import asyncio
 from base64 import b64encode
 from dataclasses import asdict
 import json
+import math
 import re
 import secrets
 from tempfile import NamedTemporaryFile
@@ -153,7 +154,8 @@ class DiscoveryJobs:
             return True
 
     def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
-               controller="search", station=None, room_digest=None):
+               controller="search", station=None, room_digest=None, point=None, answers=None):
+        """``point`` is where a person pointed in the picture of ``answers``, a finished run that asked which object was meant."""
         record = None
         if controller=="steps" and not is_room(room):
             return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
@@ -242,6 +244,10 @@ class DiscoveryJobs:
             run["props"] = list(props)
         if prop_revision is not None:
             run["prop_revision"] = prop_revision
+        if point is not None:
+            run.update(point=list(point),answers=answers["id"])
+            if answers.get("prop_revisions"):
+                run["prop_revisions"] = answers["prop_revisions"]       # exactly the props in that picture
         return self._begin(run,seed,scene if record else None,workplace and workplace[0])
 
     def _launch_steps(self, room, text, *, seed, variation, layout, props, prop_revision, station,
@@ -520,16 +526,19 @@ class DiscoveryJobs:
         """One closed-loop episode, three unseen starts, then a saved skill. Physics grades each of them."""
         task,library = run["task"],self.storage/vision_manipulation.LIBRARY_NAME
         scene = dict(seed=run["seed"],layout=run["layout"],categories=run.get("props"),station=run["station"],
-                     prop_revision=run.get("prop_revision"),check=check,control_counter=control_counter)
+                     prop_revision=run.get("prop_revisions") or run.get("prop_revision"),check=check,control_counter=control_counter)
         if place is not None:
             scene = dict(seed=run["seed"],room=place,check=check,control_counter=control_counter)
             library = self._room_library(run,vision_manipulation.LIBRARY_NAME)
-        skill = vision_manipulation.load_skill(library,task)
+        # An answer is about this picture, so it starts from the person's point and not from a saved skill.
+        point = run.get("point")
+        skill = None if point is not None else vision_manipulation.load_skill(library,task)
         source = "vision_policy" if skill is None else "saved_policy"
 
         def attempt(saved):
             origin = dict(source="reuse" if saved is not None else "policy")
-            return vision_manipulation.run(task,skill=saved,progress=lambda p:set_progress(dict(p,**origin)),**scene)
+            return vision_manipulation.run(task,skill=saved,progress=lambda p:set_progress(dict(p,**origin)),
+                                           **({} if point is None else dict(point=point)),**scene)
 
         nominal = attempt(skill)
         # A camera or perception stop is final, and so is an unsafe run or a lost carry. Only a failed grasp may be retried without the saved skill.
@@ -640,6 +649,23 @@ def run_busy(training_jobs, discovery_jobs):
     return discovery_jobs.active or any(job.active for job in training_jobs.values())
 
 
+def question_of(run):
+    """The question a finished run ended with, or an error. Only such a run can be answered."""
+    question = (run.get("recognition") or {}).get("question")
+    if run.get("controller")!="vision" or run.get("status")!="failed" or run.get("failure_code")!="unsure" or not question:
+        raise ValueError("This run did not ask which object is meant.")
+    return question
+
+
+def answer_point(data, question):
+    """A click in the question's picture, in its pixels from the top left."""
+    point = data.get("point") if isinstance(data,dict) and set(data)=={"point"} else None
+    if (not isinstance(point,list) or len(point)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in point)
+            or not 0<=point[0]<question["width"] or not 0<=point[1]<question["height"]):
+        raise ValueError("Expected a point inside the picture, as [x, y] in its pixels.")
+    return point
+
+
 def register_discovery(service, prefix, discovery, creation, busy):
     from aiohttp import web
 
@@ -692,6 +718,20 @@ def register_discovery(service, prefix, discovery, creation, busy):
         if not isinstance(data,dict) or set(data)!={"task"} or not isinstance(data["task"],str) or len(data["task"])>500:
             raise ValueError("Expected a task.")
         return web.json_response(task_service.preview(data["task"]))
+
+    async def answer(req):
+        """Repeat the asking run's request on the same scene, with the object a person points at."""
+        asked = discovery.read(req.match_info["id"])
+        if asked is None:
+            raise web.HTTPNotFound()
+        point = answer_point(await req.json(),question_of(asked))
+        async with creation:
+            if busy():
+                raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
+            pinned = (dict(room_digest=asked["room_revision"]["digest"]) if is_room(asked["room"]) else
+                      dict(layout=asked["layout"],props=asked.get("props"),prop_revision=asked.get("prop_revision"),station=asked["station"]))
+            run = discovery.launch(asked["room"],asked["task"],seed=asked["seed"],controller="vision",point=point,answers=asked,**pinned)
+        return web.json_response(run,status=202)
 
     async def preview(req):
         data = await req.json()
@@ -776,4 +816,5 @@ def register_discovery(service, prefix, discovery, creation, busy):
     service.router.add_get(path+"/{id}",read)
     service.router.add_get(path+r"/{id}/camera/{k:[0-9]{1,2}}",camera)
     service.router.add_post(path+"/{id}/cancel",cancel)
+    service.router.add_post(path+"/{id}/answer",answer)
     service.router.add_post(path+"/{id}/{action:pause|resume}",pause)
