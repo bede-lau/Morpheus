@@ -7,6 +7,8 @@ from pathlib import Path
 
 from aiohttp import web
 
+from pipeline.training import compute
+
 from . import store as db
 from .arm_jobs import ArmJobs
 
@@ -142,6 +144,12 @@ class Capture:
         name = request.match_info["file"]
         if name == "arm":
             return web.json_response(self.arms.status(key))
+        if name == "so101.json" and (self.arms.status(key) or {}).get("status") == "complete":
+            if not (folder / name).is_file():
+                raise web.HTTPNotFound()
+            return web.FileResponse(folder / name, headers={
+                "Content-Disposition": 'attachment; filename="so101.json"',
+            })
         if name == "so101.pt" and (self.arms.status(key) or {}).get("status") == "complete":
             return web.FileResponse(
                 folder / name, headers={"Content-Type": "application/octet-stream"}
@@ -181,6 +189,11 @@ def app():
     cap = Capture()
     instance = web.Application(middlewares=[local], client_max_size=2 * 1024**2)
     instance.cleanup_ctx.append(cap.lifecycle)
+
+    async def training_options(request):
+        return web.json_response(await asyncio.to_thread(compute.choices))
+
+    instance.router.add_get("/api/compute", training_options)
     instance.router.add_get("/api", cap.index)
     instance.router.add_post("/api/{op}", cap.action)
     instance.router.add_get("/api/{id}/{file}", cap.file)

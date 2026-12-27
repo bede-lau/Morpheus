@@ -1,7 +1,8 @@
 import {ReuiSelect} from './reui-dropdown';
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ArrowUp, Play, RotateCcw, Square} from 'lucide-react';
+import {ArrowLeft, ArrowUp, Download, Play, RotateCcw, Square, Upload, X} from 'lucide-react';
 import {Brand} from './brand';
+import {unzlibSync} from 'fflate';
 import {armScene, rest} from './so101-scene';
 import './training.css';
 import './so101-training.css';
@@ -10,13 +11,20 @@ const example='Pick up the cube and place it in the bowl.';
 const url='/?view=train&robot=so101';
 const phases=['Reach','Close','Lift','Carry','Release','Settle'];
 type Trial={seed:number;placed:boolean;lifted:boolean;height:number;error:number;bowl:number[];settledMs:number};
-type Clip=Trial & {frames:number[][];update:number};
-type Point={update:number;episodes:number;placed:number;lifted:number;trials:number;reward:number|null};
+type Clip=Trial & {frames:number[][];update:number;camera?:{failure:string|null;snapshots?:string[];readings:{pickupPixels:number;rimPixels:number}[]}};
+type Setup={device:string;sensor:string;gpu?:string};
+type Choices={cuda:boolean;modal:boolean;image:string;gpus:string[];workers:string[]};
+const local:Choices={cuda:false,modal:false,image:'default',gpus:[],workers:[]};
+function hardware(setup:Setup){
+  return setup.device==='cpu'?'Local CPU':setup.device==='cuda'?'Local CUDA':
+    setup.device==='modal'?'Modal · '+setup.gpu:setup.device.replace('worker:','');
+}
+type Point={update:number;episodes:number;placed:number;lifted:number;trials:number;reward:number|null;solverLimitedWorlds?:number};
 type Job={
   id:string;request:string;robot:string;active:boolean;status:string;qualified:boolean;archived?:boolean;
   liveId:string|null;frame:(Trial & {state:number[]})|null;results:Trial[];
   logs:{message:string}[];version:string;
-  arm:{history:Point[];updates:number;batch:number;initial?:Clip;preview?:Clip;best?:number};
+  arm:{setup?:Setup;hardware?:string;workerSeconds?:number;imported?:boolean;history:Point[];updates:number;batch:number;initial?:Clip;preview?:Clip;best?:number};
 };
 const titles:Record<string,string>={checking:'Preparing the arm',training:'Training in MuJoCo',testing:'Testing new starts',
   ready:'Training complete',starting:'Starting trial',running:'Live trial',passed:'Cube placed',failed:'Trial failed',
@@ -30,6 +38,27 @@ async function request(id:string,body?:object,token?:string|null):Promise<Job>{
   const data=await res.json().catch(()=>null);
   if(!res.ok||data?.robot!=='so101'||!data.arm)throw new Error(data?.error??'SO-101 run unavailable. Check the local training service.');
   return data;
+}
+
+function SensorPreview({sample,phase}:{sample:string;phase:number}){
+  const ref=useRef<HTMLCanvasElement>(null);
+  useEffect(()=>{
+    const ctx=ref.current?.getContext('2d');
+    if(!ctx)return;
+    const image=ctx.createImageData(130,92);
+    ctx.clearRect(0,0,130,92);
+    try{
+      const input=Uint8Array.from(atob(sample),ch=>ch.charCodeAt(0));
+      const pixels=unzlibSync(input,{out:new Uint8Array(130*92)});
+      pixels.forEach((p,i)=>{
+        const rgb=p===254?[255,130,46]:p===255?[74,159,255]:p?[p*.78,p*1.24,p*1.14]:[12,26,24];
+        image.data.set([...rgb,255],4*i);
+      });
+      ctx.putImageData(image,0,0);
+    }catch{return;}
+  },[sample]);
+  return <figure className="arm-depth"><canvas width="130" height="92" ref={ref} aria-label="Measured range and color markers"/>
+    <figcaption>RGB-D · {['Reach','Grip','Carry'][phase]}</figcaption></figure>;
 }
 
 function Scores({points,total}:{points:Point[];total:number}){
@@ -48,6 +77,29 @@ function Scores({points,total}:{points:Point[];total:number}){
 
 export default function ArmTraining(){
   const [task,setTask]=useState(example);
+  const [choices,setChoices]=useState<Choices>(local);
+  const [device,setDevice]=useState('cpu');
+  const [gpu,setGpu]=useState('L4');
+  const [sensor,setSensor]=useState('state');
+  const [initial,setInitial]=useState<{name:string;policy:unknown}>();
+  const [consent,setConsent]=useState(false);
+  const remote=device==='modal'||device.startsWith('worker:');
+  const setup={device,sensor,...(device==='modal'?{gpu}:{}),...(remote?{consent}:{})};
+  useEffect(()=>{
+    fetch('/api/training/so101/compute',{cache:'no-store'}).then(async res=>{
+      if(res.ok)setChoices(await res.json());
+      else throw new Error();
+    }).catch(()=>setError('Local worker unavailable. Run python3 scripts/train.py from the repository.'));
+  },[]);
+  async function importPolicy(file:File){
+    setError('');setInitial(undefined);setConsent(false);
+    try{
+      if(file.size>256*1024)throw new Error();
+      const policy=JSON.parse(await file.text());
+      if(policy?.format!=='morpheus.so101.ppo.v1'||!['state','camera'].includes(policy.sensor)||!policy.weights)throw new Error();
+      setSensor(policy.sensor);setInitial({name:file.name,policy});
+    }catch{setError('Choose a compatible SO-101 PPO JSON policy under 256 KB.');}
+  }
   const [job,setJob]=useState<Job|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -64,6 +116,21 @@ export default function ArmTraining(){
   const canTest=job?.qualified&&!active&&!job.archived;
   const score=job?.results.filter(r=>r.placed).length??0;
   const clip=before?arm?.initial:arm?.preview;
+  const canSubmit=!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent);
+  const runSetup=arm?.setup??setup;
+  const label=hardware(runSetup);
+  const [shown,setShown]=useState<Clip>();
+  const phase=view.stage==='Reach'?0:['Close','Lift'].includes(view.stage)?1:2;
+  const sample=shown?.camera?.snapshots?.[phase];
+  const seen=shown?.camera?.readings[phase];
+  const [elapsed,setElapsed]=useState(0);
+  useEffect(()=>{
+    if(!active||live)return;
+    const start=Date.now();
+    setElapsed(0);
+    const timer=window.setInterval(()=>setElapsed(Math.floor((Date.now()-start)/1000)),1000);
+    return ()=>window.clearInterval(timer);
+  },[id,active,live]);
   latest.current=clip;
   useEffect(()=>{
     document.title='Train SO-101 · Morpheus';
@@ -71,7 +138,8 @@ export default function ArmTraining(){
     const saved=new URLSearchParams(location.search).get('run');
     if(saved&&/^[0-9a-f]{24}$/.test(saved)){
       setBusy(true);
-      request(saved).then(j=>{setJob(j);setTask(j.request);}).catch(e=>setError(e.message)).finally(()=>setBusy(false));
+      request(saved).then(j=>{setJob(j);setTask(j.request);
+        if(j.arm.setup){setSensor(j.arm.setup.sensor);setDevice(j.arm.setup.device);setGpu(j.arm.setup.gpu??'L4');}}).catch(e=>setError(e.message)).finally(()=>setBusy(false));
     }
     return ()=>scene.current?.dispose();
   },[]);
@@ -102,16 +170,17 @@ export default function ArmTraining(){
   useEffect(()=>{
     if(showTrial||live)return;
     if(!hasClip){
-      scene.current?.apply(rest,[.1,.115]);setView({label:'Tabletop preview',stage:'',height:0});return;
+      setShown(undefined);scene.current?.apply(rest,[.1,.115]);setView({label:'Tabletop preview',stage:'',height:0});return;
     }
     let current=latest.current!, start=performance.now(), previous=-1, raf=0;
     const tick=(now:number)=>{
       const i=Math.min(current.frames.length-1,Math.floor(Math.max(0,now-start)/(active?10:20)));
       if(i!==previous){
+        if(previous<0)setShown(current);
         const frame=current.frames[i];previous=i;
         scene.current?.apply(frame,current.bowl);
         const stage=i===current.frames.length-1?(current.placed?'Placed':'Missed'):phases[frame[0]];
-        setView({label:current.update?'Update '+current.update:'Untrained',stage,height:frame[9]-.018});
+        setView({label:current.update?'Update '+current.update:'Starting policy',stage,height:frame[9]-.018});
       }
       if(i===current.frames.length-1){
         if(!active)return;
@@ -128,7 +197,8 @@ export default function ArmTraining(){
   async function send(command?:'start'|'cancel'){
     setBusy(true);setError('');setBefore(false);restart(0);
     try{
-      const j=command?await request(id!,{text:command,liveId:job?.liveId}):await request('',{task,robot:'so101',room:'lab'});
+      const j=command?await request(id!,{text:command,liveId:job?.liveId}):await request('',{task,robot:'so101',room:'lab',setup,initial:initial?.policy});
+      if(!command)setConsent(false);
       setJob(j);history.replaceState(null,'',url+'&run='+j.id);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
@@ -143,7 +213,7 @@ export default function ArmTraining(){
           {['localhost','127.0.0.1'].includes(location.hostname)&&
             <a href="http://127.0.0.1:8791/" target="_blank" rel="noreferrer">Use a desk scan in Capture ↗</a>}
         </p>
-        <form onSubmit={e=>{e.preventDefault();void send();}}>
+        <form onSubmit={e=>{e.preventDefault();if(canSubmit&&!active)void send();}}>
           <label htmlFor="robot">Robot</label>
           <ReuiSelect id="robot" disabled={active||busy} value="so101" onChange={e=>location.assign('/?view=train&robot='+e.target.value)}>
             <option value="so101">SO-101 · Tabletop</option><option value="stretch">Stretch</option>
@@ -152,36 +222,86 @@ export default function ArmTraining(){
           <label htmlFor="task">What should it do?</label>
           <textarea id="task" rows={2} disabled={busy||active} value={task} onChange={e=>edit(e.target.value)}/>
           {status==='refine'&&<button type="button" onClick={()=>edit(example)}>Use suggested task</button>}
-          {!active&&!canTest&&<button type="submit" className="primary" disabled={busy||!task.trim()||task.length>4096}>Train and watch <ArrowUp size={17}/></button>}
+          {!active&&<>
+            <div className="arm-setup">
+              <div><label htmlFor="device">Compute</label>
+                <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);}}>
+                  <option value="cpu">Local CPU · Free</option>
+                  <option value="cuda" disabled={!choices.cuda}>Local NVIDIA GPU</option>
+                  <option value="modal" disabled={!choices.modal}>Modal cloud</option>
+                  {choices.workers.map(name=><option key={name} value={'worker:'+name}>{name}</option>)}
+                </ReuiSelect>
+              </div>
+              <div><label htmlFor="sensor">Observation</label>
+                <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);setConsent(false);}}>
+                  <option value="state">Simulator state</option><option value="camera">RGB-D camera</option>
+                </ReuiSelect>
+              </div>
+            </div>
+            {sensor==='camera'&&<p className="hint">Simulated depth and color markers with randomized lighting, grip friction and sensor noise.</p>}
+            {device==='modal'&&<>
+              <label htmlFor="gpu">Modal GPU · {choices.image} image</label>
+              <ReuiSelect id="gpu" aria-label="Modal GPU" value={gpu} disabled={busy} onChange={e=>{setGpu(e.target.value);setConsent(false);}}>
+                {choices.gpus.map(name=><option key={name}>{name}</option>)}
+              </ReuiSelect>
+            </>}
+            <div className="arm-import">
+              {initial?<button type="button" disabled={busy} onClick={()=>{setInitial(undefined);setConsent(false);}}>
+                <X size={15}/>Remove {initial.name}</button>:
+                <label className="arm-file"><Upload size={14}/>Import PPO policy
+                  <input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{
+                    const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPolicy(file);
+                  }}/></label>}
+              <details><summary>Compute setup</summary><p>
+                Run <code>python3 scripts/train.py</code> with <code>--cuda</code> for a local NVIDIA GPU or
+                {' '}<code>--modal</code> after signing in to Modal. Register other workers with <code>MORPHEUS_WORKERS</code>.
+                {' '}Import matching SO-101 PPO JSON weights to continue training.</p></details>
+            </div>
+            {remote&&<label className="arm-consent">
+              <input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
+              Send this task{initial?' and imported weights':''} to {hardware(setup)}. Usage charges may apply. Up to 15 minutes of training plus startup.
+            </label>}
+            {!canTest&&<button type="submit" className="primary" disabled={!canSubmit}>Train and watch <ArrowUp size={17}/></button>}
+          </>}
         </form>
         {active&&<div className="train-actions"><button disabled={busy||status==='cancelling'} onClick={()=>void send('cancel')}><Square size={12}/>Cancel</button></div>}
         {canTest&&<div className="train-actions"><button className="primary" disabled={busy} onClick={()=>void send('start')}><Play size={15}/>Try a fresh start</button>
-          <button disabled={busy} onClick={()=>void send()}>Retrain</button></div>}
+          <button disabled={!canSubmit} onClick={()=>void send()}>Retrain</button></div>}
         {error&&<p role="alert">{error}</p>}
         {job&&<section className="progress">
           <h2 role="status">{titles[status]??status}</h2>
+          <p className="hint">{label} · {runSetup.sensor==='camera'?'RGB-D':'Simulator state'}{arm?.imported?' · Imported weights':''}</p>
           {point&&arm&&<>
             <p>{point.episodes.toLocaleString()} / {(arm.batch*arm.updates).toLocaleString()} episodes · Update {point.update} / {arm.updates}</p>
             <progress max={arm.updates} value={point.update} aria-label="Training progress"/>
             {job.results.length>0&&<p className="arm-verdict"><strong>{score} / {job.results.length} held-out placements</strong><br/>Selected update {arm.best} · Eight practice starts guided selection.</p>}
+            {!active&&arm.best!==undefined&&<a className="arm-download" href={'/api/training/so101/'+id+'/policy'} download>
+              <Download size={15}/>Download PPO weights</a>}
+            {point.solverLimitedWorlds!==undefined&&point.update>0&&<p className="hint">Solver iteration limit reached in {point.solverLimitedWorlds} of {arm.batch} worlds in the last batch. Placements are checked locally.</p>}
             <Scores points={arm.history} total={arm.updates}/>
             <p className="hint">{point.lifted} / {point.trials} lifted · Mean training reward {point.reward?.toFixed(2)??'—'}</p>
           </>}
           {status!=='ready'&&(!point||!active||live)&&<p>{job.logs.at(-1)?.message}</p>}
           {job.archived&&<p>Saved run. Retrain to try a new start.</p>}
         </section>}
-        <p className="hint budget">Local MuJoCo {job?.version} · PPO learns where to reach, how far to close the jaws and where to release. The lift sequence is fixed. One cube and one bowl are supported.</p>
+        <p className="hint budget">Native verification · MuJoCo {job?.version} · PPO learns where to reach, how far to close the jaws and where to release. The lift sequence is fixed. One cube and one bowl are supported.</p>
       </section>
       <section className="train-view" aria-label="SO-101 simulation">
         <div className="train-canvas" ref={host}/>
         <div className="view-top"><span>{view.label}{view.stage?' · '+view.stage:''}</span>
           <button title="Reset view" aria-label="Reset view" onClick={()=>scene.current?.reset()}><RotateCcw size={16}/></button></div>
+        {sample&&!showTrial&&!live&&<SensorPreview sample={sample} phase={phase}/>}
+        {active&&!live&&<div className="arm-monitor" role="status">
+          <div><i/>{arm?.hardware??label}<span>{point?'Update '+point.update+' / '+arm!.updates:'Connecting…'}</span></div>
+          <progress max={arm?.updates??40} value={point?.update} aria-label="Live training"/>
+          <small>{point?.update===0&&runSetup.device!=='cpu'?'Preparing GPU kernels · '+elapsed+'s in view':point?point.placed+' / '+point.trials+' practice placements':job?.logs.at(-1)?.message}</small>
+        </div>}
         {hasClip&&!active&&<div className="arm-compare">
           <button aria-pressed={before} onClick={()=>{setBefore(true);restart(v=>v+1);}}>Before training</button>
           <button aria-pressed={!before&&!showTrial} onClick={()=>{setBefore(false);restart(v=>v+1);}}>{arm?.best!==undefined?'Selected policy':'Latest policy'}</button>
         </div>}
         <div className="view-bottom"><span>{view.stage?'Cube lift · '+Math.max(0,view.height*100).toFixed(1)+' cm':'Drag to orbit · Scroll to zoom'}</span>
-          <span>{live?'Live physics':active&&hasClip?'Practice replay · 2×':hasClip&&!showTrial?'Practice replay · 1×':'MuJoCo'}</span></div>
+          <span>{live?'Live physics':seen&&!showTrial?'RGB-D · '+seen.pickupPixels+' target pixels':active&&hasClip?'Practice replay · 2×':hasClip&&!showTrial?'Practice replay · 1×':'MuJoCo'}</span></div>
       </section>
     </div>
   </main>;

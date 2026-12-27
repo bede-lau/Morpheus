@@ -22,6 +22,38 @@ const norm = (text:string) => text.toLowerCase().replace(/[^a-z0-9]/g,'');
 const readSelection = () => models.find(m=>m.id===new URLSearchParams(location.search).get('model')) ?? models[0];
 const source = 'https://github.com/google-deepmind/mujoco_menagerie/blob/'+catalog.revision+'/';
 
+type BenchResult={models:{status:string;reason:string;axis?:{name:string};tests?:{passed:boolean}[]}[]};
+function AxisBench({model}:{model:string}){
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [report,setReport]=useState<BenchResult>();
+  const row=report?.models[0];
+  async function calibrate(){
+    setBusy(true);setError('');setReport(undefined);
+    try{
+      const res=await fetch('/api/training/axis',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({model})});
+      const data=await res.json().catch(()=>null);
+      if(!res.ok||!data?.models?.length)throw new Error(data?.error??'Start the local worker with python3 scripts/train.py.');
+      setReport(data);
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  return <section className="lib-bench">
+    <h3>Actuator bench</h3>
+    <p>Fit one controlled movement on CPU, then check six unseen targets in MuJoCo. Joint tests isolate gravity. Flight tests use thrust.</p>
+    <button className="lib-action" disabled={busy} onClick={calibrate}>{busy?'Training…':'Train one axis'}</button>
+    {error&&<p role="alert">{error}</p>}
+    {row&&<div role="status">
+      <p><strong>{row.status==='verified'?'Verified':row.status==='blocked'?'Unavailable':'Verification failed'}</strong>
+        {row.axis&&' · '+row.axis.name+' · '+row.tests?.filter(t=>t.passed).length+'/6 passed'} {row.reason}</p>
+      {row.status==='verified'&&<a download={model+'-axis.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(report))}>
+        <Download size={14}/>Download policy and tests</a>}
+      {row.status==='blocked'&&<p>See <code>docs/EMBODIMENTS.md</code> for asset setup and limits.</p>}
+    </div>}
+  </section>;
+}
+
 export default function RobotLibrary(){
   const [model,select] = useState(readSelection);
   const [filter,setFilter] = useState('');
@@ -118,7 +150,8 @@ export default function RobotLibrary(){
           <p>6 s · Recorded in MuJoCo. Watch the arm reach, close its gripper and return home.</p>
           <a className="lib-action" href="/?view=train&robot=so101">{HOSTED?'Train pick and place · local':'Train pick and place'} <ArrowUpRight size={16}/></a></>:
           model.task?<a className="lib-action" href={'/?view=workspace&robot='+model.task}>Open kitchen tasks <ArrowUpRight size={16}/></a>:
-          <p>3D inspection only. No kitchen trials recorded for this model.</p>}
+          <p>No kitchen trials recorded for this model.</p>}
+        {!HOSTED&&<AxisBench key={model.id} model={model.id}/>}
         {!!joints.length&&<section className="lib-joints"><div className="lib-heading"><h3>Pose joints</h3><button onClick={home}>Reset</button></div>
           {joints.map(j=>{
             const v=pose[j.name]??j.home;

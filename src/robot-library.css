@@ -73,3 +73,7 @@
  .lib-bottom{bottom:12px;left:12px;right:12px;font-size:10px}
  .lib-inspector{padding:20px}
 }
+
+.lib-bench{margin:18px 0 0;border-top:1px solid var(--line);padding-top:18px;overflow-wrap:anywhere}
+.lib-bench a{font-size:12px;text-decoration:underline}
+.lib-bench button:disabled{opacity:.6;cursor:progress}

@@ -6,6 +6,8 @@ Choose **Rustic kitchen** for the [mapped kitchen demo](http://127.0.0.1:5197/?v
 
 ## SO-101 tabletop
 
+**Quick start** — run `python3 scripts/train.py` with Node 22.12+ installed. This sets up a Python 3.12 environment, downloads the arm and starts the two local services. See [compute choices and costs](PORTABLE_TRAINING.md), [camera observations](SO101_CAMERA.md) and [training other variants](EMBODIMENTS.md). The manual instructions below still work.
+
 Open [Train SO-101](http://127.0.0.1:5197/?view=train&robot=so101) or select **SO-101 · Tabletop** in the training workbench. Enter “Pick up a cube and place it in a bowl” and choose **Train and watch**. This local task runs on CPU without an API key. The prompt parser accepts variations of that single task and requests clarification for unsupported steps.
 
 From a fresh local checkout with the training files, install dependencies and prepare just [the pinned Menagerie SO-101](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101).
@@ -19,13 +21,13 @@ uv pip install --python .venv-training/bin/python -r requirements-training.txt
 
 Run `npm ci` and `npm run dev -- --port 5197` in a second terminal. The default worker on port 8097 serves all four robots. To keep an existing kitchen worker running independently, set `MORPHEUS_ARM_PORT=8098` in the ignored `.env.development.local` and start a second worker with `MORPHEUS_TRAINING_PORT=8098 .venv-training/bin/python -m pipeline.training.server`. Remove the override when returning to one worker.
 
-The arm starts with random network weights using reproducible seed 17. Each PPO update samples 48 native MuJoCo episodes with randomized cube and bowl positions. The actor and critic each have two 48-unit tanh layers and three phase outputs. They observe the phase, simulator object coordinates and measured joint state. The actor chooses a pickup angle, jaw closure and carry angle in sequence. A fixed trajectory interpolator handles the remaining motion, including the lift and gripper opening. Learning uses measured alignment, contact, height, transport error and placement rewards. The table, 36 mm cube and straight-sided bowl are a local practice fixture with assumed dynamics.
+Unless you import a policy, the arm starts with random network weights using seed 17. Each CPU PPO update samples 48 native MuJoCo episodes with randomized cube and bowl positions. The actor and critic each have two 48-unit tanh layers and three phase outputs. They observe the phase, simulator object coordinates and measured joint state. The actor chooses a pickup angle, jaw closure and carry angle in sequence. A fixed trajectory interpolator handles the remaining motion, including the lift and gripper opening. Learning uses measured alignment, contact, height, transport error and placement rewards. The table, 36 mm cube and straight-sided bowl are a local practice fixture with assumed dynamics.
 
 The chart tracks eight fixed evaluation starts after every update. While the optimizer runs, the viewer plays the newest available probe from one consistent start at 2× speed, switching only between complete attempts. The chart may advance ahead of the displayed attempt. After 40 updates, the highest placement count wins, with ties broken by lifts and then mean placement error. A separate 24-start test gates **Try a fresh start** at 80%. This button runs the selected network on a new arrangement and streams physics state to the viewer. **Before training** and **Selected policy** replay the same start at 1× speed.
 
 Passing requires both jaws to maintain contact while the cube is raised by more than 32 mm for 100 ms. The released cube must then rest against the bowl bottom for 300 ms, with low linear and angular velocity and its bounding sphere inside the rim. No weld or object teleport is used. These results apply only to this narrow simulated distribution.
 
-Runs save `so101-ppo.pt`, `events.jsonl` and `report.json` under `.morpheus/training/<run-id>/`. Completed reports remain viewable after a restart. Retrain to launch new trials after a worker restart. Run `.venv-training/bin/python -m pytest -q tests/test_so101.py` for the physical and learning checks.
+Runs save `policy.json`, `so101-ppo.pt`, `events.jsonl` and `report.json` under `.morpheus/training/<run-id>/`. Completed reports remain viewable after a restart. Retrain to launch new trials after a worker restart. Run `.venv-training/bin/python -m pytest -q tests/test_so101.py` for the physical and learning checks.
 
 ## Train in the Rustic kitchen
 
