@@ -56,7 +56,7 @@ All of these come from development scenes. The final check on unseen scenes has 
 
 | Branch | What it holds |
 |---|---|
-| `issue-31-so101` | Newest SO-101 carrying fixes. On merged code 8 of 12 lifts worked, and the healthy-lift test drops the lemon. Merging needs both sides kept in `grasp_policy.py` and `test_rig_contract.py` |
+| `issue-31-so101` | Newest SO-101 carrying fixes. On merged code, development scenes with the correct object supplied: 8 of 12 lifts and 19 of 32 moves (cup 7 of 8, sponge 5 of 8, water bottle 7 of 16). The 13 other moves ended in a refusal or stop, and the healthy-lift test drops the lemon. Merging needs both sides kept in `grasp_policy.py` and `test_rig_contract.py` |
 | `issue-29-round-4` | More development scenes for the next recognition round; nothing refitted |
 | `issue-34-room-actions` | A grip for turned flat objects (fish), and a runner for typed kitchen lifts that has not been run |
 | `issue-35-promotion` | Promotion checks. A stand-in passed both stages, which shows only that the path works |
