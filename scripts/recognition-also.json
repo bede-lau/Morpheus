@@ -555,5 +555,34 @@
 "ice pop",
 "pop",
 "popsicle"
+],
+"bottle": [
+"beer bottle",
+"canteen",
+"flask",
+"jug",
+"pill bottle",
+"soda bottle",
+"thermos bottle",
+"wine bottle"
+],
+"tape roll": [
+"adhesive tape",
+"masking tape",
+"roll of tape"
+],
+"box": [
+"book",
+"brick",
+"cardboard",
+"cardboard box",
+"case",
+"container",
+"cube",
+"milk carton",
+"package",
+"packet",
+"sponge",
+"toy block"
 ]
 }

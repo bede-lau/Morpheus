@@ -22,12 +22,18 @@ FIRST_DEVELOPMENT_SEED = 60000000
 # Every kind of the two held-out sets that have been seen. Their scenes stay regression checks; new scenes are drawn here.
 WIDER = (*DEVELOPMENT,*recognition_props.HELD_OUT,*recognition_props.SIMREADY,*recognition_props.FRESH)
 FIRST_WIDER_SEED = 60001000
+# The things of the first release. A room's own mug, cup and book are drawn as in the measured test rooms.
+SPOKEN = {"room mug":"mug","room cup":"cup","room book":"book"}
+RELEASE = ("cup","mug","sponge","bottle","water bottle","tape roll","box",*SPOKEN)
+ALIKE = ({"cup","mug","room mug","room cup"},{"bottle","water bottle"},{"book","room book"})    # one word fits all of a group
+FIRST_RELEASE_SEED,FIRST_RELEASE_TEST_SEED = 60004000,60005000
+BOX_COLOURS = ((41,112,184),(176,132,86),(225,222,212),(186,44,40),(58,128,74),(235,190,60))
 
 
 def props(kinds):
     """Export procedural objects and point the local prop loader at them. Call before the scene module is used."""
     folder = WORK/"props"
-    kinds = [k for k in kinds if k not in CATALOGUE]
+    kinds = [k for k in kinds if k not in (*CATALOGUE,"bottle","tape roll")]
     missing = [k for k in kinds if not (folder/(recognition_props.asset_id(k).removeprefix("local-")+".glb")).exists()]
     if missing:
         recognition_props.export(folder,missing)
@@ -36,7 +42,7 @@ def props(kinds):
 
 def asset(kind):
     return kind if kind in CATALOGUE or kind not in {**recognition_props.DEVELOPMENT,**recognition_props.HELD_OUT,**recognition_props.FRESH,**recognition_props.THIRD,
-                                                   **recognition_props.SIMREADY} else recognition_props.asset_id(kind)
+                                                   **recognition_props.SIMREADY,**recognition_props.MEASURED,"box":None} else recognition_props.asset_id(kind)
 
 
 def development(count=480, kinds=None, first=FIRST_DEVELOPMENT_SEED):
@@ -56,9 +62,54 @@ def development(count=480, kinds=None, first=FIRST_DEVELOPMENT_SEED):
     return rows
 
 
+def release(count, first):
+    """Every second scene holds only things of the release; the others mix one or two of them with other kinds."""
+    rng = np.random.default_rng(first)
+    bags = {True:[],False:[]}
+    kinds = {True:RELEASE,False:tuple(k for k in WIDER if k not in RELEASE and k!="book")}
+    def draw(ours, group):
+        while True:
+            if not bags[ours]:
+                bags[ours] = [str(k) for k in rng.permutation(kinds[ours])]
+            for i,kind in enumerate(bags[ours]):
+                if kind not in group and not any(kind in same and same&set(group) for same in ALIKE):
+                    return bags[ours].pop(i)
+            bags[ours] = []
+    rows = []
+    for i in range(count):
+        group = []
+        for ours in (True,True,True) if i%2==0 else (True,False,False) if i%4==1 else (True,True,False,False):
+            group.append(draw(ours,group))
+        rows.append(dict(seed=first+i,layout=("tabletop","pantry")[i//2%2],wide=bool(i//4%2),station=("kitchen","workshop")[i//8%2],
+                         categories=[asset(k) for k in group],duplicate=group[0] if i%6==5 else None))
+    return rows
+
+
+def measured(items, job):
+    """Give the things of a measured room the size and look that the camera sees there, and a plain box one of a few colours."""
+    from pipeline.room_shapes import model
+    rng,changed = np.random.default_rng(job["seed"]+77),False
+    for item in items:
+        kind = item["category"]
+        if kind in recognition_props.MEASURED:
+            ident,size = recognition_props.MEASURED[kind]
+            shape,colours = model(ident)
+        elif item.get("asset")=="local-box":
+            size = recognition_props.BOX
+            shape = recognition_props.box((1.,1.,1.),None)[0]
+            colours = np.tile(np.array(BOX_COLOURS[rng.integers(len(BOX_COLOURS))],np.uint8),(len(shape),1))
+        else:
+            continue
+        changed = True
+        item.update(scale=1.,asset_scale=max(size),triangles=((shape+(0,0,.5))*size).astype(np.float32),colours=colours)
+    return changed
+
+
 def arrange(items, job):
     """Wide poses, and a second copy of the named object in place of another one."""
     from pipeline.training import semantic_scene
+    if measured(items,job) and not job.get("wide"):
+        semantic_scene._place(items,semantic_scene._footprints(items),np.random.default_rng(job["seed"]+98))
     if job.get("wide"):
         rng = np.random.default_rng(job["seed"]+99)
         for item in items:
@@ -99,7 +150,7 @@ def capture(job, scale=4):
     unhidden = [int((ids(tuple(m for m in meshes if owner.get(m[0])==i),
                          tuple(v for v in visuals if body[v[0]]==i))==i+1).sum()) for i in range(len(items))]
     camera = dict(sensor.calibration,work_volume=WORK_VOLUMES["manipulation"],pixel_scale=sensor.pixel_scale)
-    truth = dict(names=[i["category"] for i in items],unhidden=unhidden,
+    truth = dict(names=[SPOKEN.get(i["category"],i["category"]) for i in items],unhidden=unhidden,
                  visible=[int((shown==i+1).sum()) for i in range(len(items))])
     return frame.rgb,frame.depth,shown,camera,truth
 

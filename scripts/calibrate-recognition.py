@@ -30,6 +30,10 @@ NEAR,RANDOM = 8,24      # absent names asked for in each scene: nearest in meani
 ALSO = json.loads(Path(__file__).with_name("recognition-also.json").read_text())
 
 
+# Names that are close to a thing of the release and still wrong for it. They are asked for in every scene that holds it.
+WRONG = {"tape roll":("duct tape","ring","bracelet","toilet roll"),"bottle":("vase","jar","water bottle")}
+
+
 def also(kind, names):
     fits = {kind,*ALSO.get(kind,())}
     fits |= {n for f in fits for n in ranking._synonyms().get(ranking._key(f),())}
@@ -65,6 +69,7 @@ def embed(jobs, model):
         with np.load(path) as saved:
             if len(saved["pixels"]):
                 truth = json.loads(str(saved["truth"]))
+                job = dict(job,duplicate=scenes.SPOKEN.get(job["duplicate"],job["duplicate"]))
                 rows.append(dict(job,vectors=saved["vectors"].astype(float),pixels=saved["pixels"],truth=truth,
                                  kinds=[truth["names"][i] if i>=0 else None for i in saved["owner"]]))
     return rows
@@ -83,6 +88,7 @@ def requests(rows, names, vectors):
         absent = np.array([i for i,name in enumerate(names) if name not in taken])
         near = vectors[absent]@vectors[[index[k] for k in kinds]].T
         close = {int(absent[i]) for column in near.T for i in np.argsort(-column,kind="stable")[:NEAR]}
+        close |= {index[name] for kind in kinds for name in WRONG.get(kind,()) if name not in taken}
         out += [(n,names[i],"near name") for i in sorted(close)]
         rest = [i for i in absent if i not in close]
         out += [(n,names[i],"other name") for i in rng.choice(rest,RANDOM,replace=False)]
@@ -197,23 +203,31 @@ def shown_pairs(rows, looks, places, count, repeats=4):
     return out
 
 
+def words(model, rivals, more=()):
+    """Every name to ask for, the text vectors of all of them, and those of the rival names."""
+    kinds = (*scenes.WIDER,*(k for k in scenes.RELEASE if k not in scenes.SPOKEN),*more)
+    names = [n for n in dict.fromkeys((*rivals,*kinds,*(n for w in WRONG.values() for n in w))) if askable(n)]
+    def describe(words):
+        return np.concatenate([model._describe(words[i:i+32],ranking.TEMPLATES) for i in range(0,len(words),32)])
+    # The stored vectors are half precision, so fit with exactly those.
+    encoded = describe(rivals).astype("<f2").astype(float)
+    extra = sorted({*names,*kinds,*(ranking.describing_word(n) for n in names)}-{""})
+    return names,dict(zip(extra,describe(extra))),encoded
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run",action="store_true",help="report only, keep the current calibration")
+    parser.add_argument("--fit-only",action="store_true",help="skip the report and keep the limit for shown objects")
     args = parser.parse_args()
-    scenes.props(scenes.WIDER)
+    scenes.props((*scenes.WIDER,*scenes.RELEASE))
     model = semantic_model.load()
-    jobs = scenes.development()+scenes.development(720,scenes.WIDER,scenes.FIRST_WIDER_SEED)
+    jobs = (scenes.development()+scenes.development(720,scenes.WIDER,scenes.FIRST_WIDER_SEED)
+            +scenes.release(240,scenes.FIRST_RELEASE_SEED))
     rows = embed(jobs,model)
     rivals = ranking.rivals()
-    names = [n for n in dict.fromkeys((*rivals,*scenes.WIDER)) if askable(n)]
-    # The stored vectors are half precision, so fit with exactly those.
-    def describe(words):
-        return np.concatenate([model._describe(words[i:i+32],ranking.TEMPLATES) for i in range(0,len(words),32)])
-    encoded = describe(rivals).astype("<f2").astype(float)
-    extra = sorted({*names,*scenes.WIDER,*(ranking.describing_word(n) for n in names)}-{""})
-    text = dict(zip(extra,describe(extra)))
-    asked = requests(rows,list(names),np.stack([text[n] for n in names]))
+    names,text,encoded = words(model,rivals)
+    asked = requests(rows,names,np.stack([text[n] for n in names]))
     order = sorted(scenes.WIDER)
     np.random.default_rng(1).shuffle(order)
     group = {name:i%FOLDS for i,name in enumerate(order)}
@@ -278,8 +292,11 @@ def main():
         report[mode] = {k:dict(sorted(v.items())) for k,v in sorted(tally.items())}
         print(mode,json.dumps(report[mode],indent=1),flush=True)
 
-    run("unseen kinds",lambda n,name:group[name],lambda f:lambda n,k:group.get(k)!=f)
-    run("known kinds, new scenes",lambda n,name:n%FOLDS,lambda f:lambda n,k:n%FOLDS!=f)
+    if args.fit_only:
+        shown = np.array(ranking.calibration()["shown"])
+    else:
+        run("unseen kinds",lambda n,name:group[name],lambda f:lambda n,k:group.get(k)!=f)
+        run("known kinds, new scenes",lambda n,name:n%FOLDS,lambda f:lambda n,k:n%FOLDS!=f)
     fitted,_ = fit(rows,asked,text,encoded,lambda n,k:True)
     print(json.dumps(dict(first=fitted["first"].tolist(),both=fitted["both"].tolist(),shown=shown.tolist())))
     if not args.dry_run:

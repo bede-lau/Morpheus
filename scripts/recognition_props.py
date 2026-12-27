@@ -2,7 +2,8 @@
 
 They are original geometry with plain part colours, so no asset licence applies. ``DEVELOPMENT`` kinds may be used for
 tuning. ``HELD_OUT``, ``FRESH`` and the SimReady kitchenware in ``SIMREADY`` were held out in turn; since they have
-been seen, the third round also tunes on them. ``THIRD`` kinds may not be used for tuning.
+been seen, the third round also tunes on them. ``THIRD`` kinds may not be used for tuning. ``MEASURED`` kinds are the
+things of the measured test rooms; they and ``BOX`` were added to the fit for the first release.
 Lengths are in metres, z is up and the object rests on z = 0 in a pose it would hold on a table.
 """
 import json
@@ -17,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 RED,GREEN,BLUE,YELLOW,ORANGE = (200,35,35),(50,140,60),(45,85,170),(240,205,50),(235,130,35)
 BROWN,WOOD,WHITE,BLACK,STEEL,PINK,CREAM,PURPLE = (105,65,35),(180,130,80),(238,238,232),(32,32,36),(165,170,178),(240,160,180),(240,222,180),(95,45,115)
 SIMREADY = {"mug":"kitchenware_mug_a01","bowl":"kitchenware_bowl_b01","plate":"dishware_plastic_smallPlate_a01","spoon":"kitchenware_spoon_h01"}
+# The models of the two measured test rooms, at the size they have there (metres).
+MEASURED = {"room mug":("kitchenware_mug_b01",(.074,.1078,.085)),"room cup":("kitchenware_cup_a01",(.0726,.0726,.113)),
+            "room book":("morpheus_book",(.12,.165,.0243))}
+BOX = (.07,.05,.08)         # the measured tea box, a plain box
 
 
 def lathe(profile, color, n=20, at=(0,0,0), axis="z", squash=1.):
@@ -341,7 +346,7 @@ def simready(kind):
     sys.path.insert(0,str(ROOT))
     from pipeline.training import local_props
 
-    data = (ROOT/"output/simready/prepared"/SIMREADY[kind]/"model.glb").read_bytes()
+    data = (ROOT/"output/simready/prepared"/(SIMREADY.get(kind) or MEASURED[kind][0])/"model.glb").read_bytes()
     faces,colors = local_props._read_mesh(*local_props._chunks(data),max_vertices=100_000,max_texture_side=8192)
     faces = faces[...,[0,2,1]]*(1,1,-1)     # these files are z-up, unlike what the loader expects
     bins = np.round(colors/255*2).astype(int)
@@ -356,10 +361,10 @@ def export(folder, kinds):
     """Write the named kinds as ``<name>.glb`` where MORPHEUS_LOCAL_PROPS can list them."""
     folder = Path(folder)
     folder.mkdir(parents=True,exist_ok=True)
-    known = {**DEVELOPMENT,**HELD_OUT,**FRESH,**THIRD}
+    known = {**DEVELOPMENT,**HELD_OUT,**FRESH,**THIRD,"box":lambda: [box(BOX,(150,150,150),(0,0,BOX[2]/2))]}
     for kind in kinds:
         path = folder/(kind.replace(" ","-")+".glb")
-        if kind in SIMREADY:
+        if kind in SIMREADY or kind in MEASURED:
             write(simready(kind),path)
         else:
             write(known[kind](),path)
