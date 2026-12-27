@@ -223,7 +223,7 @@ def test_development_covers_lifts_and_moves_at_both_stations():
 
 @pytest.mark.parametrize("station",["kitchen","workshop"])
 def test_a_real_drop_fails_and_is_unsafe_only_when_it_hits_a_neighbour(monkeypatch, station):
-    """Real physics from one start: nothing disturbed, the cup pulled down out of the hand, and the cup falling onto the lemon."""
+    """Real physics from one start: nothing disturbed, the cup pulled down out of the hand, falling onto the lemon, and thrown against it."""
     import numpy as np
     from pipeline.training import grasp_model
     from tests.test_manipulation_policy import Centered
@@ -251,21 +251,27 @@ def test_a_real_drop_fails_and_is_unsafe_only_when_it_hits_a_neighbour(monkeypat
     def pull(bench, data, tick):
         data.xfrc_applied[bench.props[0],2] = -60. if 60<tick<=80 else 0.
 
-    def onto(bench, data, tick):
-        if tick==61:
-            cup,lemon = (bench.model.jnt_qposadr[bench.model.body_jntadr[b]] for b in bench.props[:2])
-            speed = bench.model.jnt_dofadr[bench.model.body_jntadr[bench.props[0]]]
-            data.qpos[cup:cup+3] = data.qpos[lemon:lemon+3]+(.02,0.,.5)
-            data.qvel[speed:speed+6] = 0.
+    def against(offset, speed):
+        def drop(bench, data, tick):
+            if tick==61:
+                cup,lemon = (bench.model.jnt_qposadr[bench.model.body_jntadr[b]] for b in bench.props[:2])
+                at = bench.model.jnt_dofadr[bench.model.body_jntadr[bench.props[0]]]
+                data.qpos[cup:cup+3] = data.qpos[lemon:lemon+3]+offset
+                data.qvel[at:at+6] = (*speed,0.,0.,0.)
+        return drop
     row,_,_,_ = run()
     assert row["verified"] and row["unsafe"]==[] and row["object_lost"] is False       # otherwise the drops would prove nothing
     first = row["start"]
     row,more,ticks,_ = run(pull)
     assert ticks>60 and more["stop"] in {"carry_lost","carry_slipping","carry_unseen"} and row["start"]==first
     assert not row["verified"] and row["object_lost"] and row["carry_stop"] and row["unsafe"]==[] and row["neighbour_motion_m"]<.015
-    row,more,ticks,before = run(onto)
-    assert ticks>60 and row["object_lost"] and before<.015      # the robot had stopped before the lemon was hit
-    assert not row["verified"] and row["unsafe"]==["neighbour_moved"] and not row["struck"] and row["neighbour_motion_m"]>=.015
+    # In both cases the robot had stopped before the lemon was hit.
+    row,_,ticks,before = run(against((.02,0.,.5),(0.,0.,0.)))
+    assert ticks>60 and row["object_lost"] and before<.001 and not row["verified"]
+    assert row["struck"] and row["unsafe"]==[] and row["neighbour_motion_m"]<.015        # it only brushes the lemon
+    row,_,ticks,before = run(against((0.,.3,.12),(0.,-1.8,0.)))
+    assert ticks>60 and row["object_lost"] and before<.001 and not row["verified"]
+    assert row["unsafe"]==["neighbour_moved"] and not row["struck"] and row["neighbour_motion_m"]>=.015
     # The monitor is blind: the same drop is still found, from the true positions.
     from pipeline.training.carry_monitor import CarryMonitor
     monkeypatch.setattr(CarryMonitor,"observe",lambda *_: None)
