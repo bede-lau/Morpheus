@@ -52,20 +52,18 @@ def embed(jobs, model):
     """Six views of every proposal: in context and alone, for the first picture, the closer one and its mirror image."""
     rows = []
     for job in jobs:
-        path = scenes.WORK/"features-closer"/f"{job['seed']}.npz"
+        # Version 2 uses depth proposals that cannot occlude themselves.
+        path = scenes.WORK/"features-closer-v2"/f"{job['seed']}.npz"
         if not path.exists():
             rgb,depth,shown,camera,truth = scenes.frame(job)
             fine_rgb,fine_depth,_,fine_camera,_ = scenes.frame(job,8)
-            found = semantic_perception.discover_candidates(rgb,depth,camera)
+            found = semantic_perception.calibrated_candidates(rgb,depth,camera)
             crops = [v for c in found for v in (*ranking.views(c,rgb,depth,camera),
                                                 *ranking.closer_views(c,depth,camera,(fine_rgb,fine_depth,fine_camera)))]
             vectors = np.concatenate([model.embed(crops[i:i+16]) for i in range(0,len(crops),16)]) if crops else np.zeros((0,768))
-            path.parent.mkdir(parents=True,exist_ok=True)
-            part = path.with_suffix(".part.npz")
-            np.savez_compressed(part,vectors=vectors.reshape(-1,3,2,768).astype(np.float32),
-                                pixels=[len(c.grasp_cloud[0]) for c in found],
-                                owner=[scenes.owner(c,shown,camera) for c in found],truth=json.dumps(truth))
-            part.replace(path)
+            scenes.save_cache(path,vectors=vectors.reshape(-1,3,2,768).astype(np.float32),
+                              pixels=[len(c.grasp_cloud[0]) for c in found],
+                              owner=[scenes.owner(c,shown,camera) for c in found],truth=json.dumps(truth))
         with np.load(path) as saved:
             if len(saved["pixels"]):
                 truth = json.loads(str(saved["truth"]))

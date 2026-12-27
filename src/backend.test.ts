@@ -37,3 +37,22 @@ test('backend poses render without procedural movement and clear removes stale r
  assert.deepEqual(scene.robot.position.toArray(),[2,1.5,.1]);assert.ok(scene.legs.every(leg=>leg.rotation.x===0));
  scene.clearReplay();scene.update(.8);assert.equal(scene.root.visible,false);assert.deepEqual(scene.robot.position.toArray(),[2,1.5,.1]);scene.dispose();
 });
+
+test('a cold reading-room request retries only once on timeout and respects cancellation',async t=>{
+ let calls=0;
+ const controller=new AbortController();
+ t.mock.method(globalThis,'fetch',async()=>{
+  calls++;
+  if(calls===2)return Response.json({id:'office'});
+  if(calls===6)controller.abort();
+  throw new DOMException('Timed out','TimeoutError');
+ });
+ assert.deepEqual(await getJson('/api/office'),{id:'office'});
+ assert.equal(calls,2);
+ await assert.rejects(getJson('/api/office/tasks/visit/stretch'),{name:'TimeoutError'});
+ assert.equal(calls,4);
+ await assert.rejects(getJson('/api/tasks'),{name:'TimeoutError'});
+ assert.equal(calls,5);
+ await assert.rejects(getJson('/api/office',controller.signal),{name:'TimeoutError'});
+ assert.equal(calls,6);
+});

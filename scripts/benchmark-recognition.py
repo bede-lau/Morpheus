@@ -84,7 +84,30 @@ def write_split(path=SPLIT, first=FIRST, lookalikes=LOOKALIKES):
         lookalikes=lookalikes,scenes=rows),indent=0)+"\n")
 
 
+def release_controls():
+    """Small paired motion check. The duplicate seed uses only visibility, before either selector runs."""
+    scenes.props((*scenes.WIDER,*scenes.RELEASE))
+    pairs = (("cup","bucket"),("water bottle","vase"),("sponge","brick"),("bottle","jar"),("tape roll","bracelet"))
+    rows = []
+    for i,(name,lookalike) in enumerate(pairs):
+        seed = 60007000+100*i
+        scene = dict(seed=seed,layout=("tabletop","pantry")[i%2],wide=False,station="kitchen",
+                     categories=[name,"fish","apple"],object=name,duplicate=None)
+        rows.extend(dict(scene,kind=kind,query=query) for kind,query in (
+            ("present",name),("lookalike",lookalike),("absent","wrench")))
+        for offset in range(1,45):
+            pair = dict(scene,seed=seed+offset,duplicate=name,kind="duplicate",query=name)
+            if scenes.clear_copies(scenes.frame(pair)[4],name):
+                rows.append(pair)
+                break
+        else:
+            raise RuntimeError("No clear pair of "+name)
+    return rows
+
+
 def jobs(split):
+    if split=="release-controls":
+        return release_controls()
     if split in SPLITS:
         plan = json.loads(SPLITS[split][0].read_text())
         scenes.props(plan["lookalikes"])
@@ -235,11 +258,13 @@ def together(split):
             return {n:c for n,(c,_) in ranking.locate(view["found"],names,*view["seen"],model,**view["closer"]).items()}
         return {n:ranking.select(view["found"],n,*view["seen"],model)[0] for n in names}
 
+    # Old comparison checkouts predate the selector-specific discovery path.
+    discover = getattr(semantic_perception,"calibrated_candidates",semantic_perception.discover_candidates)
     for (seed,kind),job in sorted(plan.items()):
         if kind!="present":
             continue
         rgb,depth,shown,camera,truth = scenes.frame(job)
-        found = semantic_perception.discover_candidates(rgb,depth,camera)
+        found = discover(rgb,depth,camera)
         closer = {}
         if hasattr(ranking,"closer_views"):
             fine = scenes.frame(job,8)
@@ -279,7 +304,7 @@ def together(split):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split",choices=("development",*SPLITS,"regression"),default="development")
+    parser.add_argument("--split",choices=("development",*SPLITS,"regression","release-controls"),default="development")
     parser.add_argument("--selectors",nargs="+",choices=("cascade","calibrated"),default=["cascade","calibrated"])
     parser.add_argument("--out",type=Path,help="JSON lines file; finished cases are kept on restart")
     parser.add_argument("--name",help="label for these rows, when comparing checkouts")

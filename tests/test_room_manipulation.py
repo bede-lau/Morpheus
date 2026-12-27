@@ -92,6 +92,22 @@ def test_nothing_moves_when_nobody_touches_it(room):
     assert np.linalg.norm(data.xpos[list(b.props)] - start, axis=1).max() < .002
 
 
+def test_second_look_reprojects_room_shapes_without_changing_the_first_camera(room):
+    _, where = room
+    b = bench(where)
+    data, _ = b.reset()
+    camera = where.sensor(b)
+    first = camera.capture(data, step=0, phase="search")
+    closer = camera.closer().capture(data, step=0, phase="search")
+    assert closer.depth.shape == tuple(2 * n for n in first.depth.shape)
+    reference = where.sensor(b, scale=2 * camera.pixel_scale).capture(data, step=0, phase="search")
+    np.testing.assert_array_equal(closer.depth, reference.depth)
+    np.testing.assert_array_equal(closer.rgb, reference.rgb)
+    again = camera.capture(data, step=0, phase="search")
+    np.testing.assert_array_equal(again.depth, first.depth)
+    np.testing.assert_array_equal(again.rgb, first.rgb)
+
+
 def test_the_first_picture_shows_the_whole_surface_without_the_hand(room):
     _, where = room
     b = bench(where)
