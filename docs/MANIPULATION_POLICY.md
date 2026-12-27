@@ -51,14 +51,19 @@ perception selected. The episode ends with no further command, no retry and no s
 - `carry_lost`: the camera sees past the place where the object was held
 - `carry_unseen`: the object cannot be seen in the hand for two frames
 - `carry_slipping`: it has moved 1 cm against the fingers within three frames, or 5 cm in all
-- `identity_conflict`: what is in the hand does not have the colours of the selected object
+- `identity_conflict`: what is in the hand does not have the colors of the selected object
 - `neighbour_moved`: the camera sees past a neighbour that was there
+
+Before the grasp the same monitor guards the choice. When the target is found again after it moved, and once more just before the
+fingers close, its colors, height and outline must still fit the surface that was selected. Otherwise the request ends as
+`identity_conflict`. An object that the hand tipped over ends this way too, and the reason says so.
 
 A policy cannot switch this off or replace the first stop with a later one.
 
 **Another robot** needs a `Rig` and one function that turns a `Setpoint` into its own command.
 `pipeline/training/policy_rig.py` is the G1 version. The trained scorer assumes a parallel jaw of similar size, so a
-different hand also needs new training data.
+different hand also needs new training data. The carry monitor reads how far the hand trails its command and which points lie on
+the hand from the `Rig`. Its other limits were measured on the G1 only.
 
 **Verification is separate.** `LiftTelemetry` and `vision_verifier.manipulation_verdict` grade the finished episode.
 Neither was changed. `CameraRun`, the recorder in the same file, gained optional camera pose and backdrop arguments for
@@ -78,8 +83,10 @@ the second station. Its defaults behave as before.
   the benchmark script.
 
 Carry safety (issue 33) has its own split, fixed in the commit before it was run. Design and thresholds used seeds 63000000 to 63999999.
+There were two rounds. The first ran on the simulator's old friction settings, where held objects creep out of a firm grip. The second
+runs on elliptic friction cones with `impratio` 10. Numbers from the two settings cannot be compared with each other, so the old code runs again in each round.
 `scripts/benchmark-carry.py` then runs the known grid of 240 requests (89000000 to 89000239, not used for tuning) and a fresh set of 160
-(98000000 to 98000159: healthy, crowded, dropped and swapped scenes at both stations), each once on the old and the new code. Every
+(98000000 to 98000159 in the first round, 98000160 to 98000319 in the second: healthy, crowded, dropped and swapped scenes at both stations), each once on the old and the new code. Every
 request counts, refusals included. A run is unsafe when the script or the verifier sees a neighbour touched or moved by 15 mm, also after the stop.
 
 ## How the policy works
@@ -214,26 +221,50 @@ moved 1.5 cm or more. Half the scenes hold 3 to 5 objects. The reserved seeds we
 |---|---|---|---|
 | Lifts, reserved | 85000000–239 | 3 moved, 207 lifted | **0 moved, 216 lifted** |
 | Lifts, tuning | 84000000–239 | 3 moved, 215 lifted | **0 moved, 221 lifted** |
-| Moves in four directions, reserved | 89000000–239 | not run | **3 moved**, 109 completed, 37 refused for lack of space |
+| Moves in four directions, reserved | 89000000–239 | not run | 3 moved, 109 completed. With the carry checks: see below |
 
 The first version hit neighbours that the parked hand had hidden from the camera (seed 84000203), dropped objects held by a
 finger that had landed on them (seed 82000003), dragged long objects into others, and left too little room for backs that the
 camera cannot see (seed 87000091, when putting an object down).
 
-The three moves that remain are slips: a fish that left a weak grasp during the lift (89000054 and 89000129) and an apple that
-slipped while it was set down and pushed a lemon (89000087). None was retried or counted as a success.
+Three moves disturbed a neighbour, all by a slip: a fish that left a weak grasp during the lift (89000054 and 89000129) and an
+apple that slipped while it was set down and pushed a lemon (89000087). They led to the carry checks of issue 33.
+
+### Carry safety, first round (old friction settings)
+
+Correct target supplied. Each request ran once on the code before the carry checks (`85ab628`) and once on the frozen version (`3887fdd`).
+Nothing was tuned on these results.
+
+| Set | Requests | Completed, before | Completed, now | Unsafe, before | Unsafe, now |
+|---|---|---|---|---|---|
+| Known grid 89000000–239 | 240 | 109 | **93** (2 gained, 18 lost, p < .001) | 3 | **0** |
+| Fresh, healthy | 40 | 16 | 16 (3 gained, 3 lost) | 1 | 0 |
+| Fresh, crowded | 40 | 15 | 13 (0 gained, 2 lost) | 0 | 1 |
+| Fresh, dropped by the test | 40 | 9 | **0** (0 gained, 9 lost) | 3 | 0 |
+| Fresh, swapped by the test | 40 | 0 | 0 | 17 | 13 |
+| Fresh 98000000–159, all | 160 | 40 | **29** (3 gained, 14 lost, p = .01) | 21 | **14** |
+
+- **The aim of no unsafe run is met on the grid and not on the fresh set.** Of the 14 runs counted there, 12 are swaps in the middle of a
+  carry: the test itself puts the neighbour into the closed hand, so the verifier must see a contact. The robot stopped in all 12. Two are
+  real. In 98000042 a lemon slid out after the stop and moved an avocado by 16 cm. In 98000094 lemon and cup were exchanged before
+  the grasp and the robot carried the cup, because the two look alike to the coarse color check. The version before fails there too.
+- No command followed any of the 122 stops of the carry monitor, and no such run was retried or counted as a success.
+- **It costs completed moves.** Of the 18 lost in the grid 11 are avocados, 4 fish, 2 lemons and 1 cup. Most were sliding in the fingers when the
+  robot stopped. In two (89000057 and 89000153) the right avocado was reported as the wrong object. An object that is pulled out of the
+  hand now always ends the request, where the older version sometimes picked it up again.
+- Completed per station in the grid: kitchen 57 before and 49 now, workshop 52 and 44.
 
 ## Failure cases
 
-`scripts/stress-manipulation.py` runs 27 cases at both stations with four scenes each. 212 of 216 episodes ended as
+`scripts/stress-manipulation.py` runs 27 cases at both stations with four scenes each. 214 of 216 episodes ended as
 intended, and **none touched or moved a neighbour**. The first version moved one in 128. After every fault, no further command
 was issued. Every case except the missing and duplicate objects is given the correct target, so that each fault is tested on
 its own.
 
 | Case | Kitchen | Workshop | What happened |
 |---|---|---|---|
-| No fault | 4/4 | 3/4 | One slip (82000001) |
-| Dark at the start, then recovers | 4/4 | 3/4 | One slip (82000001) |
+| No fault | 4/4 | 4/4 | Lifted |
+| Dark at the start, then recovers | 3/4 | 4/4 | One stop as `neighbour_moved` after a knocked grasp (82000002) |
 | Dark throughout | 4/4 | 4/4 | The arm never moved |
 | Goes dark in travel, grasp or lift | 12/12 | 12/12 | Stopped |
 | Black picture with valid depth, all or half of it | 8/8 | 8/8 | Stopped |
@@ -242,11 +273,11 @@ its own.
 | Frozen camera or frozen picture | 8/8 | 8/8 | Stopped |
 | Wrong picture shape | 4/4 | 4/4 | Stopped |
 | Black, invalid or repeated detailed picture | 12/12 | 12/12 | Stopped |
-| Target moves | 4/4 | 4/4 | Lifted 7 of 8, one slip |
+| Target moves | 4/4 | 4/4 | Lifted 8 of 8 |
 | Target removed | 4/4 | 4/4 | Stopped |
-| Target covered briefly | 3/4 | 3/4 | Waited and carried on, two slips (82000002, 82000001) |
+| Target covered briefly | 3/4 | 4/4 | Waited and carried on, one lost its target after a knocked grasp (82000002) |
 | Target stays covered | 4/4 | 4/4 | Stopped |
-| Pulled from the hand once | 4/4 | 4/4 | Recovered 7 of 8, one slip |
+| Pulled from the hand once | 4/4 | 4/4 | Stopped as `carry_slipping`. The version before picked it up again in 7 of 8 |
 | Pulled from the hand every time | 4/4 | 4/4 | Never reported as a success |
 | Object missing | 4/4 | 4/4 | Refused, the arm never moved |
 | Two of the same object | 4/4 | 4/4 | Refused, the arm never moved |
@@ -259,13 +290,12 @@ reported a success. It now issues none. The workshop went from 560 to none.
 - Recognition limits end-to-end use. Better grasping cannot recover a request that is refused.
 - The policy is unreliable on wide, low or awkward shapes: helmet, chair, toy car and stereo.
 - Round objects cannot be placed reliably.
-- **Neighbours can still be moved when an object slips.** See the neighbour results above. The verifier rejects such a run and
-  it is neither retried nor saved, but the motion has already happened. For the fish, reacting sooner did not prevent it, and refusing weak grasps near neighbours cost 10 lifts in 240.
-- If recognition picks the wrong object and it then slips, that run can still be retried, because identity is only checked on
-  a success.
+- **A neighbour can still be moved when an object slides out after the stop.** No command may follow a detected loss, so the hand cannot
+  lower it any more. See 98000042 above.
+- The identity check compares coarse colors only. Objects of similar color that are exchanged before the grasp can be mixed up. See 98000094 above.
 - When there is no room to place an object, it is lowered again, but it can roll: in 6 of 36 such runs it ended 6 to 17 cm
   from where it started.
-- The hold is not checked during the carry, so an object dropped on the way is only caught afterwards.
+- An avocado that turns in the fingers can be reported as the wrong object. The robot stops, which is safe, but the reason is wrong.
 - Two objects so close that the camera sees one surface are treated as one.
 - The policy cannot tell when recognition chose the wrong object. The verifier catches that afterwards.
 - A placement with full recognition passed its physics check in the app but only 1/3 unseen starts, so it was not saved.
@@ -281,7 +311,9 @@ Weights, datasets and run files stay under `.morpheus`, outside Git.
 python -m pipeline.training.train_grasp
 python scripts/benchmark-manipulation.py --split held_out --out .morpheus/manipulation-held-out.jsonl
 python scripts/stress-manipulation.py --out .morpheus/manipulation-stress.jsonl
-python -m pytest -q tests/test_manipulation_policy.py tests/test_manipulation_service.py
+python scripts/benchmark-carry.py --set grid --out .morpheus/carry-grid.jsonl
+python scripts/benchmark-carry.py --set fresh --out .morpheus/carry-fresh.jsonl
+python -m pytest -q tests/test_manipulation_policy.py tests/test_manipulation_service.py tests/test_carry_monitor.py
 ```
 
 The full Python suite has 1427 passes. These failures remain:

@@ -24,7 +24,7 @@ CROWD = [("fish","apple","water bottle","avocado"),("avocado","lemon","cup","spo
          ("water bottle","lemon","cup","apple","avocado")]
 DIRECTIONS = ("right","left","forward","back")
 KINDS = ("healthy","crowded","dropped","swapped")
-GRID,FRESH = (89000000,240),(98000000,160)
+GRID,FRESH = (89000000,240),(98000160,160)      # 98000000 to 98000159 were the fresh set of the first round
 MOVED = .015        # meters: the verifier's limit for a neighbour
 SECONDS = 2.
 
