@@ -16,12 +16,14 @@ from pipeline.training import promotion as P, promotion_run as R  # noqa: E402
 
 LABEL = "STAND-IN, not a learned improvement"
 PLACES = dict(track="given",repeats=16,layouts=["tabletop","pantry"],stations=["kitchen","workshop"])
+SIDES = ("right","left","forward","back")
+# The targets were picked because the turned-round scorer is known to fail on them. An improvement could not be claimed from this.
 SPLIT = dict(
-    id="passing-stand-in-1",training=dict(first=65_500_000,last=65_999_999),development=dict(first=65_000_000,last=65_199_999,families=["cup","sponge"]),
+    id="passing-stand-in-1",training=dict(first=65_500_000,last=65_999_999),development=dict(first=65_000_000,last=65_199_999,families=["sponge"]),
     rounds=[dict(evaluation=65_390_000,confirmation=65_395_000)],
-    cases=[dict(PLACES,role="target",scenes=[["cup","sponge","lemon"],["tape roll","cup","sponge"]]),
-           dict(PLACES,role="earlier",scenes=[["bottle","cup","sponge"],["water bottle","sponge","cup"],["sponge","cup","bottle"]]),
-           dict(PLACES,role="earlier",moves=["right","left","forward","back"],scenes=[["water bottle","sponge","cup"]])])
+    cases=[dict(PLACES,role="target",scenes=[["cup","sponge","lemon"],["tape roll","bottle","sponge"]]),
+           dict(PLACES,role="earlier",scenes=[["bottle","sponge","lemon"],["water bottle","sponge","bottle"],["sponge","bottle","lemon"]]),
+           dict(PLACES,role="earlier",moves=[SIDES[(i+j)%4] for i in range(4) for j in range(4)],scenes=[["water bottle","sponge","bottle"]])])
 RULE = P.Rule(least_target=32,least_earlier=64)
 
 
@@ -34,7 +36,7 @@ def main():
     parser.add_argument("--limit",type=int)
     parser.add_argument("--check",action="store_true",help="Only read the registry, as a fresh process would after a restart")
     args = parser.parse_args()
-    r = P.Registry(args.root,split=SPLIT,revisions=R.revisions(),robot="g1",rig="g1-supported-hand",rule=RULE)
+    r = P.Registry(args.root,split=SPLIT,revisions=R.revisions(),robot="g1",rig="g1-supported-hand",numbers=R.numbers,rule=RULE)
     state = lambda: r.status()["candidates"]["stand-in"]["state"]
     if not args.check:
         if not r.status()["versions"]:

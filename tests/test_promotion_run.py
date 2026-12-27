@@ -9,6 +9,14 @@ from pipeline.training import promotion as P, promotion_run as R, vision_manipul
 SPLIT = json.loads((Path(__file__).resolve().parents[1]/"scripts/promotion-split.json").read_text())
 
 
+def load(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name.replace("-","_"),Path(__file__).resolve().parents[1]/f"scripts/{name}.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
+
+
 def case(**changes):
     return {**dict(id="65400000-comb",seed=65_400_000,layout="huddle",station="kitchen",track="given",role="unseen",family="comb",
                    categories=["comb","cup","lemon"],request="Pick up the comb"),**changes}
@@ -393,10 +401,7 @@ def test_the_numbers_of_a_weights_file_decide_whether_it_is_the_same_policy(tmp_
 
 
 def test_the_suggested_training_reuses_what_can_be_trained_further():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("promote_policy",Path(__file__).resolve().parents[1]/"scripts/promote-policy.py")
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    script = load("promote-policy")
     tried = lambda result,number=1: dict(candidate="r1",round=number,training=None,why="",result=result,outside=True,weights="parent")
     brief = lambda *t: dict(incumbent="old kind",tried=list(t),training_seeds=dict(first=5,last=9),development={})
     start = lambda b,number=2,usable=lambda s:s!="old kind": script.suggest(b,number,usable)[0]["start"]
@@ -412,3 +417,14 @@ def test_new_shapes_do_not_change_the_development_scenes(monkeypatch):
     assert first=="25b781501019561a00e816842813ff489cf396b32acc5a43ccc9fc880e9360e7"
     monkeypatch.setattr(R,"families",lambda rng:{"blob":[R._can(float(rng.uniform(.02,.03)),.01,.01)]})
     assert R.start_digest(c,R.start(c))==first
+
+
+@pytest.mark.parametrize("name",["promotion-passing","promotion-rejections"])
+def test_the_demonstrations_use_sound_splits_apart_from_the_real_one(name):
+    script = load(name)
+    size = P.check_split(script.SPLIT)
+    assert script.SPLIT["id"]!=SPLIT["id"] and script.RULE!=P.RULE
+    for number in range(1,len(script.SPLIT["rounds"])+1):
+        for stage in P.STAGES:
+            found = P.cases(script.SPLIT,number,stage)
+            assert len(found)==size and all(65_000_000<=c["seed"]<=65_499_999 for c in found)
