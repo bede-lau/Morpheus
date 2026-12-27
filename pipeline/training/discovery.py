@@ -17,12 +17,13 @@ from .discovery_search import LIMITS, MAX_SEGMENTS, MAX_TICKS, MIN_TICKS, contac
 from .vision_policy import POLICY, Blind, Feedback, goal_labels, learn, valid_action
 from .vision_verifier import CameraRun
 
-DEFAULT_BUDGET = 192
+DEFAULT_BUDGET = 192            # tries of the offline search, which reads the state
+CAMERA_BUDGET = 96              # tries to learn any push from the camera. More found nothing new in 54 development pushes
 MAX_BUDGET = 384
 REPLAN_BUDGET = 48
 FRESH_REPLAN_BUDGET = 72
 _SCHEMA = 2
-_WALL_LIMIT = 16.
+_WALL_LIMIT = 90.               # s: only a safety stop, so that a busy computer gives the same result as a quiet one
 _MAX_STEPS = 200_000
 
 
@@ -61,6 +62,10 @@ def _provenance(room, mode="state"):
     value = dict(schema=_SCHEMA, simulator=mj.__version__, timestep=DT,
                 g1_sha256=hashlib.sha256(_ASSET.read_bytes()).hexdigest(),
                 scene_sha256=hashlib.sha256(json.dumps(asdict(room),sort_keys=True).encode()).hexdigest())
+    from . import scan_room
+    solids = scan_room.solids(room) if hasattr(room,"statics") else {}
+    if solids:              # a push learned on another solid shape has to be learned again
+        value["solids_sha256"] = hashlib.sha256(json.dumps(solids,sort_keys=True).encode()).hexdigest()
     return dict(value,schema=8,observation="camera",policy=POLICY) if mode=="camera" else value
 
 
@@ -120,11 +125,13 @@ def _push_camera_search(bench, *, start_seed, budget, check, clock, progress, re
     outcomes = {}
     trials = steps = 0
     best = float("-inf")
+    stopped = "tries"
 
     def run(plan):
-        nonlocal trials,steps,best
+        nonlocal trials,steps,best,stopped
         cost = sum(row[-1] for row in plan)+SETTLE
         if plan and (clock()-start>=_WALL_LIMIT or steps+cost>_MAX_STEPS):
+            stopped = "time" if clock()-start>=_WALL_LIMIT else "steps"
             return None
         result,view = _push_camera_trial(bench,plan,start_seed=start_seed,phase=phase,
                                         record=False,check=check,frame_hook=frame_hook)
@@ -138,11 +145,16 @@ def _push_camera_search(bench, *, start_seed, budget, check, clock, progress, re
 
     goals = tuple(g for g in bench.goals if g["kind"]!="avoid")
     plan,trace = learn(run([]),run,goals=goals,jaw_enabled=False,budget=budget,max_segments=MAX_SEGMENTS)
+    # Why the search ended. One that ran out of time might have found a push on a faster or quieter computer.
+    ended = dict(tries=trials-1,seconds=round(clock()-start,2),stopped=stopped)
     if record:
         result,_ = _push_camera_trial(bench,plan,start_seed=start_seed,phase=phase,
                                       record=True,check=check,frame_hook=frame_hook)
     else:
         result = outcomes[tuple(plan)]
+    if result["success"]:
+        ended["stopped"] = "passed"
+    result = dict(result,metrics=dict(result["metrics"],search=ended))
     return plan,dict(result,reward_trace=trace),trials-1,steps
 
 
@@ -155,13 +167,15 @@ def _exploration(bench, start_seed, seed):
                 extend=extend if multiple else None)
 
 
-def discover(room, goals, *, seed=0, budget=DEFAULT_BUDGET, check=None, progress=None,
+def discover(room, goals, *, seed=0, budget=None, check=None, progress=None,
              clock=time.monotonic, observation="camera", frame_hook=None) -> Skill | Failure:
     if observation not in ("state","camera") or frame_hook is not None and observation!="camera":
         raise ValueError("Expected camera observation or explicit offline state")
     room = get_room(room)
     normalized, active, excluded = compile_goals(room, goals)
     _seed(seed)
+    if budget is None:
+        budget = CAMERA_BUDGET if observation=="camera" else DEFAULT_BUDGET
     if type(budget) is not int or not 1 <= budget <= MAX_BUDGET:
         raise ValueError(f"budget must be between 1 and {MAX_BUDGET}")
     bench = Bench(room, normalized, active, excluded)

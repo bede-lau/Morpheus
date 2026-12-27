@@ -145,6 +145,10 @@ class Bench:
         self.pelvis = model.body("pelvis").id
         self.links = tuple((model.body(i).name, i) for i in range(model.nbody)
                            if i == self.pelvis or model.body(i).name.endswith("_link"))
+        self.whole = list(range(model.ngeom))       # a thing with a handle has several shapes: each counts as its first
+        for _, body, geom, _, _ in self.objects:
+            for part in range(model.body_geomadr[body], model.body_geomadr[body]+model.body_geomnum[body]):
+                self.whole[part] = geom
         self.active_geoms = {geom for obj, _, geom, _, _ in self.objects if obj.name in active}
         self.obstacles = {model.geom(name).id for name in fixtures}
         self.ws = np.array(workspace(room)).reshape(2, 2)
@@ -262,6 +266,7 @@ class Bench:
                     break
                 touching, support = set(), set()
                 for a, b in data.contact.geom:
+                    a, b = self.whole[a], self.whole[b]
                     if a == self.tip or b == self.tip:
                         other = b if a == self.tip else a
                         touching.add(other)

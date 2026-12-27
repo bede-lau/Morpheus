@@ -8,16 +8,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
+from itertools import count
 import math
-import os
 import re
-from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
 
 from .. import calibrated_room as rooms, room_physics
-from . import scan_room
+from ..room_shapes import model, oval
+from . import room_pictures, scan_room
 from .kitchen_manipulation_physics import BASE, COUNTER
 from .vision_camera import calibration
 
@@ -25,26 +25,6 @@ EDGE = 1.42                     # where the work surface ends in the bench, in f
 CROUCH = .24                    # the most that the hip goes down
 LEG = .30                       # thigh and shank, for drawing the bent legs
 TURN = .20                      # how far a new start may turn an object, radians
-FINEST = .006                   # m: longer triangles of a model are cut, so that a printed picture still shows
-MODELS = Path(__file__).resolve().parents[2] / "output/simready/prepared"
-
-
-def _models():
-    return Path(os.environ.get("MORPHEUS_ROOM_MODELS", MODELS))
-
-
-@lru_cache(maxsize=12)
-def model(ident):
-    """Triangles of a prepared model in a unit box about its centre, and their colours. None if it is not on this computer."""
-    from .local_props import _chunks, _read_mesh
-    path = _models() / ident / "model.glb"
-    if not path.is_file() or path.stat().st_size > 32 * 2 ** 20:
-        return None
-    triangles, colours = _read_mesh(*_chunks(path.read_bytes()), max_vertices=200_000, max_triangles=120_000, max_texture_side=8192, finest=FINEST)
-    # The reader turns Y-up files upright. Prepared models already stand along Z, as the browser draws them, so turn them back.
-    triangles = np.stack([triangles[..., 0], triangles[..., 2], -triangles[..., 1]], axis=-1)
-    low, high = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
-    return ((triangles - (low + high) / 2) / (high - low)).astype(np.float32), colours
 
 
 def _yaw(quaternion):
@@ -66,6 +46,7 @@ class Place:
     name = "room"
     kitchen = False
     camera = camera_pose = None         # the usual head camera
+    home = 1.58, .86, .99               # the hand starts in front of the surface's edge, where it hides nothing on it from the camera
 
     @property
     def counter(self):
@@ -139,8 +120,11 @@ class Place:
             ET.SubElement(world, "geom", name="env_" + name, type="box", pos=text(np.add(position, self.shift)), quat=text(quaternion),
                           size=text(v / 2 for v in size), friction=text(friction))
         for o in self.area.fixed:
-            geom = room_physics.object_geom(assets, "env_object_" + o.ident, dict(dimensions=o.dimensions, shape=o.shape, friction=o.friction, rgba=o.rgba))
-            ET.SubElement(world, "geom", dict(geom, pos=text(np.add((*o.xy, o.half_height), self.shift)), quat=text(o.quaternion)))
+            for geom in room_physics.object_geoms(assets, "env_object_" + o.ident, o.solid):
+                geom["condim"] = "6"        # as everything else in this bench: round things come to rest
+                if _item(o)["triangles"] is not None:
+                    geom["rgba"] = "0 0 0 0"    # drawn by `standing`
+                ET.SubElement(world, "geom", dict(geom, pos=text(np.add((*o.xy, o.half_height), self.shift)), quat=text(o.quaternion)))
 
     def add_items(self, root, world, items):
         """Bodies `prop_<i>`, each about the centre of its object."""
@@ -149,14 +133,27 @@ class Place:
             body = ET.SubElement(world, "body", name=f"prop_{i}", pos=text((*o["xy"], self.counter + o["dimensions"][2] / 2 + .0003)), quat=text(_quaternion(o["yaw"])))
             ET.SubElement(body, "freejoint", name=f"prop_free_{i}")
             ET.SubElement(body, "inertial", pos="0 0 0", mass=str(o["mass"]), diaginertia=text(o["inertia"]))
-            geom = room_physics.object_geom(root.find("asset"), f"prop_{i}_0", dict(o, friction=o["grip"]))
-            if o["triangles"] is not None:
-                geom["rgba"] = "0 0 0 0"        # the camera draws its model instead
-            ET.SubElement(body, "geom", geom)
+            for geom in room_physics.object_geoms(root.find("asset"), f"prop_{i}_0", dict(o, friction=o["grip"], assetId=o["asset"]), (f"prop_{i}_{j}" for j in count())):
+                geom["condim"] = "6"
+                if o["triangles"] is not None:
+                    geom["rgba"] = "0 0 0 0"    # the camera draws its model instead
+                ET.SubElement(body, "geom", geom)
+
+    @cached_property
+    def standing(self):
+        """The look of the objects outside the work area, which stay where they are."""
+        looks = [(o, _item(o)) for o in self.area.fixed]
+        return tuple((0, item["triangles"] @ rooms.rotation(o.quaternion).T + np.add((*o.xy, o.half_height), self.shift), item["colours"])
+                     for o, item in looks if item["triangles"] is not None)
 
     def actions(self):
         """What can be asked here, and why the rest cannot. Doors are included. The robot is put in front of each one; it does not walk there."""
         return [*_actions(self), *door_actions(self.record)]
+
+    def album(self, name):
+        """Pictures of the model that a person chose for this label. None for other words: a picture cannot confirm “the blue mug”."""
+        item = next((o for o in self.items if o["category"] == name and o["pictured"]), None)
+        return None if item is None else room_pictures.Album(item)
 
     @property
     def geoms(self):
@@ -427,10 +424,6 @@ class NoDoor(ValueError):
         self.code = code
 
 
-def _oval(item):
-    return item["shape"] == "cylinder" and abs(item["dimensions"][0] - item["dimensions"][1]) > 1e-6
-
-
 @dataclass(frozen=True)
 class DoorPlace:
     """The robot in front of one door of a measured room. The bench knows the parts by the names of the kitchen cupboard."""
@@ -473,15 +466,10 @@ class DoorPlace:
         view.palette = np.array(list(self.palette.values()), np.uint8)
         return view
 
-    def visuals(self, _):
-        """Oval things, which the camera cannot draw from the solid shapes. They stand still, so they belong to the world body."""
-        yaw, out = math.atan2(self.turn[1][0], self.turn[0][0]), []
-        for o in self.record["objects"]:
-            if o["shape"] and _oval(o):
-                turned = rooms.rotation(scan_room._turned(yaw, o["quaternion"]))
-                out.append((0, scan_room.prism_triangles(o["dimensions"]) @ turned.T + self._put(o["position"]),
-                            np.array([round(255 * c) for c in o["rgba"][:3]], np.uint8)))
-        return tuple(out)
+    def visuals(self, model):
+        """Things that the camera cannot draw from the model. They stand still, so they belong to the world body."""
+        return tuple((0, room_physics.solid_triangles(model, [model.geom(p).id for p in room_physics.part_names("env_object_" + o["id"], o)]),
+                      np.array([round(255 * c) for c in o["rgba"][:3]], np.uint8)) for o in self.record["objects"] if o["shape"] and oval(o))
 
     def variation(self, seed=None):
         hinge = dict(side=self.door["hinge"], damping=self.door["damping"], friction=self.door["friction"], handle_height=self.door["handle"][2] + self.low)
@@ -514,10 +502,10 @@ class DoorPlace:
             assets = ET.SubElement(root, "asset")
         for o in self.record["objects"]:
             if o["shape"]:
-                geom = room_physics.object_geom(assets, "env_object_" + o["id"], o)
-                if _oval(o):
-                    geom["rgba"] = "0 0 0 0"            # drawn by `visuals`
-                ET.SubElement(world, "geom", dict(geom, pos=text(self._put(o["position"])), quat=text(scan_room._turned(yaw, o["quaternion"]))))
+                for geom in room_physics.object_geoms(assets, "env_object_" + o["id"], o):
+                    if oval(o):
+                        geom["rgba"] = "0 0 0 0"        # drawn by `visuals`
+                    ET.SubElement(world, "geom", dict(geom, pos=text(self._put(o["position"])), quat=text(scan_room._turned(yaw, o["quaternion"]))))
 
     def add_items(self, root, world, items):
         pass

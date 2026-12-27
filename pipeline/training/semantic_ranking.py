@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import room_pictures
 from .semantic_request import parts
 
 CALIBRATION = Path(__file__).with_name("semantic_ranking.npz")
@@ -219,12 +220,12 @@ def copies(best, margins, likeness, pixels, limits=(COPY_LIKENESS,COPY_GAP)):
     return np.flatnonzero(found)
 
 
-def remembered(similarity):
+def remembered(similarity, limit=REMEMBERED[0]):
     """The proposal a saved picture clearly matches, or None."""
     best = int(np.argmax(similarity))
     rest = np.delete(similarity,best)
     lead = similarity[best]-rest.max() if len(rest) else np.inf
-    return best if similarity[best]>=REMEMBERED[0] and lead>=REMEMBERED[1] else None
+    return best if similarity[best]>=limit and lead>=REMEMBERED[1] else None
 
 
 def decide(query, request, context, alone, pixels, fitted, *, closer=False, modifier=None, memory=None, shown=None, slack=0.):
@@ -371,10 +372,27 @@ def _ask(query, look, pixels, model, fitted, **options):
                   modifier=model.describe(modifier,TEMPLATES) if modifier else None,**options)
 
 
-def select(candidates, query, rgb, depth, camera, model, *, closer=None, reference=None, examples=None):
+def _with_album(ask, album, visible, model, closer):
+    """``ask(memory)`` decides. When the name alone finds nothing in both pictures, the pictures of a room's own model may help."""
+    index,status,evidence = ask(None)
+    if album is not None and closer is not None and status in ("absent","unsure"):
+        looks = album.alike([c.crop if c.foreground is None else c.foreground for c in visible],model)
+        found = remembered(looks,room_pictures.ALIKE)
+        if found is not None:
+            index,status,evidence = ask(found)
+        evidence["picture"] = dict(similarity=float(looks.max()),limit=room_pictures.ALIKE)
+    if index is not None:
+        evidence["matched_by"] = "picture" if evidence.get("branch")=="saved-picture" else "name"
+    return index,status,evidence
+
+
+def select(candidates, query, rgb, depth, camera, model, *, closer=None, reference=None, examples=None, album=None):
     """The chosen proposal and its evidence, or None and the reason. Reads only the camera frames and the request.
 
     ``closer`` is a finer picture (rgb, depth, camera) from the same place. Take it when the evidence says ``look_again``.
+
+    ``album`` (``room_pictures.Album``) holds pictures of the model that a person chose for this name. They count only when the
+    name alone finds nothing in the closer picture either, and the evidence then says ``matched_by="picture"``.
     """
     fitted = calibration()
     base,visible = _base(query,candidates),_visible(candidates)
@@ -385,8 +403,9 @@ def select(candidates, query, rgb, depth, camera, model, *, closer=None, referen
     look = _look(visible,rgb,depth,camera,model,fitted,closer)
     pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
     alike = None if reference is None else _embed(model,[c.crop for c in visible])@np.asarray(reference,dtype=float)
-    index,status,evidence = _ask(query,look,pixels,model,fitted,closer=closer is not None,shown=_shown(examples),
-                                 memory=None if alike is None else remembered(alike))
+    index,status,evidence = _with_album(
+        lambda found:_ask(query,look,pixels,model,fitted,closer=closer is not None,shown=_shown(examples),
+                          memory=found if found is not None or alike is None else remembered(alike)),album,visible,model,closer)
     if alike is not None and index is not None:
         rest = np.delete(alike,index)
         rival = float(rest.max()) if len(rest) else -1.
@@ -408,11 +427,11 @@ def settle(ask, names):
             else (index,status,evidence) for name,(index,status,evidence) in found.items()}
 
 
-def locate(candidates, names, rgb, depth, camera, model, *, closer=None, examples=None):
+def locate(candidates, names, rgb, depth, camera, model, *, closer=None, examples=None, albums=None):
     """Find several named objects in one view: ``{name: (proposal or None, evidence)}``. Act only if none is None.
 
     Without ``closer`` only very sure matches are found. Pass the finer picture when any evidence says ``look_again``.
-    ``examples`` maps a name to a list of ``example`` results.
+    ``examples`` maps a name to a list of ``example`` results, and ``albums`` to pictures of its model (``select``).
     """
     names,fitted = list(dict.fromkeys(names)),calibration()
     visible = _visible(candidates)
@@ -421,6 +440,10 @@ def locate(candidates, names, rgb, depth, camera, model, *, closer=None, example
     look = _look(visible,rgb,depth,camera,model,fitted,closer)
     pixels = np.array([len(c.grasp_cloud[0]) for c in visible])
     shown = {name:_shown((examples or {}).get(name)) for name in names}
-    found = settle(lambda name,slack:_ask(name,look,pixels,model,fitted,closer=closer is not None,shown=shown[name],slack=slack),names)
+    def ask(name, slack):
+        return _with_album(lambda found:_ask(name,look,pixels,model,fitted,closer=closer is not None,shown=shown[name],slack=slack,memory=found),
+                           (albums or {}).get(name),visible,model,closer)
+
+    found = settle(ask,names)
     return {name:(None if index is None else visible[index],{**_base(name,candidates),**_place(evidence,visible),"status":status})
             for name,(index,status,evidence) in found.items()}

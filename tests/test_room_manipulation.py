@@ -6,8 +6,8 @@ import mujoco as mj
 import numpy as np
 import pytest
 
-from pipeline import calibrated_room as rooms, room_scan
-from pipeline.training import kitchen_manipulation, room_manipulation, semantic_lift, semantic_scene
+from pipeline import calibrated_room as rooms, room_scan, room_shapes
+from pipeline.training import kitchen_manipulation, kitchen_manipulation_physics, room_manipulation, semantic_lift, semantic_scene
 from pipeline.training.kitchen_manipulation_physics import BASE, COUNTER, ManipulationBench
 
 FIXTURES = Path(__file__).parent / "fixtures/rooms"
@@ -92,10 +92,35 @@ def test_nothing_moves_when_nobody_touches_it(room):
     assert np.linalg.norm(data.xpos[list(b.props)] - start, axis=1).max() < .002
 
 
+def test_the_first_picture_shows_the_whole_surface_without_the_hand(room):
+    _, where = room
+    b = bench(where)
+    data, _ = b.reset()
+    sensor = where.sensor(b)
+    rgb = sensor.capture(data, step=0, phase="x").rgb
+    hand = {b.palm, *b.jaws}
+    assert not any({int(c.geom1), int(c.geom2)} & hand for c in data.contact)
+    x0, y0, x1, y1 = np.array(where.area.surface) + np.tile(where.shift[:2], 2)
+    (rx0, ry0), (rx1, ry1) = room_manipulation.REACH
+    camera = sensor.calibration
+    eye = np.array(camera["T_mount_camera"]).reshape(4, 4)
+    spots = [(x, y, z) for x in np.linspace(max(x0, rx0) + .02, min(x1, rx1) - .02, 25) for y in np.linspace(max(y0, ry0) + .02, min(y1, ry1) - .02, 25)
+             for z in (where.counter, where.counter + .1)]
+    seen = np.array([(BASE[0] - x, BASE[1] - y, z - .848) for x, y, z in spots])
+    x, y, z = ((seen - eye[:3, 3]) @ eye[:3, :3]).T
+    u, v = np.rint(camera["fx"] * x / z + camera["cx"]).astype(int), np.rint(camera["fy"] * y / z + camera["cy"]).astype(int)
+    inside = (u >= 0) & (v >= 0) & (u < rgb.shape[1]) & (v < rgb.shape[0])
+    assert inside.mean() > .95
+    colours = rgb[v[inside], u[inside]].astype(int)
+    fingers = np.rint(np.array(kitchen_manipulation_physics._FINGER_RGBA[:3]) * 255)
+    assert (np.abs(colours - fingers).max(axis=1) > 2).all()
+
+
 def test_the_built_in_kitchen_is_unchanged():
     variation = dict(semantic_objects=semantic_scene.scene(0), object={}, hinge={}, station="kitchen")
     b = ManipulationBench(semantic_lift.goals("thing"), variation, wrist_yaw=True)
     assert b.supports == {b.model.geom("manip_counter").id} and not b.fixtures
+    assert b.home == kitchen_manipulation_physics.HOME
 
 
 def test_actions_say_what_is_possible_and_why_the_rest_is_not():
@@ -234,7 +259,7 @@ def test_discover_refuses_what_the_room_cannot_do_before_anything_starts(tmp_pat
 
 
 def test_the_camera_sees_the_room_in_front_of_a_door():
-    """An oval thing on the counter is a mesh in the physics, which the camera draws from its own triangles."""
+    """An oval thing or a mug on the counter is a mesh in the physics, which the camera draws from its own triangles."""
     from pipeline.training.vision_camera import HeadCamera
     record = furnished()
     door, task = room_manipulation.named_door(record, "open the fridge door")
@@ -243,8 +268,16 @@ def test_the_camera_sees_the_room_in_front_of_a_door():
     drawn = place.visuals(b.model)
     assert len(drawn) == 1 and b.model.geom("env_object_mug").rgba[3] == 0
     HeadCamera(b.model, visuals=drawn)
-    centre = (drawn[0][1].min((0, 1)) + drawn[0][1].max((0, 1))) / 2
-    assert np.allclose(centre, b.model.geom("env_object_mug").pos, atol=1e-6)
+    data = mj.MjData(b.model)
+    mj.mj_forward(b.model, data)
+    placed = []                                     # every shape of the mug, where the simulator itself puts it
+    for g in range(b.model.ngeom):
+        if b.model.geom(g).name.split("/")[0] == "env_object_mug":
+            mesh = b.model.mesh(int(b.model.geom_dataid[g]))
+            points = b.model.mesh_vert[mesh.vertadr[0]:][:mesh.vertnum[0]]
+            placed.append(points @ data.geom_xmat[g].reshape(3, 3).T + data.geom_xpos[g])
+    placed = np.concatenate(placed)
+    assert np.allclose(drawn[0][1].min((0, 1)), placed.min(0), atol=1e-6) and np.allclose(drawn[0][1].max((0, 1)), placed.max(0), atol=1e-6)
 
 
 def test_a_printed_picture_survives_long_triangles():
@@ -279,3 +312,132 @@ def test_a_door_does_not_mix_with_other_steps(text):
     """The counter and the door are two simulations; nothing done in one is there in the other."""
     with pytest.raises(room_manipulation.NoDoor, match="only on its own"):
         room_manipulation.named_door(furnished(), text)
+
+
+def test_an_oval_thing_outside_the_work_area_is_drawn_and_solid():
+    def beside_the_edge(data):
+        mug = next(o for o in data["objects"] if o["label"] == "tin")
+        mug.update(shape="cylinder", dimensions=[.074, .108, .085], position=[.80, .95, .9425])
+    where = place("galley", beside_the_edge)
+    assert [o.name for o in where.area.fixed] == ["tin"] and len(where.standing) == 1
+    b = bench(where)
+    data, _ = b.reset()
+    geom = b.model.geom("env_object_" + where.area.fixed[0].ident)
+    corners = where.standing[0][1].reshape(-1, 3)
+    assert np.allclose((corners.min(axis=0) + corners.max(axis=0)) / 2, data.geom_xpos[geom.id], atol=.002) and geom.contype[0]
+    assert where.sensor(b).capture(data, step=0, phase="x").rgb.any()
+
+
+def handled(kind="cylinder"):
+    """A round body, 7 cm wide, with a loop on one side: what a mug model looks like."""
+    from pipeline.training import scan_room
+    body = scan_room.prism_triangles((.07, .07, .085))
+    boxes = [((.010, .030, .010), (0, .045, .025)), ((.010, .030, .010), (0, .045, -.025)), ((.010, .010, .060), (0, .065, 0))]
+    corners = np.array([(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)])
+    faces = np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+    triangles = np.concatenate([body, *((corners * size + at)[faces] for size, at in boxes)]) - (0, .0175, 0)
+    return dict(shape=kind, dimensions=[.07, .105, .085], assetId="mug", triangles=triangles)
+
+
+def as_models(monkeypatch, item):
+    """Let the item's triangles be the model that its `assetId` names."""
+    look = item["triangles"] / np.ptp(item["triangles"], axis=(0, 1)), None
+    monkeypatch.setattr(room_shapes, "model", lambda ident: look if ident == item["assetId"] else None)
+    room_shapes._slices.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_slices():
+    yield
+    room_shapes._slices.cache_clear()
+
+
+def test_a_mug_is_solid_only_where_its_model_is(monkeypatch):
+    item = handled()
+    as_models(monkeypatch, item)
+    slices = room_shapes.solid_slices(item)
+    points = np.concatenate(slices)
+    assert np.allclose(np.ptp(points, axis=0), item["dimensions"], atol=.001)       # still the measured size
+    beside = [s for s in slices if s[:, 1].min() > .025]                            # past the body there is only the handle
+    assert beside and all(np.ptp(s[:, 0]) < .011 for s in beside)
+    outside = points[points[:, 1] < .015]
+    assert np.linalg.norm(outside[:, :2] - (0, -.0175), axis=1).max() < .0355       # no solid beside the body where nothing is seen
+
+
+def test_only_a_round_thing_with_a_handle_is_cut(monkeypatch):
+    as_models(monkeypatch, handled())
+    assert room_shapes.solid_slices(handled("box")) is None
+    assert room_shapes.solid_slices(dict(handled(), assetId="gone")) is None
+    assert room_shapes.solid_slices(dict(handled(), assetId=None)) is None
+    assert room_shapes.solid_slices(dict(handled(), dimensions=[.07, .07, .085])) is None
+
+
+def test_checks_pushes_lifts_and_the_page_use_one_solid(monkeypatch):
+    """The same slices everywhere, and they count as one object."""
+    from pipeline import room_physics
+    from pipeline.training import discovery_physics, scan_room
+    as_models(monkeypatch, handled())
+    def with_mug(data):
+        tin = next(o for o in data["objects"] if o["label"] == "tin")
+        tin.update(shape="cylinder", assetId="mug", dimensions=[.07, .105, .085], position=[*tin["position"][:2], tin["position"][2] - .0075])
+    where = place("galley", with_mug)
+    ident = next(o["id"] for o in where.record["objects"] if o["label"] == "tin")
+    slices = room_shapes.solid_slices(handled())
+
+    def corners(model, name):
+        geom = model.geom(name)
+        return np.ptp(room_physics.solid_triangles(model, [geom.id]).reshape(-1, 3), axis=0)
+
+    checked = room_physics.compile_scene(where.record)
+    pushed = discovery_physics.Bench(where.area, (), {"tin"}, ())
+    lifted = bench(where)
+    prop = next(i for i, o in enumerate(where.items) if o["category"] == "tin")
+    for i, wanted in enumerate(slices):
+        more = f"/{i}" if i else ""
+        for model, name in ((checked, f"object_{ident}{more}"), (pushed.model, f"object_tin{more}"), (lifted.model, f"prop_{prop}_{i}")):
+            assert np.allclose(corners(model, name), np.ptp(wanted, axis=0), atol=1e-4)
+    assert np.allclose(room_physics.collider_dimensions(checked, ident), [.07, .105, .085], atol=.001)
+    assert sum(g == pushed.model.geom("object_tin").id for g in pushed.whole) == len(slices)
+    assert [len(s) for s in scan_room.solids(where.area)[ident]] == [len(s) for s in slices]
+    assert room_physics.check(where.record)["measurements"]["settledM"][ident] < .002
+
+
+def test_every_contact_of_a_measured_object_can_stop_it_rolling():
+    """The approved rolling friction also has to hold between two objects, as when a mug is put on a book."""
+    place = room_manipulation.workplace(furnished())
+    b = ManipulationBench(semantic_lift.goals("mug"), place.variation(), wrist_yaw=True)
+    names = [b.model.geom(int(g)).name for g in (*b.model.pair_geom1, *b.model.pair_geom2)]
+    assert any(n.startswith("prop_1_") for n in names) and set(b.model.pair_dim.tolist()) == {6}
+
+
+def test_measured_rooms_roll_no_easier_than_the_kitchen_and_the_saved_room_stays_as_it_is():
+    record = furnished()
+    next(s for s in record["statics"] if s["id"] == "counter")["friction"] = [.8, .005, .004]       # a higher value that the room lists is kept
+    before = json.dumps(record, sort_keys=True)
+    door, task = room_manipulation.named_door(record, "open the fridge door")
+    door_place = room_manipulation.door_place(record, door)
+    for place, goals in ((room_manipulation.workplace(record), semantic_lift.goals("mug")), (door_place, kitchen_manipulation.parse_task(task)[0])):
+        b = ManipulationBench(goals, place.variation())
+        geoms = {b.model.geom(g).name: b.model.geom_friction[g, 2] for g in range(b.model.ngeom)}
+        assert min(geoms.values()) == pytest.approx(.001) and max(geoms.values()) == pytest.approx(.004)
+    b = ManipulationBench(semantic_lift.goals("mug"), room_manipulation.workplace(record).variation())
+    assert b.materials["rolling_friction_m"] == pytest.approx(.001)
+    assert json.dumps(record, sort_keys=True) == before
+    kitchen = ManipulationBench(semantic_lift.goals("fish"), dict(semantic_objects=semantic_scene.scene(64902000), object={}, hinge={}))
+    assert kitchen.materials == {}                                          # the built-in kitchen reports nothing new
+
+
+def test_a_push_is_suggested_only_where_its_tool_has_room_and_can_hold_the_thing():
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    import measured_room_actions
+    from pipeline.training import scan_room
+    store, record = measured_room_actions.store_with("galley")
+    room = store.cell(record)
+    every = scan_room.examples(room, limit=None, distances=(.06, .08, .10), every=True)
+    assert "Push the mug 8 cm forward" in every
+    assert not any("mug" in text and "back" in text for text in every)      # the tool would start inside the bread bin
+    assert not any("book" in text for text in every)                        # too flat for the tool's ball
+    from dataclasses import replace
+    clear = replace(room, obstacles=())
+    assert any("mug" in text and "back" in text for text in scan_room.examples(clear, limit=None, every=True))

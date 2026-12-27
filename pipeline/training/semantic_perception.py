@@ -1040,7 +1040,7 @@ class SemanticTracker:
     labels = (LABEL,)
 
     def __init__(self, camera, query, score, cache, confirm, embed, reference, supports_clause=None,
-                 primary_evidence=None, skill_references=None, verified_reference=False, examples=None, point=None):
+                 primary_evidence=None, skill_references=None, verified_reference=False, examples=None, point=None, album=None):
         self.camera,self.query,self.score,self.cache = camera,query,score,cache
         self.confirm = confirm
         self.embed,self.reference = embed,reference
@@ -1052,6 +1052,7 @@ class SemanticTracker:
         self.verified_reference = verified_reference
         self.examples,self.point = examples,point      # pictures of the object a person has shown; where they point now
         self.first_look = None
+        self.album = album              # pictures of the model of a room's object (room_pictures)
         self.selected_views = ()
         self.grasp_cloud = None
         self.projected_surface = None
@@ -1169,7 +1170,7 @@ class SemanticTracker:
         if self.point is not None:
             return self._select_pointed(candidates,rgb,depth,camera)
         selected,evidence = semantic_ranking.select(candidates,self.query,rgb,depth,camera,self.competition,closer=closer,
-                                                    reference=self.reference,examples=self.examples)
+                                                    reference=self.reference,examples=self.examples,album=self.album)
         if evidence["status"]=="unsure":
             evidence["question"] = _question(candidates,rgb,camera,evidence["closest"])
         if selected is None:

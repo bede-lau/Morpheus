@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from .. import calibrated_room as rooms, room_physics
+from .. import calibrated_room as rooms, room_physics, room_shapes
 from .discovery_backdrop import raster
 from .discovery_goals import compile_goals, inside, touches, workspace
 from .discovery_rooms import Object, Room
@@ -24,6 +24,8 @@ HEIGHTS = (.40, .95)            # the push tool reaches surfaces in this range
 DEPTH, WIDTH, NARROWEST = .66, .80, .32
 SEAM = .004                     # a gap this narrow between two pieces of a surface is rounding
 STAND = (.14, .70)              # distance from the edge that the robot's body occupies
+TOOL = .018                     # radius of the push tool's ball
+FLAT = .028                     # the ball's centre stays 23 mm above the surface: it meets a 24 mm book at its top edge (0 of 8 learned; 35 mm works)
 MISALIGNED_M, UNEVEN_M = .050, .020
 DIRECTIONS = {"left": (0., -1.), "right": (0., 1.), "forward": (-1., 0.), "back": (1., 0.)}     # the robot faces -X
 
@@ -47,6 +49,11 @@ class SizedObject(Object):
     def footprint(self):
         return self.radius
 
+    @property
+    def solid(self):
+        """What `room_physics.object_geoms` needs."""
+        return dict(dimensions=self.dimensions, shape=self.shape, friction=self.friction, rgba=self.rgba, assetId=self.asset)
+
 
 @dataclass(frozen=True)
 class ScanRoom(Room):
@@ -64,7 +71,8 @@ class ScanRoom(Room):
     @property
     def geoms(self):
         support = tuple("env_" + s[0] for s in self.statics if s[5] == "support")
-        return support, tuple("env_" + s[0] for s in self.statics if s[5] != "support") + tuple("env_object_" + o.ident for o in self.fixed)
+        return support, tuple("env_" + s[0] for s in self.statics if s[5] != "support") + tuple(
+            name for o in self.fixed for name in room_physics.part_names("env_object_" + o.ident, o.solid))
 
     def add_to(self, root, world):
         """Append this room's shapes and objects to a Discover MJCF tree."""
@@ -76,19 +84,17 @@ class ScanRoom(Room):
         if assets is None:
             assets = ET.SubElement(root, "asset")
         for o in (*self.objects, *self.fixed):
-            shape = dict(dimensions=o.dimensions, shape=o.shape, friction=o.friction, rgba=o.rgba)
-            geom = room_physics.object_geom(assets, "object_" + o.name, shape)
-            geom["condim"] = "6"
-            if geom["type"] == "mesh":
-                geom["rgba"] = "0 0 0 0"        # the camera draws it from `visuals`; its rasteriser has no mesh geoms
             position = text((*o.xy, self.height + o.half_height if o in self.objects else o.half_height))
-            if o in self.fixed:
-                ET.SubElement(world, "geom", dict(geom, name="env_object_" + o.ident, pos=position, quat=text(o.quaternion)))
-                continue
-            body = ET.SubElement(world, "body", name=o.name, pos=position, quat=text(o.quaternion))
-            ET.SubElement(body, "freejoint", name=o.name + "_free")
-            ET.SubElement(body, "inertial", pos="0 0 0", mass=str(o.mass), diaginertia=text(o.inertia))
-            ET.SubElement(body, "geom", geom)
+            place = world
+            if o in self.objects:
+                place = ET.SubElement(world, "body", name=o.name, pos=position, quat=text(o.quaternion))
+                ET.SubElement(place, "freejoint", name=o.name + "_free")
+                ET.SubElement(place, "inertial", pos="0 0 0", mass=str(o.mass), diaginertia=text(o.inertia))
+            for geom in room_physics.object_geoms(assets, "object_" + o.name if o in self.objects else "env_object_" + o.ident, o.solid):
+                geom["condim"] = "6"
+                if geom["type"] == "mesh":
+                    geom["rgba"] = "0 0 0 0"    # the camera draws it from `visuals`; its rasteriser has no mesh geoms
+                ET.SubElement(place, "geom", geom if o in self.objects else dict(geom, pos=position, quat=text(o.quaternion)))
 
     @cached_property
     def palette(self):
@@ -100,11 +106,13 @@ class ScanRoom(Room):
         return (.13, -.65, self.height - .848 - .06), (1.30, .65, .50)
 
     def visuals(self, model):
-        """Triangles for oval shapes, which the camera cannot draw from the model."""
+        """Triangles of the mesh shapes, which the camera cannot draw from the model. Fixed objects belong to the world body."""
         out = []
-        for o in self.objects:
-            if o.shape == "cylinder" and abs(o.dimensions[0] - o.dimensions[1]) > 1e-6:
-                out.append((model.body(o.name).id, prism_triangles(o.dimensions), np.array(self.palette[o.name], np.uint8)))
+        for o in (*self.objects, *self.fixed):
+            if room_shapes.oval(o.solid):
+                parts = room_physics.part_names("object_" + o.name if o in self.objects else "env_object_" + o.ident, o.solid)
+                colour = self.palette[o.name] if o in self.objects else np.rint(np.clip(o.rgba[:3], 0, 1) * 255)
+                out.append((model.body(o.name).id if o in self.objects else 0, room_physics.solid_triangles(model, [model.geom(p).id for p in parts]), np.array(colour, np.uint8)))
         return tuple(out)
 
 
@@ -330,6 +338,16 @@ class Backdrop:
         return rgb, depth
 
 
+def solids(room):
+    """For a browser: the shapes the robot can touch, of the things that are not one plain shape. Rows of corners in metres, about the object's centre."""
+    found = {}
+    for o in (*room.objects, *room.fixed):
+        slices = room_shapes.solid_slices(o.solid)
+        if slices:
+            found[o.ident] = [corners.round(5).tolist() for corners in slices]
+    return found
+
+
 def scan_view(record, room):
     """What a browser needs to draw the scan in the work area's frame: one matrix, and the places where the originals are hidden."""
     cell = np.array(room.cell).reshape(4, 4).T
@@ -387,13 +405,35 @@ def pushed(room, name, metres, direction):
     return round(item.xy[0] + dx * metres, 6), round(item.xy[1] + dy * metres, 6)
 
 
-def examples(room, limit=4):
-    """Requests that fit: the target is reachable, on the surface, and nothing stands in between."""
+def _tool_fits(room, o, step, metres):
+    """Whether the push tool finds room for its whole way: over to its start behind the object, down, and along the push.
+
+    The learner starts `standoff` behind the object, measured from the size the camera sees, not close behind it (`vision_policy.proposals`)."""
+    turn = rooms.rotation(o.quaternion)
+    turned = np.array([2 * o.radius, 2 * o.radius, 2 * o.half_height]) if not o.dimensions else (
+        np.linalg.norm(turn * o.dimensions, axis=1) if o.shape == "cylinder" else np.abs(turn) @ o.dimensions)
+    x0, y0, x1, y1 = workspace(room)
+    standoff = max(.069, 2.2 * max(turned[:2]))
+    start = np.clip(np.subtract(o.xy, np.multiply(step, standoff)), (x0, y0), (x1, y1))
+    home = room.surface[2] + .09, (room.surface[1] + room.surface[3]) / 2
+    travel = min(turned[2] / 2 + max(.075, 2.5 * turned[2]), .15) - TOOL     # lowest point of the tool above the surface on its way over
+    end = np.add(o.xy, np.multiply(step, metres))
+    for rect, height in room.obstacles:       # a touch of these fails the push; a touch of a neighbour does not
+        for a, b, low in ((home, start, travel), (start, end, 0.)):
+            if height > low and any(touches(np.add(a, np.multiply(np.subtract(b, a), t)), rect, TOOL + .005) for t in np.linspace(0, 1, 40)):
+                return False
+    return True
+
+
+def examples(room, limit=4, distances=(.10, .08), every=False):
+    """Requests that fit: the target is reachable, on the surface, and nothing stands in between. One distance per direction, or ``every`` one."""
     found = []
     for o in room.objects:
         options = []
+        if 2 * o.half_height < FLAT:
+            continue
         for direction, step in DIRECTIONS.items():
-            for metres in (.10, .08):       # on development seeds the learner managed these and often missed longer pushes
+            for metres in distances:       # on development seeds the learner managed these and often missed longer pushes
                 target = pushed(room, o.name, metres, direction)
                 try:
                     compile_goals(room, [dict(kind="at", obj=o.name, xy=list(target), tol=.03)])
@@ -405,10 +445,11 @@ def examples(room, limit=4):
                          for t in np.linspace(0, metres, 7) for q in [(o.xy[0] + step[0] * t, o.xy[1] + step[1] * t)]]
                 # The tool needs room behind the object to start its push.
                 behind = (o.xy[0] - step[0] * (o.radius + .05), o.xy[1] - step[1] * (o.radius + .05))
-                if min([1., *others, *walls]) > .015 and inside(behind, workspace(room)) and not any(touches(behind, r, .03) for r, _ in room.obstacles):
+                if min([1., *others, *walls]) > .015 and inside(behind, workspace(room)) and not any(touches(behind, r, .03) for r, _ in room.obstacles) and _tool_fits(room, o, step, metres):
                     options.append((min([.1, *others, *walls]), metres, direction))
-                    break
+                    if not every:
+                        break
         options.sort(reverse=True)
         found.append([f"Push the {o.name} {metres * 100:.0f} cm {'to the ' if direction in ('left', 'right') else ''}{direction}" for _, metres, direction in options])
-    ordered = [row[i] for i in range(4) for row in found if i < len(row)]
+    ordered = [row[i] for i in range(max(map(len, found), default=0)) for row in found if i < len(row)]
     return ordered[:limit]

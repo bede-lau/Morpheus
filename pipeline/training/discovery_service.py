@@ -30,6 +30,7 @@ from .vision_verifier import MAX_BYTES, MAX_FRAMES
 CONTROLLERS = ("search","vision")
 # Four whole camera episodes, each with several recognition passes, plus loading the models once.
 VISION_SECONDS = 240.
+PUSH_SECONDS = 240.             # learning and three unseen starts, each with its own safety stop
 # Only failures that left the object in its place. Losing it after that, whatever it was, is final.
 RETRY_WITHOUT_SKILL = {"missed","loose","grasp_miss","no_grasp"}
 
@@ -226,7 +227,7 @@ class DiscoveryJobs:
             raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
         run = dict(id=secrets.token_hex(12),room=room,task=text,goals=goals,status="refine",
                    kind="semantic-lift" if query else "manipulation" if spec else "push",
-                   progress=dict(stage="search",trial=0,budget=ATTEMPTS if controller=="vision" else semantic_lift.BUDGET if query else discovery.DEFAULT_BUDGET,
+                   progress=dict(stage="search",trial=0,budget=ATTEMPTS if controller=="vision" else semantic_lift.BUDGET if query else discovery.CAMERA_BUDGET if spec is None else discovery.DEFAULT_BUDGET,
                                  best=None,segments=None),
                    frames=[],revalidation=dict(passed=0,total=3,as_is=0,replanned=0),paused=False)
         if record:
@@ -370,7 +371,7 @@ class DiscoveryJobs:
             with self.lock:
                 return (time.monotonic() if self.paused_at is None else self.paused_at)-self.paused_for
 
-        limit = task_service.SECONDS if run["kind"]=="steps" else 28. if run["kind"]!="semantic-lift" else VISION_SECONDS if run["controller"]=="vision" else 65.
+        limit = task_service.SECONDS if run["kind"]=="steps" else PUSH_SECONDS if run["kind"]=="push" else 28. if run["kind"]!="semantic-lift" else VISION_SECONDS if run["controller"]=="vision" else 65.
         deadline = active_clock()+limit
         library = self.storage / "camera-skills.json"
 
@@ -611,10 +612,17 @@ class DiscoveryJobs:
                 discovery.save_skill(library,skill,room=scene)
                 result.update(status="passed",error=None)
             else:
-                result["error"] = "A candidate did not pass all unseen starts."
+                late = [c for c in held.get("cases",()) if not c["success"] and (c["metrics"].get("search") or {}).get("stopped")=="time"]
+                result["error"] = "An unseen start ran out of time. Try again when the computer is less busy." if late else "A candidate did not pass all unseen starts."
+                if late:
+                    result["failure_code"] = "ran_out_of_time"
         elif skill["status"]!="passed":
             result["frames"] = skill["frames"]
-            result["error"] = skill["reason"].replace("_"," ").capitalize()+"."
+            late = skill.get("metrics",{}).get("search",{}).get("stopped")=="time"
+            result["error"] = ("Learning ran out of time. This says nothing about the push itself. Try again when the computer is less busy."
+                               if late else skill["reason"].replace("_"," ").capitalize()+".")
+            if late:
+                result["failure_code"] = "ran_out_of_time"
 
     async def shutdown(self):
         if self.active:
@@ -631,7 +639,7 @@ def public_room(room, rooms=None, digest=None):
         report = rooms.check(record)
         area = report["workArea"]
         scene = rooms.cell(record) if area else None
-        return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene)) if area else None,"check":report,
+        return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene),solids=scan_room.solids(scene)) if area else None,"check":report,
                 "current":rooms.current_digest(room)==record["digest"],
                 "room":{k:record[k] for k in ("id","name","revision","digest")}}
     scene = get_room(room)

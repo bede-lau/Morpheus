@@ -14,10 +14,10 @@ import numpy as np
 from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_placement as places
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import VERSION, _close_to
-from .kitchen_manipulation_physics import BASE, HOME, ROOT_Z, ManipulationBench, station as place_of
+from .kitchen_manipulation_physics import BASE, ROOT_Z, ManipulationBench, station as place_of
 from .policy_interface import InvalidObservation, Setpoint, Stop, Target, check_frame, limit
 from .policy_perception import _against, make_target, visibility, without_hand
-from .policy_rig import G1, command, to_base
+from .policy_rig import G1, command, rig, to_base
 from .policy_runner import _Eyes, _issued, run_episode
 from .semantic_perception import LABEL, SelectionError, SemanticTracker, discover_candidates
 from .sensor_integrity import integrity_reason
@@ -47,7 +47,7 @@ class _Bench(ManipulationBench):
     def reset(self):
         if self.live is None:
             self.live = super().reset()[0]
-        return self.live,np.array((*HOME,0.,0.))
+        return self.live,np.array((*self.home,0.,0.))
 
 
 class _Chosen(SemanticTracker):
@@ -130,6 +130,7 @@ class SimulatedWorld:
         self.last = None            # time of the last detailed frame
         self.mine = {}              # surfaces that this process has watched without a break
         self.expected = {}          # where the arm just put something
+        self.matched = {}           # name -> whether the name or a picture of its model found it
         self.learned = {}           # grasps that worked, for a saved task
         self.attempts = []
         self.pushes = set()         # moves that the last check could only plan as a push
@@ -249,7 +250,8 @@ class SimulatedWorld:
             views,query,bare,model=model,confirmer=semantic_owl.load())
         if name not in self.located:
             shown = {n:m["shown"] for n,m in self.memory.items() if m.get("shown")}
-            find = partial(semantic_ranking.locate,found,[*self.pending,name],frame.rgb,frame.depth,self.camera,model,examples=shown)
+            find = partial(semantic_ranking.locate,found,[*self.pending,name],frame.rgb,frame.depth,self.camera,model,examples=shown,
+                           albums={n:self.measured["room"].album(n) for n in (*self.pending,name)} if self.measured else None)
             self.located = find()
             closer = self._closer(frame) if any(e.get("look_again") for _,e in self.located.values()) else None
             if closer is not None:
@@ -266,6 +268,7 @@ class SimulatedWorld:
         for other,(own,_) in self.mine.items():
             if other!=name and other not in self.pending and np.mean(_close_to(points,own,.006))>.5:
                 return None,"same_object",f'What looks like the "{name}" is the "{other}".'
+        self.matched[name] = self.located[name][1].get("matched_by")
         self.recognized.setdefault(name,self.located[name][1].get("branch"))
         return tracker.grasp_cloud,"seen",None
 
@@ -289,7 +292,7 @@ class SimulatedWorld:
             self.mine[name] = points,support
             objects[name] = dict(status="seen",position=[float(v) for v in np.median(points,axis=0)],support=support,
                                  size=len(points),points=np.round(points[::max(1,len(points)//KEEP_POINTS)],4).tolist(),
-                                 view=self._view(points,frame.rgb))
+                                 view=self._view(points,frame.rgb),matched_by=self.matched.get(name))
         self.expected.clear()
         return Seen(float(frame.t),objects,(frame,found))
 
@@ -342,7 +345,7 @@ class SimulatedWorld:
         """Plan every remaining step on this picture, moving the surfaces along as if each one had worked."""
         frame,found = seen.detail
         surfaces = self._surfaces(seen)
-        home = Setpoint(G1.home,0.,0.)
+        home = Setpoint(rig(self.bench).home,0.,0.)
         for step in plan.steps:
             if step.id in done:
                 continue
@@ -368,9 +371,9 @@ class SimulatedWorld:
             if np.any(np.median(points,axis=0)[:2]<low[:2]) or np.any(np.median(points,axis=0)[:2]>high[:2]):
                 return "unreachable",f'The "{step.target}" is out of reach.'
             policy = self._policy(step,surfaces)
-            policy.reset(target,G1)
+            policy.reset(target,rig(self.bench))
             if step.action=="push" and self.mine[step.target][0] is points:
-                policy.view = frame.depth,self.camera,(home.tool,home.yaw,G1)
+                policy.view = frame.depth,self.camera,(home.tool,home.yaw,rig(self.bench))
             stop = policy._replan()
             spot = None if stop is not None or step.to is None else policy._spot(target.surface)
             self.pushes.discard(step.id)
@@ -463,7 +466,7 @@ class SimulatedWorld:
         progress = None if self.progress is None else lambda phase,attempt:self.progress(step,phase)
         stop = None
         try:
-            stop = run_episode(self.bench,policy,camera,G1,check=self.stop_check,on_control_step=self._count,disturb=self._each,
+            stop = run_episode(self.bench,policy,camera,rig(self.bench),check=self.stop_check,on_control_step=self._count,disturb=self._each,
                                on_phase=progress)["stop"]
         except Cancelled:
             stop = Stop("Stopped by you.","cancelled")
@@ -474,6 +477,7 @@ class SimulatedWorld:
         self.backdrops.append(camera.backdrop_provenance())
         commands = self.commands-before
         ok,code,evidence = self.grader.grade(step,self.data)
+        evidence = dict(evidence,**self.bench.materials)
         planned = dict(planned_m=policy.distance,slack_m=policy.slack) if step.action=="push" and policy.plan is not None else {}
         self.attempts.append(dict(step=step.id,how="pushed" if step.action=="push" else "lifted",**planned,stop=stop and stop.code,verdict=code,ok=ok,commands=commands,evidence=evidence,
                                   tries=len(policy.episode.attempts),recoveries=policy.episode.recoveries))
@@ -498,7 +502,7 @@ class SimulatedWorld:
     def park(self):
         """Raise the empty hand and draw it back so that it hides nothing."""
         now = self.commanded()
-        home = Setpoint(tuple(G1.home),0.,0.,"park")
+        home = Setpoint(tuple(rig(self.bench).home),0.,0.,"park")
         near = lambda a,b:np.linalg.norm(np.subtract(a.tool,b.tool))<.002 and abs(a.yaw-b.yaw)<.01 and a.jaw<=.001
         if near(now,home):
             return Outcome(True,None,None,0)

@@ -236,7 +236,7 @@ def run_episode(bench, policy, camera, rig, *, record=False, check=None, on_cont
 
 
 def _grade(bench, telemetry, target, stop, *, invalid, frames, frame_steps, step, commanded, policy, carry=None):
-    evidence = dict(object=bench.variation["object"],hinge=bench.variation["hinge"])
+    evidence = dict(bench.materials,object=bench.variation["object"],hinge=bench.variation["hinge"])
     base = dict(success=False,score=-99.,steps=step,frames=frames,commanded=commanded,stop=stop,lift_hold=None,
                 episode=policy.episode,telemetry=telemetry,carry=carry)
     if telemetry is None or not telemetry.samples:

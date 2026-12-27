@@ -33,8 +33,9 @@ export type MeasuredObject={dimensions:[number,number,number];shape:'box'|'cylin
 export type MeasuredProp=Prop&{dimensions:[number,number,number];id:string;asset:string|null};
 export type OwnRoomScene=Omit<Scene,'name'|'objects'>&{name:OwnRoom;title:string;revision:number;digest:string;
   statics:[string,number[],number[],[number,number,number],number[],string][];
-  objects:(MeasuredObject&{name:string;xy:number[];half_height:number;quaternion:number[]})[];
+  objects:(MeasuredObject&{name:string;ident:string;xy:number[];half_height:number;quaternion:number[]})[];
   fixed:(MeasuredObject&{ident:string;xy:number[];half_height:number;quaternion:number[]})[];
+  solids?:Record<string,number[][][]>;
   scan:{matrix:number[];format:'spz'|'ply'|'splat';fileName:string;sites:{position:number[];size:number[];quaternion:number[]}[]}};
 export const ownScene=(scene?:unknown):OwnRoomScene|null=>{const s=scene as Partial<OwnRoomScene>|undefined;return s?.name&&isOwnRoom(s.name)&&s.scan?s as OwnRoomScene:null;};
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
@@ -61,7 +62,7 @@ export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refin
   commanded_control_steps?:number;
   source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search'|'vision_policy'|'saved_policy';
   grasp_transfer?:{executed?:boolean;success?:boolean}|null;
-  recognition?:{query?:string;model?:string;status?:string;
+  recognition?:{matched_by?:'name'|'picture';query?:string;model?:string;status?:string;
     confidence?:number;margin?:number;candidates?:number;resolution?:number[];
     method?:string;nearest_name?:string|null;copies?:number|null;
     confirmer?:{model:string;status:'selected'|'absent';confidence:number;runner_up:number;margin:number;view?:string};
@@ -173,7 +174,7 @@ export function recognitionSummary(run:Run){
   if(stopped){
     return {refused:true,text:[stoppedExplanation(match),...telemetry].join(' · ')};
   }
-  const heading=`Camera match ${match.status??'selected'}${match.query?': '+match.query:''}`;
+  const heading=`Camera match ${match.status??'selected'}${match.query?': '+match.query:''}${match.matched_by==='picture'?' (by the picture of its model, not by name alone)':''}`;
   return {refused:false,text:[heading,...telemetry].join(' · ')};
 }
 

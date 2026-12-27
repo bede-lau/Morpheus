@@ -18,6 +18,7 @@ from .discovery_physics import Cancelled, poll
 from .grasp_policy import ATTEMPTS, DIRECTIONS, VERSION, GraspPolicy
 from .kitchen_manipulation import _library, _seed, lift_replay_span
 from .kitchen_manipulation_physics import HEIGHT, HOLD, PAD_FORCE, STATIONS
+from .policy_rig import rig
 from .policy_runner import run_episode
 from .semantic_perception import LABEL, SelectionError, SemanticTracker
 from .semantic_request import UNSUPPORTED, UnsupportedRequest, claims_functional_state
@@ -226,7 +227,7 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     tracker = partial(tracker_factory,query=query,score=model.score,cache={},confirm=confirmer.score,embed=model.embed,
                       primary_evidence=getattr(model,"evidence",None),reference=reference,
                       verified_reference=verified_reference,supports_clause=supports,
-                      **{k:v for k,v in (("point",point),("examples",examples)) if v is not None})
+                      **{k:v for k,v in (("point",point),("examples",examples),("album",None if room is None else room.album(query))) if v is not None})
     phase = "reuse" if skill is not None else "policy"
     if room is not None:
         camera = CameraRun(bench.model,(LABEL,),phase,frame_hook,scene="manipulation",publish=record,tracker=tracker,visuals=bench.visuals,
@@ -239,7 +240,7 @@ def run(task, *, seed=0, pose_seed=None, layout="tabletop", categories=None, pro
     reason = rejection = None
     watch = FixtureWatch(disturb) if room is not None else None
     try:
-        result = run_episode(bench,policy,camera,body.rig,record=record,check=check,on_control_step=counter.issued,
+        result = run_episode(bench,policy,camera,body.rig if room is None else rig(bench),record=record,check=check,on_control_step=counter.issued,
                              disturb=watch or disturb,on_phase=on_phase)
     except SelectionError as exc:
         reason,rejection = str(exc),exc.evidence
