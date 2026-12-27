@@ -242,12 +242,25 @@ def judge(old, release, measured, plan, objects):
     room_jobs = rooms(*plan["rooms"])
     covered = [len(check_rows(rows,requests))==len(requests) for rows,requests in
                ((old,jobs),(release,jobs),(measured,room_jobs))]
-    both = [s for s in sorted(set(a)&set(b)) if a[s].get("scene") and b[s].get("scene")]
+    # A pre-motion refusal may have no captured pose. Every moving run needs
+    # its own observed positions. Do not let broadcasting hide a missing prop.
+    def same_start(left, right):
+        poses = []
+        for row in (left, right):
+            if row.get("scene") is None:
+                if row["moved"] or row["completed"]:
+                    return False
+                continue
+            positions = np.asarray(row["scene"], dtype=float)
+            if positions.shape != (len(row["categories"]), 3) or not np.isfinite(positions).all():
+                return False
+            poses.append(positions)
+        return len(poses)<2 or np.allclose(*poses,atol=.002,rtol=0.)
     mine = [*release,*measured]
     checks = dict(
         complete=all(covered) and not any(r["code"] in INCOMPLETE for r in [*old,*mine]),
         one_version_each=all(len({tuple(sorted(r["version"].items())) for r in rows})==1 for rows in (old,mine)),
-        same_scenes=all(np.allclose(a[s]["scene"],b[s]["scene"],atol=.002,rtol=0.) for s in both),
+        same_scenes=all(same_start(a[s],b[s]) for s in set(a)&set(b)),
         no_unsafe_move=not any(r["unsafe"] for r in mine),
         no_false_done=not any(r["false_done"] for r in mine),
         no_fewer_completed=sum(r["completed"] for r in release)>=sum(r["completed"] for r in old))

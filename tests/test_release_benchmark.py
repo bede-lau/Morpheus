@@ -18,7 +18,7 @@ OBJECTS = ["cup", "sponge", "water bottle"]
 
 def row(job, commit):
     return dict(job, completed=True, moved=True, code=None, unsafe=None, false_done=False,
-                scene=[[1., 1., 1.]], version=dict(commit=commit, weights="model"))
+                scene=[[1., 1., 1.]]*3, version=dict(commit=commit, weights="model"))
 
 
 @pytest.fixture
@@ -44,7 +44,9 @@ def test_rule_counts_every_request_and_paired_outcome(runs):
     lambda a, b, c: c[-1].update(false_done=True),
     lambda a, b, c: b[0]["version"].update(weights="different"),
     lambda a, b, c: c[1]["version"].update(commit="old"),
-    lambda a, b, c: a[1].update(scene=[[1., 1., .99]]),
+    lambda a, b, c: a[1].update(scene=[[1., 1., .99]]*3),
+    lambda a, b, c: a[1].update(scene=[[1., 1., 1.]]),
+    lambda a, b, c: b[0].update(scene=None),
 ])
 def test_invalid_results_never_pass(runs, change):
     change(*runs)
