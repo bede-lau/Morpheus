@@ -31,7 +31,7 @@
 
 ## Train a robot
 
-[Train the SO-101 in your browser](https://morpheus-swart.vercel.app/?view=train&robot=so101). Keep **Browser CPU** and press **Train and watch**. No install, account or checkout is needed. For a local NVIDIA GPU or your own Modal account, choose the device and download [Morpheus Connect](docs/PORTABLE_TRAINING.md#train-from-the-website).
+[Train the SO-101 in your browser](https://morpheus-swart.vercel.app/?view=train&robot=so101). Keep **Browser CPU** and press **Train and watch**. No install, account or checkout is needed. Choose [Hosted CPU](docs/PORTABLE_TRAINING.md#hosted-cpu) to train on the server with simulator state or RGB-D. For a local NVIDIA GPU or your own Modal account, choose the device and download [Morpheus Connect](docs/PORTABLE_TRAINING.md#train-from-the-website).
 
 For development, run `python3 scripts/train.py` to set up the free local SO-101 trainer and watch PPO learn a cube-to-bowl task. Choose simulator state or simulated RGB-D. The default run stays on your machine. Use [portable training](docs/PORTABLE_TRAINING.md) for local CUDA, your own worker, Modal GPUs, checkpoint imports and measured timings. The [actuator bench](docs/EMBODIMENTS.md) tests one movement across robot variants.
 
