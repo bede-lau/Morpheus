@@ -111,7 +111,7 @@ def forward(req, host):
             steps = _custom_steps(body, req)
         context = dict(method=method, path=path, files=files, body=body, steps=steps)
         if training:
-            # Never forward a visitor bearer, snapshot, policy path or other credentials.
+            # Only the visitor digest identifies the owner. A Modal job may include a one-run API token in its body.
             context["owner"] = hashlib.sha256(token.encode()).hexdigest()
         data = gzip.compress(json.dumps(context, separators=(",", ":"), ensure_ascii=False,
                                         allow_nan=False).encode(), compresslevel=3)

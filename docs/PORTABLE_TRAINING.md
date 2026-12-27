@@ -5,9 +5,9 @@
 Open [Teach → Tabletop arm](https://morpheus-swart.vercel.app/?view=train&robot=so101). Keep the cube and bowl task. No Git checkout is needed.
 
 1. **Browser CPU** runs entirely in the tab. Press **Train and watch**. Keep the page open until the held-out score appears. Use **Try a fresh start** after 20/24 placements, or compare the starting and selected policies. Download weights before leaving. Reloading stops training and clears browser results.
-2. For **Local NVIDIA GPU**, **Modal cloud** or **Native CPU**, download **Morpheus Connect** from the trainer. In the download folder run the command displayed on the page, for example `python3 morpheus-connect.py --modal`. Use `--cuda` for a CUDA-capable NVIDIA computer or `--cpu` for native CPU. Windows can use `py` instead of `python3`. Start with Python 3.10+ and internet access. The helper installs uv if needed, an isolated Python 3.12 environment, PyTorch, MuJoCo and the pinned arm under `~/.morpheus/connect`. First setup may download several GB.
+2. For **Local NVIDIA GPU**, **Modal via helper** or **Native CPU**, download **Morpheus Connect** from the trainer. In the download folder run the command displayed on the page, for example `python3 morpheus-connect.py --modal`. Use `--cuda` for a CUDA-capable NVIDIA computer or `--cpu` for native CPU. Windows can use `py` instead of `python3`. Start with Python 3.10+ and internet access. The helper installs uv if needed, an isolated Python 3.12 environment, PyTorch, MuJoCo and the pinned arm under `~/.morpheus/connect`. First setup may download several GB.
 3. Keep the terminal open, allow local network access if prompted and continue in the new paired tab. Select the sensor and any starting weights there. Simulated RGB-D requires native compute. Modal uses your own CLI login and credits. Choose the GPU and confirm charges for each job. Check your provider after a disconnect before submitting again. Ctrl+C closes the helper. To pair again, rerun the command. If your browser blocks the connection, stop the helper and add `--local-viewer` to the same command. This serves the live site's public trainer files from the helper on loopback so viewer and trainer share one origin. It still requires internet for the interface. Use the latest helper download.
-4. The helper binds only to 127.0.0.1. A random session key travels in a private URL fragment that the page removes. Never share the pairing link. Only the paired origin can use the restricted tabletop API with that key. The website receives no Modal credentials. Cloud runs send the simulated task inputs, arm assets, trainer code and optional starting weights to your account. Cloud results are checked locally.
+4. The helper binds only to 127.0.0.1. A random session key travels in a private URL fragment that the page removes. Never share the pairing link. Only the paired origin can use the restricted tabletop API with that key. With the helper, the website receives no Modal credentials. Cloud runs send the simulated task inputs, arm assets, trainer code and optional starting weights to your account. Cloud results are checked locally.
 
 The free path uses MuJoCo 4.1 WebAssembly in a dedicated worker. TypeScript implements clipped PPO with a 9–48–48–3 actor and critic, 40 updates of 48 episodes, eight fixed practice starts and 24 separate checks. PPO adjusts reach, grip and release within a fixed motion sequence. The viewer plays complete measured probe clips while the optimizer progresses. Browser trials use the same simulator as training. Native runs use PyTorch and verify in native CPU MuJoCo even for GPU jobs. Random streams differ across implementations. Scores describe this simulation only.
 
@@ -23,9 +23,9 @@ The Railway service runs native MuJoCo 4.1 and CPU PyTorch in a separate process
 
 **Deployment.** Run one Railway replica. Vercel forwards the visitor digest and job through the authenticated gateway. Training does not need Blob storage or a separate API key. The Dockerfile installs the training environment under `/opt/arm` and sets `MORPHEUS_ARM_PYTHON`. The kitchen keeps its original runtime. To test the full gateway with native CPU training in both sensor modes, run `MORPHEUS_TEST_HOSTED_TRAINING=1 .venv-training/bin/python -m pytest -q tests/test_hosted_arm.py` after installing the training requirements.
 
-## Optional Modal sign-in
+## Hosted Modal GPU
 
-For a deployment with a registered OAuth client, see [user-funded GPU training without a helper](MODAL_OAUTH.md).
+Use **Modal GPU · API token** to train without installing anything. Read the [token access, billing and optional OAuth instructions](MODAL_OAUTH.md) before entering a dedicated token.
 
 ## From a checkout
 

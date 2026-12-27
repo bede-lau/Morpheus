@@ -20,7 +20,7 @@ type Choices={cuda:boolean;modal:boolean;image:string;gpus:string[];workers:stri
 const local:Choices={cuda:false,modal:false,image:'default',gpus:[],workers:[]};
 function hardware(setup:Setup){
   return setup.device==='hosted'?'Hosted CPU':setup.device==='browser'?'Browser CPU':setup.device==='cpu'?'Local CPU':setup.device==='cuda'?'Local CUDA':
-    (setup.device==='modal'||setup.device==='modal-cloud')?'Modal · '+setup.gpu:setup.device.replace('worker:','');
+    (setup.device==='modal'||setup.device==='modal-cloud'||setup.device==='modal-token')?'Modal · '+setup.gpu:setup.device.replace('worker:','');
 }
 type Point={update:number;episodes:number;placed:number;lifted:number;trials:number;reward:number|null;solverLimitedWorlds?:number};
 export type Job={
@@ -53,7 +53,7 @@ async function modalSession(body?:object):Promise<CloudSession>{
 const cameraDevice=hostedCPU?'hosted':'cpu';
 if(pair)history.replaceState(null,'',location.pathname+location.search);
 function transport(path:string,options:RequestInit={},hosted=false){
-  if(!HOSTED||hosted)return fetch('/api/training/so101'+path,options);
+  if(!HOSTED||hosted)return fetch('/api/training/so101'+path,{...options,redirect:'error'});
   if(!pair)throw Error('Start Morpheus Connect to use this device.');
   const headers=new Headers(options.headers);
   headers.set('Authorization','Bearer '+pair.token);
@@ -112,7 +112,15 @@ export default function ArmTraining(){
   const [paired,setPaired]=useState(false);
   const [account,setAccount]=useState<CloudSession>({enabled:false});
   const [environment,setEnvironment]=useState('main');
-  const cloud=device==='modal-cloud';
+  const allowToken=hostedCPU&&location.origin==='https://morpheus-swart.vercel.app';
+  const tokenMode=device==='modal-token';
+  const cloud=device==='modal-cloud'||tokenMode;
+  const tokenId=useRef<HTMLInputElement>(null),tokenSecret=useRef<HTMLInputElement>(null);
+  const [hasToken,setHasToken]=useState(false);
+  function tokenChanged(){
+    setHasToken(!!tokenId.current?.value.trim()&&!!tokenSecret.current?.value.trim());
+    setConsent(false);
+  }
   const needsConnect=HOSTED&&!cloud&&device!=='hosted'&&device!=='browser'&&(!paired||(device==='modal'&&!choices.modal)||(device==='cuda'&&!choices.cuda));
   const commandLine=(navigator.platform.startsWith('Win')?'py':'python3')+' morpheus-connect.py --'+device+
     (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(location.origin)||location.origin==='https://morpheus-production-0cbad816.up.railway.app'?' --origin '+location.origin:'');
@@ -121,7 +129,7 @@ export default function ArmTraining(){
   const [initial,setInitial]=useState<{name:string;policy:unknown}>();
   const [consent,setConsent]=useState(false);
   const remote=cloud||device==='modal'||device.startsWith('worker:');
-  const setup={device,sensor,...(cloud?{gpu,environment,connection:account.connection}:device==='modal'?{gpu}:{}),...(remote?{consent}:{})};
+  const setup={device,sensor,...(cloud?{gpu,environment,connection:tokenMode?undefined:account.connection}:device==='modal'?{gpu}:{}),...(remote?{consent}:{})};
   useEffect(()=>{
     if(HOSTED&&!pair)return;
     transport('/compute',{cache:'no-store'}).then(async res=>{
@@ -182,10 +190,10 @@ export default function ArmTraining(){
   const canTest=job?.qualified&&!active&&!job.archived;
   const score=job?.results.filter(r=>r.placed).length??0;
   // Run actions stay on the original device even if the retraining selector changes.
-  const hostedRun=arm?.setup?.device==='hosted'||arm?.setup?.device==='modal-cloud';
+  const hostedRun=arm?.setup?.device==='hosted'||arm?.setup?.device==='modal-cloud'||arm?.setup?.device==='modal-token';
   const freshTrial=!!arm?.trial&&!before&&replay===0&&!active;
   const clip=before?arm?.initial:freshTrial?arm?.trial:arm?.preview;
-  const canSubmit=(!cloud||(!!account.connection&&!!account.workspace&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(environment)))&&!needsConnect&&!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent)&&(device!=='hosted'||!initial||consent);
+  const canSubmit=(!cloud||((tokenMode?allowToken&&hasToken:!!account.connection&&!!account.workspace)&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(environment)))&&!needsConnect&&!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent)&&(device!=='hosted'||!initial||consent);
   const runSetup=arm?.setup??setup;
   const label=hardware(runSetup);
   const [shown,setShown]=useState<Clip>();
@@ -284,10 +292,17 @@ export default function ArmTraining(){
         return;
       }
       if(!command)browser.dispose();
+      let credentials;
+      if(!command&&tokenMode){
+        if(!allowToken||!canSubmit||!tokenId.current||!tokenSecret.current)return;
+        credentials={tokenId:tokenId.current.value.trim(),tokenSecret:tokenSecret.current.value.trim()};
+        tokenId.current.value=tokenSecret.current.value='';
+        tokenChanged();
+      }
       const j=command?await request(id!,{text:command,liveId:job?.liveId},null,hostedRun):
-        await request('',{task,robot:'so101',room:'lab',setup,initial:initial?.policy},null,cloud||device==='hosted');
+        await request('',{task,robot:'so101',room:'lab',setup,credentials,initial:initial?.policy},null,cloud||device==='hosted');
       if(!command)setConsent(false);
-      setJob(j);history.replaceState(null,'',HOSTED&&j.arm.setup?.device!=='hosted'&&j.arm.setup?.device!=='modal-cloud'?url:url+'&run='+j.id);
+      setJob(j);history.replaceState(null,'',HOSTED&&j.arm.setup?.device!=='hosted'&&j.arm.setup?.device!=='modal-cloud'&&j.arm.setup?.device!=='modal-token'?url:url+'&run='+j.id);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -342,14 +357,15 @@ export default function ArmTraining(){
             {!active&&<>
               <div className="arm-setup">
                 <div className="field"><label htmlFor="device">Compute</label>
-                  <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);setError('');
+                  <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);setHasToken(false);setError('');
                     if(e.target.value==='browser'){setSensor('state');if(sensor==='camera')setInitial(undefined);}}}>
                     {HOSTED&&<option value="browser">Browser CPU</option>}
                     {hostedCPU&&<option value="hosted">Hosted CPU</option>}
                     <option value="cpu">{HOSTED?'Native CPU':'Local CPU · Free'}</option>
                     <option value="cuda" disabled={!HOSTED&&!choices.cuda}>Local NVIDIA GPU</option>
+                    {allowToken&&<option value="modal-token">Modal GPU · API token</option>}
                     {account.enabled&&<option value="modal-cloud">Modal GPU · Sign in</option>}
-                    <option value="modal" disabled={!HOSTED&&!choices.modal}>{account.enabled?'Modal via helper':'Modal cloud'}</option>
+                    <option value="modal" disabled={!HOSTED&&!choices.modal}>{allowToken||account.enabled?'Modal via helper':'Modal cloud'}</option>
                     {choices.workers.map(name=><option key={name} value={'worker:'+name}>{name}</option>)}
                   </ReuiSelect>
                 </div>
@@ -365,7 +381,17 @@ export default function ArmTraining(){
                 <input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
                 Send the imported weights to Morpheus for this run.
               </label>}
-              {cloud&&<section className="connect-guide">
+              {tokenMode&&allowToken&&<section className="connect-guide">
+                <h3>Use your Modal credits</h3>
+                <p>Create a dedicated <a href="https://modal.com/settings/tokens" target="_blank" rel="noreferrer">Modal API token</a>. It can grant broad workspace access. Morpheus sends it to its server for this run only. Revoke it in Modal after training.</p>
+                <label htmlFor="token-id">Token ID</label>
+                <input type="password" autoComplete="off" id="token-id" ref={tokenId} maxLength={128} onInput={tokenChanged}/>
+                <label htmlFor="token-secret">Token secret</label>
+                <input type="password" autoComplete="new-password" id="token-secret" ref={tokenSecret} maxLength={128} onInput={tokenChanged}/>
+                <label htmlFor="token-env">Modal environment</label>
+                <input id="token-env" value={environment} maxLength={64} onChange={e=>{setEnvironment(e.target.value);setConsent(false);}}/>
+              </section>}
+              {device==='modal-cloud'&&<section className="connect-guide">
                 {account.workspace?<><h3>Modal · {account.workspace}</h3>
                   <label htmlFor="modal-env">Authorized environment</label>
                   <input id="modal-env" value={environment} maxLength={64} onChange={event=>{setEnvironment(event.target.value);setConsent(false);}}/>
@@ -385,10 +411,10 @@ export default function ArmTraining(){
               </section>}
               {HOSTED&&paired&&!cloud&&!needsConnect&&device!=='browser'&&device!=='hosted'&&<small role="status">Morpheus Connect · Connected</small>}
               {sensor==='camera'&&<p className="hint">Simulated depth and color markers with randomized lighting, grip friction and sensor noise.</p>}
-              {(cloud?!!account.workspace:device==='modal'&&!needsConnect)&&<>
+              {(cloud?tokenMode||!!account.workspace:device==='modal'&&!needsConnect)&&<>
                 <label htmlFor="gpu">Modal GPU · {cloud?'Morpheus':choices.image} image</label>
                 <ReuiSelect id="gpu" aria-label="Modal GPU" value={gpu} disabled={busy} onChange={e=>{setGpu(e.target.value);setConsent(false);}}>
-                  {(cloud?(account.gpus??[]):choices.gpus).map(name=><option key={name}>{name}</option>)}
+                  {(cloud?(account.gpus??['L4','L40S','A10','A100-40GB','A100-80GB','H100','RTX-PRO-6000']):choices.gpus).map(name=><option key={name}>{name}</option>)}
                 </ReuiSelect>
               </>}
               <div className="arm-import">
@@ -403,9 +429,9 @@ export default function ArmTraining(){
                   {' '}<code>--modal</code> after signing in to Modal. Register other workers with <code>MORPHEUS_WORKERS</code>.
                   {' '}Import matching SO-101 PPO JSON weights to continue training.</p></details>}
               </div>
-              {remote&&!needsConnect&&(!cloud||account.workspace)&&<label className="arm-consent">
+              {remote&&!needsConnect&&(!cloud||tokenMode||account.workspace)&&<label className="arm-consent">
                 <input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
-                {cloud&&<>Charge {account.workspace} in {environment}. </>}Send this task{initial?' and imported weights':''} to {hardware(setup)}. Usage charges may apply. Up to 15 minutes of training plus startup.
+                {cloud&&<>Charge {tokenMode?'my Modal workspace':account.workspace} in {environment}. </>}Send this task{initial?' and imported weights':''} to {hardware(setup)}. Usage charges may apply. Up to 15 minutes of training plus startup.
               </label>}
             </>}
           </form>
@@ -415,7 +441,7 @@ export default function ArmTraining(){
         <div className="panel-foot">
           {!active&&!canTest&&!busy&&!task.trim()&&<p className="hint">Type a task to start.</p>}
           {!active&&needsConnect&&<a className="btn primary wide" download="morpheus-connect.py" href="/morpheus-connect.py"><Download size={16}/>Download Morpheus Connect</a>}
-          {!active&&!canTest&&!needsConnect&&(!cloud||account.workspace)&&<button type="submit" form="arm-form" className="primary wide" disabled={!canSubmit}>Train and watch</button>}
+          {!active&&!canTest&&!needsConnect&&(!cloud||tokenMode||account.workspace)&&<button type="submit" form="arm-form" className="primary wide" disabled={!canSubmit}>Train and watch</button>}
           {active&&<button className="wide" disabled={busy||status==='cancelling'} onClick={()=>void send('cancel')}><Square size={12} aria-hidden="true"/>Cancel</button>}
           {canTest&&<div className="row"><button className="primary grow" disabled={busy} onClick={()=>void send('start')}><Play size={15} aria-hidden="true"/>Try a fresh start</button>
             <button disabled={!canSubmit} onClick={()=>void send()}>Retrain</button></div>}
@@ -430,7 +456,7 @@ export default function ArmTraining(){
           {active&&!live&&<div className="arm-monitor" role="status">
             <div><i/>{arm?.hardware??label}<span>{point?'Update '+point.update+' / '+arm!.updates:'Connecting…'}</span></div>
             <progress max={arm?.updates??40} value={point?.update} aria-label="Live training"/>
-            <small>{point?.update===0&&['cuda','modal','modal-cloud'].includes(runSetup.device)?'Preparing GPU kernels · '+elapsed+'s in view':point?point.placed+' / '+point.trials+' practice placements':job?.logs.at(-1)?.message}</small>
+            <small>{point?.update===0&&['cuda','modal','modal-cloud','modal-token'].includes(runSetup.device)?'Preparing GPU kernels · '+elapsed+'s in view':point?point.placed+' / '+point.trials+' practice placements':job?.logs.at(-1)?.message}</small>
           </div>}
           <div className="stage-bottom">
             {hasClip&&!active&&<div className="seg arm-compare" role="group" aria-label="Compare policies">

@@ -1,4 +1,4 @@
-"""Ephemeral, user-billed sandbox. Never send OAuth credentials to the GPU."""
+"""Ephemeral, user-billed sandbox. Never send workspace credentials to the GPU."""
 import json
 import signal
 
@@ -37,7 +37,10 @@ def decode_events(chunks):
 def events(cloud, payload):
     import modal
     auth = cloud["credentials"]
-    client = modal.Client.from_oauth_credentials(auth["refresh"], oauth_client_id=auth["client"],
+    if "tokenId" in auth:
+        client = modal.Client.from_credentials(auth["tokenId"], auth["tokenSecret"])
+    else:
+        client = modal.Client.from_oauth_credentials(auth["refresh"], oauth_client_id=auth["client"],
                                                  oauth_jwt_key=auth["key"])
     app = modal.App.lookup("morpheus-so101", environment_name=cloud["environment"],
                            client=client, create_if_missing=True)
@@ -49,7 +52,7 @@ def events(cloud, payload):
     try:
         box = modal.Sandbox.create("python", "-u", "-m", "pipeline.training.compute",
                                    client=client, app=app, image=image_for(modal),
-                                   environment_name=cloud["environment"], workdir="/root",
+                                   workdir="/root",
                                    gpu=cloud["gpu"], timeout=900, block_network=True)
         try:
             box.stdin.write(json.dumps(payload, allow_nan=False).encode() + b"\n")

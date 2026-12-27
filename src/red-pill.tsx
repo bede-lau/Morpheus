@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import leftHand from './hands/left.glb?url';
+import rightHand from './hands/right.glb?url';
 import './red-pill.css';
 
 // Opening screen: two 3D hands offer the pills. Only the red pill lets you in.
-// Hands: @webxr-input-profiles/assets generic-hand (MIT), bundled under public/brand/hands.
+// Hands: @webxr-input-profiles/assets generic-hand (MIT), license under public/brand/hands.
 
 type Pill='red'|'blue';
 type Phase='intro'|'blue'|'exit';
@@ -68,7 +70,7 @@ function buildStage(host:HTMLDivElement,hooks:{hover:(p:Pill|null)=>void;click:(
   const pills:{pill:Pill;mesh:THREE.Mesh;hit:THREE.Mesh;glow:THREE.PointLight;base:THREE.Vector3;mat:THREE.MeshPhysicalMaterial}[]=[];
   const hit:THREE.Object3D[]=[];
   const loader=new GLTFLoader();let disposed=false;
-  Promise.all((['left','right'] as const).map(h=>loader.loadAsync(`/brand/hands/${h}.glb`))).then(([left,right])=>{
+  Promise.all([leftHand,rightHand].map(url=>loader.loadAsync(url))).then(([left,right])=>{
     if(disposed)return;
     ([[left,'blue',-1],[right,'red',1]] as const).forEach(([gltf,pill,side])=>{
       const root=gltf.scene;root.traverse(o=>{if((o as THREE.Mesh).isMesh){const m=o as THREE.Mesh;m.material=skin;m.frustumCulled=false}});

@@ -36,4 +36,4 @@ export async function loadCatalogue(): Promise<{ assets: Asset[]; count: number;
 }
 
 export const objectFile = (assetId: string, file: 'model.glb' | 'preview.jpg') =>
-  (live ? undefined : files[`../output/simready/prepared/${assetId}/${file}`]) ?? `/api/objects/assets/${encodeURIComponent(assetId)}/${file}`;
+  (live && !(import.meta.env?.VITE_MORPHEUS_VERCEL==='1' && file==='model.glb') ? undefined : files[`../output/simready/prepared/${assetId}/${file}`]) ?? `/api/objects/assets/${encodeURIComponent(assetId)}/${file}`;

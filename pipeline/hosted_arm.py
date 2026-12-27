@@ -102,12 +102,18 @@ class Jobs:
                     return 409, {"error": "Train a qualified policy before starting a trial."}
             else:
                 setup, task = data.get("setup"), data.get("task")
-                cloud = isinstance(setup, dict) and setup.get("device") == "modal-cloud"
+                device = setup.get("device") if isinstance(setup, dict) else None
+                token = device == "modal-token"
+                cloud = token or device == "modal-cloud"
                 fields = {"device", "sensor", "gpu", "consent", "environment", "connection"} if cloud else {"device", "sensor"}
-                if (set(data) - {"task", "robot", "room", "setup", "initial"}
+                allowed = {"task", "robot", "room", "setup", "initial"}
+                if token:
+                    fields.remove("connection")
+                    allowed.add("credentials")
+                if (set(data) - allowed
                         or data.get("room") != "lab" or data.get("robot") != "so101"
                         or not isinstance(setup, dict) or set(setup) != fields
-                        or setup["device"] not in ("hosted", "modal-cloud") or setup["sensor"] not in ("state", "camera")
+                        or setup["device"] not in ("hosted", "modal-cloud", "modal-token") or setup["sensor"] not in ("state", "camera")
                         or not isinstance(task, str) or len(task) > 256 or not accepts(task)):
                     return 400, {"error": "Hosted training supports the SO-101 tabletop. Try “Pick up the cube and place it in the bowl.”"}
                 if cloud:
@@ -115,7 +121,14 @@ class Jobs:
                             or not isinstance(setup["environment"], str)
                             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", setup["environment"])):
                         return 400, {"error": "Choose a Modal GPU, environment and confirm workspace charges."}
-                    credentials = modal_oauth.sessions.credentials(owner, setup["connection"])
+                    if token:
+                        credentials = data.get("credentials")
+                        if (not isinstance(credentials, dict) or set(credentials) != {"tokenId", "tokenSecret"}
+                                or not all(isinstance(v, str) and re.fullmatch(r"[a-zA-Z0-9_-]{12,128}", v)
+                                           for v in credentials.values())):
+                            return 400, {"error": "Enter your Modal API token ID and secret."}
+                    else:
+                        credentials = modal_oauth.sessions.credentials(owner, setup["connection"])
                     setup = {k: v for k, v in setup.items() if k != "connection"}
                     if not credentials:
                         return 401, {"error": "Sign in to Modal again before training."}
@@ -157,7 +170,7 @@ class Jobs:
         job.stop = reason
         job.update("cancelling", "Stopping the hosted simulation.")
         if job.process is not None:
-            if job.view["arm"]["setup"]["device"] == "modal-cloud":
+            if job.view["arm"]["setup"]["device"] in ("modal-cloud", "modal-token"):
                 job.process.terminate()
                 # Bound a stalled Modal shutdown without losing the graceful cancel path.
                 def force(process):

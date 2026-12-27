@@ -148,6 +148,51 @@ def test_sdk_boundary_never_sends_grant_or_signing_key_to_sandbox(monkeypatch):
                                                              oauth_jwt_key="signing-test")
     args = sdk.Sandbox.create.call_args.kwargs
     assert args["timeout"] == 900 and args["block_network"] and args["gpu"] == "L4"
-    assert args["environment_name"] == "isolated" and "secrets" not in args and "env" not in args
+    assert sdk.App.lookup.call_args.kwargs["environment_name"] == "isolated"
+    assert "secrets" not in args and "env" not in args
     assert json.loads(box.stdin.write.call_args.args[0]) == payload
+    box.terminate.assert_called_once()
+
+
+def test_personal_token_no_oauth_or_persistence(connected, monkeypatch):
+    monkeypatch.delenv("MORPHEUS_MODAL_CLIENT_ID")
+    setup = {**CLOUD, "device": "modal-token"}
+    del setup["connection"]
+    credentials = dict(tokenId="ak-test-synthetic", tokenSecret="as-test-synthetic")
+    request = dict(START, setup=setup, credentials=credentials)
+    for change in (dict(consent=False), dict(gpu="any"), dict(environment="../"), dict(connection="bad"),
+                   dict(credentials=credentials)):
+        assert call(PATH, body=dict(request, setup={**setup, **change}))[0] == 400
+    for invalid in (None, {}, {"tokenId": 42}, {**credentials, "tokenSecret": "bad\nkey"},
+                    {**credentials, "key": "extra"}):
+        assert call(PATH, body=dict(request, credentials=invalid))[0] == 400
+    assert call(PATH, body=dict(START, credentials=credentials))[0] == 400
+    assert call(PATH, body=request, HTTP_ORIGIN="https://other.example")[0] == 403
+    observed = []
+    monkeypatch.setattr(hosted_arm.jobs, "_process", lambda job, python, payload: observed.append(payload))
+    code, _, job = call(PATH, body=request)
+    assert code == 202 and job["arm"]["setup"] == setup
+    path = PATH + "/" + job["id"]
+    result = wait(path)
+    assert call(path, B)[0] == 404
+    assert observed[0]["cloud"]["credentials"] == credentials
+    assert "test-synthetic" not in str((job, result, hosted_arm.jobs.runs))
+    assert not connected and not oauth.sessions.grants and not MemoryBlob.sessions
+
+
+def test_personal_token_only_authenticates_sdk(monkeypatch):
+    from unittest.mock import MagicMock
+    from pipeline.training import hosted_modal as cloud
+    sdk = MagicMock()
+    box = sdk.Sandbox.create.return_value
+    box.stdout = iter(['{"hardware":"L4"}\n'])
+    box.returncode = 0
+    monkeypatch.setitem(sys.modules, "modal", sdk)
+    config = dict(credentials=dict(tokenId="ak-test", tokenSecret="as-test"), gpu="L4", environment="main")
+    payload = dict(sensor="state", hosted=True)
+    assert list(cloud.events(config, payload)) == [dict(hardware="L4")]
+    sdk.Client.from_credentials.assert_called_once_with("ak-test", "as-test")
+    sdk.Client.from_oauth_credentials.assert_not_called()
+    assert json.loads(box.stdin.write.call_args.args[0]) == payload
+    assert "as-test" not in str(sdk.Sandbox.create.call_args)
     box.terminate.assert_called_once()
