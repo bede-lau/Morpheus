@@ -647,13 +647,13 @@ def public_room(room, rooms=None, digest=None):
     if room=="kitchen":
         result["examples"] = [*manipulation.EXAMPLES,*result["examples"]]
         result["experimental_examples"] = [manipulation.TASKS[2]]
-        result["language_examples"] = ["Pick up the avocado","Pick up the water bottle"]
+        result["language_examples"] = ["Pick up the cup","Pick up the water bottle"]
         result["language_layouts"] = list(semantic_lift.LAYOUTS)
         result["controllers"] = list(CONTROLLERS)
         result["step_examples"] = list(task_service.EXAMPLES)
         result["stations"] = list(STATIONS)
         result["robots"] = list(robots.NAMES)
-        result["policy_examples"] = ["Move the avocado to the left"]
+        result["policy_examples"] = ["Move the cup to the left"]
         result["prop_catalogue"] = semantic_scene.catalogue()
         result["prop_labels"] = local_props.listing()
         result["max_props"] = semantic_scene.MAX_PROPS

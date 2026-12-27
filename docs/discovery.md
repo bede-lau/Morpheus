@@ -86,7 +86,7 @@ seed pairs for each of standalone and combined lifting. Use `--baseline-only` fo
 
 ## Language-selected tabletop lifts (experimental)
 
-In Kitchen, try `Pick up the avocado` or `Pick up the water bottle`. The scene seed chooses the same scene
+In Kitchen, try `Pick up the cup` or `Pick up the water bottle`. The scene seed chooses the same scene
 regardless of the description. Foreground depth components above the observed
 counter supply padded RGB crops for local SigLIP2. The model combines four
 prompt templates and contrast against generic descriptions. It also scores

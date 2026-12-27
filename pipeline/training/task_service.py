@@ -5,7 +5,7 @@ from .task_world import SimulatedWorld
 
 LIBRARY_NAME = "task-sequences.json"
 SECONDS = 420.              # a first run and three unseen starts, on a busy computer
-EXAMPLES = ("Put the avocado beside the water bottle, then move the water bottle back",)
+EXAMPLES = ("Put the cup beside the water bottle, then move the water bottle back",)
 STARTS = 3
 FIRST_START = 907           # the same unseen starts that single moves are checked from
 
