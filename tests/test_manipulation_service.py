@@ -353,7 +353,7 @@ class PlacementVerdictTest(unittest.TestCase):
         def pull(bench, data, phase):
             data.xfrc_applied[bench.props[0]] = 0.
             if phase=="carry":
-                data.xfrc_applied[bench.props[0],2] = -60.
+                data.xfrc_applied[bench.props[0],2] = -120.       # a firm grip withstands 60 N
 
         result,_ = episode(place="right",disturb=pull)
         self.assertGreater(result["evidence"]["lift_sustained_s"],V.HOLD/2)
