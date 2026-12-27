@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--limit",type=int)
     parser.add_argument("--check",action="store_true",help="Only read the registry, as a fresh process would after a restart")
     args = parser.parse_args()
+    args.root.mkdir(parents=True,exist_ok=True)
     r = P.Registry(args.root,split=SPLIT,revisions=R.revisions(),robot="g1",rig="g1-supported-hand",numbers=R.numbers,rule=RULE)
     state = lambda: r.status()["candidates"]["stand-in"]["state"]
     if not args.check:
