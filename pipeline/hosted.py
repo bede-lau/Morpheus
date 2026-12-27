@@ -10,7 +10,7 @@ import threading
 import urllib.request
 from urllib.parse import urlparse
 
-from . import gateway, landmarks, object_server, server
+from . import gateway, hosted_arm, landmarks, object_server, server
 from .read_api import EnvironmentStore, ROBOTS, validate_replay
 from .task_api import TaskStore
 
@@ -129,6 +129,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if hosted_arm.ROUTE.fullmatch(path):
+            return hosted_arm.dispatch(self)
         if (path == "/api/objects/scene" or path == "/api/environments" or path.startswith("/api/environments/") or path == "/api/tasks" or path.startswith("/api/tasks/")) and not self.prepare_visitor():
             return
         if path.startswith("/api/objects/"):
@@ -141,6 +143,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         if self.path == gateway.ENDPOINT:
             return gateway.dispatch(self)
         path = urlparse(self.path).path
+        if hosted_arm.ROUTE.fullmatch(path):
+            return hosted_arm.dispatch(self)
         if (path == "/api/objects/scene" or path == "/api/tasks/plan") and not self.prepare_visitor():
             return
         if path == "/api/tasks/plan":

@@ -67,9 +67,11 @@ def compile_model(configure=None):
 
 
 class Table:
-    def __init__(self, stream=None, *, configure=None):
+    def __init__(self, stream=None, *, configure=None, model=None):
         self.stream = stream
-        self.m = compile_model(configure)
+        if model is not None and configure is not None:
+            raise ValueError("Cannot reconfigure a compiled model.")
+        self.m = compile_model(configure) if model is None else model
         self.d = mj.MjData(self.m)
         self.cube = self.m.geom("cube").id
         self.rest_z = float(self.m.geom_size[self.cube,2])

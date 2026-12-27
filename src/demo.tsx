@@ -6,6 +6,7 @@ import go2Image from './catalog/unitree-go2-go2.webp';
 import g1Image from './catalog/unitree-g1-g1.webp';
 import stretchImage from './catalog/hello-robot-stretch-3-stretch.webp';
 import * as THREE from 'three';
+import { closeUpEye } from './tour-camera';
 import { RoomViewer } from './viewer';
 import { RobotScene } from './robot-scene';
 import { RobotPov } from './pov';
@@ -67,22 +68,40 @@ class Show {
   }
   private whiten(){this.viewer.scene.background=new THREE.Color('#e6e7e6');this.viewer.scene.children.filter(o=>o instanceof THREE.GridHelper).forEach(o=>o.visible=false)}
   log(text:string,tone:Log['tone']='dim'){const id=++this.logId,at=stamp(this.t);this.set(u=>({...u,logs:[...u.logs.slice(-160),{id,at,text,tone}]}))}
-  async loadKitchen(){
+  async loadRoom(office:boolean){
     this.set(u=>({...u,stage:'loading',status:'Reading the saved room'}));
-    const [envRaw,views,detections,report,{scene:objects,live},tasks]=await Promise.all([getJson('/api/environments/kitchen').catch(()=>{throw new Error('The kitchen service is not answering. Start it with python -m pipeline.server, then start the tour again.')}),fetch('/discovery/views.json').then(r=>r.json()),fetch('/discovery/detections.json').then(r=>r.json()),fetch('/discovery/report.json').then(r=>r.json()),loadTourObjects(),fetchTasks()]);
-    this.savedSet=!live;
-    const env=parseEnvironment(envRaw);if(!env.visual.splatUrl)throw new Error('The kitchen has no visual scan.');
+    const base=office?'/discovery/office':'/discovery';
+    const metadata=async(name:string)=>{
+      const response=await fetch(`${base}/${name}.json`);
+      if(!response.ok)throw new Error(`Could not load the room’s ${name}.`);
+      return response.json();
+    };
+    const [envRaw,views,detections,report,saved,kitchenTasks]=await Promise.all([
+      getJson(office?'/api/office':'/api/environments/kitchen'),
+      metadata('views'),metadata('detections'),metadata('report'),
+      office?null:loadTourObjects(),office?null:fetchTasks()
+    ]);
+    const env=parseEnvironment(envRaw);
+    const fixture=envRaw as {objects:unknown;tasks:Data['tasks']};
+    if(env.id!==(office?'office':'kitchen'))throw new Error('The server returned the wrong room.');
+    const objects=saved?.scene??fixture.objects,tasks=kitchenTasks??fixture.tasks;
+    this.savedSet=!!saved&&!saved.live;
+    if(!env.visual.splatUrl)throw new Error('The room has no visual scan.');
     const chosen=tasks.find(t=>t.slug==='aisle-clearance')??tasks.find(t=>t.slug==='wipe-the-table-and-clean-the-sink')??tasks.find(t=>t.slug.includes('bowl'))??tasks.find(t=>t.slug==='wipe-the-table')??tasks[0];if(!chosen)throw new Error('No robot tasks have been published.');
-    const replay=parseTaskEnvelope(await getJson(taskUrl(chosen.slug,'stretch')),env,'stretch').replay;
+    const replay=parseTaskEnvelope(await getJson(rolloutUrl(office,chosen.slug,'stretch')),env,'stretch').replay;
     if(this.disposed)return;
     const v=this.viewer,axis=env.visual.sourceUpAxis==='Z-up'?'z-up':env.visual.sourceUpAxis==='Y-up'?'y-up':'y-down';
     this.set(u=>({...u,status:`Downloading ${env.visual.splatUrl!.split('/').pop()}`}));
-    await v.load(env.visual.splatUrl,env.visual.meshUrl??undefined,env.scene.name,'upload',env.visual.splatUrl.split('/').pop()!.split('?')[0],axis);
+    await v.load(env.visual.splatUrl,env.visual.meshUrl??undefined,env.scene.name,office?'sample':'upload',env.visual.splatUrl.split('/').pop()!.split('?')[0],axis);
     if(this.disposed)return;
     v.applyWorldTransform(env.visual.transform.matrix);v.setCrop(true);v.setCutaway(true);v.setLayers(true,false,false);
     const b=computeBounds(v.points,.008),min=new THREE.Vector3(...b.min),max=new THREE.Vector3(...b.max);
+    const ground=env.scene.objects.find(o=>o.role==='floor');
+    const floor=office&&ground?ground.position[2]+ground.size[2]/2:min.z;
+    const cut=office?floor+2:suggestedCutawayHeight(min.z,max.z);
+    if(office)v.setCutawayHeight(cut);
     const reps=((objects as {replacements?:Replacement[]}).replacements??[]).map(r=>({...r,match:(report.objects as ReportObject[]).map(o=>({o,d:Math.hypot(o.position[0]-r.position[0],o.position[1]-r.position[1])})).filter(x=>x.d<.35).sort((a,b)=>a.d-b.d)[0]?.o}));
-    this.data={base:'/discovery',tasks:tasks.map(t=>({slug:t.slug,task:t.task})),env,views:views.views,detections:detections.detections,source:detections.source,report:report.objects,replacements:reps,task:{slug:chosen.slug,task:chosen.task},replay,numSplats:v.splat?.numSplats??0,samples:v.points.length/3,floor:min.z,top:max.z,cut:suggestedCutawayHeight(min.z,max.z),size:max.clone().sub(min)};
+    this.data={base,office,tasks:tasks.map(t=>({slug:t.slug,task:t.task})),env,views:views.views,detections:detections.detections,source:detections.source,report:report.objects,replacements:reps,task:{slug:chosen.slug,task:chosen.task},replay,numSplats:v.splat?.numSplats??0,samples:v.points.length/3,floor,top:max.z,cut,size:max.clone().sub(min)};
     this.center.set((min.x+max.x)/2,(min.y+max.y)/2,min.z);this.revealRadius=Math.hypot(max.x-min.x,max.y-min.y,max.z-min.z)*.62;
     // Oversize the sweep so it covers every visible splat, not just the trimmed mesh bounds.
     const pad=Math.max(2,Math.hypot(max.x-min.x,max.y-min.y)*.35);
@@ -93,60 +112,26 @@ class Show {
     // Render-in: hidden until the reveal mask is in place, then a growing sphere and a slow dolly toward the home view.
     this.reveal=createSphereReveal(v.splat!,this.center);this.revealStart=performance.now();v.sourceRoot.visible=true;
     // Frame the cropped room footprint (not exterior samples) and keep it clear of the right-hand console.
-    const fb=roomFootprintBounds(v.points,.008),shift=new THREE.Vector3((fb.min[0]+fb.max[0])/2,(fb.min[1]+fb.max[1])/2,v.orbit.target.z).sub(v.orbit.target);
+    const fb=roomFootprintBounds(v.points,office ? .02 : .008),shift=new THREE.Vector3((fb.min[0]+fb.max[0])/2,(fb.min[1]+fb.max[1])/2,v.orbit.target.z).sub(v.orbit.target);
     this.footprint={min:new THREE.Vector3(...fb.min),max:new THREE.Vector3(...fb.max)};
     this.home.target.copy(v.orbit.target).add(shift);
-    this.home.pos.copy(this.home.target).add(v.camera.position.clone().sub(v.orbit.target).multiplyScalar(.82));
+    if(office)this.home.target.z=floor+.75;
+    const offsetFromRoom=v.camera.position.clone().sub(v.orbit.target);
+    if(office)offsetFromRoom.setLength(Math.max(...fb.size.slice(0,2))*1.55);
+    else offsetFromRoom.multiplyScalar(.82);
+    this.home.pos.copy(this.home.target).add(offsetFromRoom);
     const offset=this.home.pos.clone().sub(this.home.target).applyAxisAngle(new THREE.Vector3(0,0,1),-.55).multiplyScalar(1.75);offset.z*=1.25;
     this.cameraTo(this.home.pos,this.home.target,4.6,[this.home.target.clone().add(offset),this.home.target.clone().add(new THREE.Vector3(0,0,-.3))]);
     this.envelopes.set(`${chosen.slug}/stretch`,replay);this.set(u=>({...u,stage:'ready',data:this.data,status:'',pick:{robot:'stretch',slug:chosen.slug}}));
-  }
-  /** Scan-only room: stream a splat, frame it and land on the ready screen with no pipeline data. */
-  async loadScan(room:Room){
-    if(!room.splat||!room.file)throw new Error(`${room.name} has no scan.`);
-    this.set(u=>({...u,stage:'loading',status:`Downloading ${room.file}`}));
-    const v=this.viewer;
-    await v.load(room.splat,undefined,room.name,'sample',room.file,room.up??'y-down');
-    if(this.disposed)return;
-    v.setCrop(true);v.setCutaway(true);v.setLayers(true,false,false);
-    // Frame the cropped room footprint, not the outer bounds: web splats carry floaters that blow up the full extent.
-    const fb=roomFootprintBounds(v.points,.02),fc=new THREE.Vector3(...fb.center),fs=new THREE.Vector3(...fb.size),radius=Math.max(fs.x,fs.y,.5);
-    this.footprint={min:new THREE.Vector3(...fb.min),max:new THREE.Vector3(...fb.max)};
-    this.center.set(fc.x,fc.y,fb.min[2]);this.revealRadius=Math.hypot(fs.x,fs.y,fs.z)*.62;
-    this.reveal=createSphereReveal(v.splat!,this.center);this.revealStart=performance.now();v.sourceRoot.visible=true;
-    const dir=v.camera.position.clone().sub(v.orbit.target).normalize();
-    this.home.target.set(fc.x,fc.y,fb.min[2]+fs.z*.35);this.home.pos.copy(this.home.target).add(dir.multiplyScalar(radius*1.9));
-    const offset=this.home.pos.clone().sub(this.home.target).applyAxisAngle(new THREE.Vector3(0,0,1),-.55).multiplyScalar(1.75);offset.z*=1.25;
-    this.cameraTo(this.home.pos,this.home.target,4.6,[this.home.target.clone().add(offset),this.home.target.clone().add(new THREE.Vector3(0,0,-.3))]);
-    if(room.discovery){
-      // Office: real Terra detections and Luna decisions from scripts/discover-objects.py --room office (no collider scene, so the morph stops after Luna).
-      const base=room.discovery,[views,detections,report]=await Promise.all(['views','detections','report'].map(n=>fetch(`${base}/${n}.json`).then(r=>{if(!r.ok)throw new Error(`${base}/${n}.json ${r.status}`);return r.json()})));
-      if(this.disposed)return;
-      // One Luna card per category Luna chose (matched categories first, then one honest "unknown"), at most three.
-      const best=(o:{decision?:Decision})=>o.decision?.candidates?.[0]?.score??-1;
-      const objects=(report.objects as (ReportObject&{decision?:Decision})[]).filter(o=>o.decision);
-      const picks=[...objects].sort((a,b)=>best(b)-best(a)).filter((o,i,all)=>all.findIndex(x=>x.decision!.category===o.decision!.category)===i).slice(0,3);
-      const reps:Replacement[]=picks.map((o,i)=>({id:`office-${pad(i)}-${o.label}`,assetId:o.decision!.candidates?.[0]?.asset.id??'',position:o.position,quaternion:[1,0,0,0],scale:1,selection:{position:o.position,size:[.2,.2,.2]},chosenBy:'decisions',decision:o.decision,match:o}));
-      const b=computeBounds(v.points,.02),min=new THREE.Vector3(...b.min),max=new THREE.Vector3(...b.max);
-      const env={id:'office',revision:'scan-only',scene:{name:room.name,objects:[]},validation:{},visual:{sourceUpAxis:'Y-down'}} as unknown as BackendEnvironment;
-      this.data={base,office:true,tasks:[],env,views:views.views,detections:detections.detections,source:detections.source,report:report.objects,replacements:reps,task:{slug:'',task:''},replay:{frames:[],landmarks:[],duration:0} as unknown as Replay,
-        numSplats:v.splat?.numSplats??0,samples:v.points.length/3,floor:min.z,top:max.z,cut:suggestedCutawayHeight(min.z,max.z),size:max.clone().sub(min)};
-    }
-    this.set(u=>({...u,stage:'ready',data:this.data,status:''}));
   }
   cameraTo(pos:THREE.Vector3,target:THREE.Vector3,dur:number,from?:[THREE.Vector3,THREE.Vector3]){const c=this.viewer.camera,o=this.viewer.orbit;if(from){c.position.copy(from[0]);o.target.copy(from[1])}
     this.tween={from:[c.position.clone(),o.target.clone()],to:[pos.clone(),target.clone()],start:performance.now(),dur:dur*1000}}
   /** Frame an object from inside the room: approach from the object toward the room centre (blended with the home heading), raised about 50°
    *  (near top-down against a wall), with the eye clamped inside the cropped footprint so wall splats never sit between the camera and the object. */
   private lookAt(p:number[],dist:number,dur=1.1){
-    const target=new THREE.Vector3(...p),h=this.home.pos.clone().sub(this.home.target).setZ(0).normalize(),fp=this.footprint;
-    const inward=fp?new THREE.Vector3((fp.min.x+fp.max.x)/2-target.x,(fp.min.y+fp.max.y)/2-target.y,0):new THREE.Vector3();
-    const flat=inward.lengthSq()>.04?inward.normalize().multiplyScalar(.7).add(h.multiplyScalar(.3)).normalize():h;
-    // Objects against a wall get a steeper, more top-down pitch so the frame holds the surface rather than the blurred wall behind it.
-    const edge=fp?Math.min(target.x-fp.min.x,fp.max.x-target.x,target.y-fp.min.y,fp.max.y-target.y):Infinity,k=edge<.9?.38:.8;
-    const dir=new THREE.Vector3(flat.x*k,flat.y*k,1).normalize(),pos=target.clone().add(dir.multiplyScalar(dist));
-    // Keep the eye inside the cropped footprint (walls are cut away above ~65% height, so from inside-and-above nothing occludes the object).
-    const margin=.35;if(fp){pos.x=Math.min(fp.max.x-margin,Math.max(fp.min.x+margin,pos.x));pos.y=Math.min(fp.max.y-margin,Math.max(fp.min.y+margin,pos.y));}
+    const target=new THREE.Vector3(...p);
+    const pos=closeUpEye(target,this.home.pos.clone().sub(this.home.target),dist,this.footprint,
+      this.data?.office?this.data.floor:undefined);
     this.cameraTo(pos,target,dur);
   }
   startMorph(){if(!this.data||this.morphing)return;this.morphing=true;this.t=0;this.build();this.set(u=>({...u,stage:'morph',phase:0,logs:[]}))}
@@ -175,12 +160,11 @@ class Show {
     // 03 LUNA DECISIONS
     this.phase(2);
     d.replacements.forEach((r,i)=>{const t0=START[2]+i*LUNA_SLOT,dec=r.decision,cat=dec?.trace[0]?.answers.find(a=>a.type==='choice');
-      this.at(t0,()=>{this.lookAt(r.position,d.office?5.5:2.6);const top=[...(cat?.probabilities??[])].sort((a,b)=>b.probability-a.probability)[0];this.log(`POST /v1/decisions gpt-6-luna · category=${dec?.category??'?'}${top?` p=${pct(top.probability)}`:''}`,'ok')});
+      this.at(t0,()=>{this.lookAt(r.position,d.office?2.4:2.6);const top=[...(cat?.probabilities??[])].sort((a,b)=>b.probability-a.probability)[0];this.log(d.office?'Book located on the side table · using the built-in book model':`POST /v1/decisions gpt-6-luna · category=${dec?.category??'?'}${top?` p=${pct(top.probability)}`:''}`,'ok')});
       if(!r.match)this.at(t0+1.2,()=>{let url:string|null=null;try{url=captureAround(v,new THREE.Vector3(...r.position),190)}catch(e){console.warn('live crop failed',e)}if(url)this.set(u=>({...u,crops:{...u.crops,[r.id]:url!}}));else console.warn('live crop unavailable')});
-      this.at(t0+RANK_AT,()=>this.log(`candidate_comparison · ${dec?.candidates.map(c=>`${c.asset.id} ${c.score.toFixed(2)}`).join(' · ')}`));
+      if(dec)this.at(t0+RANK_AT,()=>this.log(`candidate_comparison · ${dec?.candidates.map(c=>`${c.asset.id} ${c.score.toFixed(2)}`).join(' · ')}`));
       this.at(t0+DECIDE_AT,()=>{const win=dec?.candidates.find(c=>c.asset.id===r.assetId);this.log(!r.assetId?`→ no catalogue match · left as scan`:`→ ${r.assetId} ${win?`score ${win.score.toFixed(2)}/3 (${bandOf(win)})`:''} · ${win?.asset.license??''} · ${r.chosenBy}`,'ok')});
     });
-    if(d.office){this.at(START[3],()=>{this.cameraTo(this.home.pos,this.home.target,1.4);this.log('office · Terra + Luna complete · physics and robots need a collider scene (kitchen only for now)','hi')});return}
     // 04 SIMREADY SWAP
     this.phase(3);
     d.replacements.forEach((r,i)=>this.at(SWAP_T-.55+i*SWAP_DT,()=>this.lookAt(r.position,2,.6)));
@@ -189,7 +173,7 @@ class Show {
       void layer.load(this.saved,id=>objectFile(id,'model.glb')).then(()=>{if(this.disposed)return;this.saved!.replacements.forEach(item=>layer.getMesh(item.id)?.scale.setScalar(.0001));layer.root.visible=true;this.layerReady=true}).catch(e=>this.log(`SimReady layer failed: ${e instanceof Error?e.message:String(e)}`,'warn'))});
     d.replacements.forEach((r,i)=>this.at(SWAP_T+i*SWAP_DT,()=>{this.swaps.push({flash:createFlash(v.scene,r.position),item:r});
       this.log(`${r.assetId} · scale ${r.scale.toFixed(3)} · masked ${r.selection.size.map(n=>n.toFixed(2)).join('×')} m`,'ok')}));
-    this.at(SWAP_T+d.replacements.length*SWAP_DT+.2,()=>this.log(`${d.replacements.length} objects replaced · splats masked · pose/scale from reviewed fit`,'ok'));
+    this.at(SWAP_T+d.replacements.length*SWAP_DT+.2,()=>this.log(d.office?'Book aligned to the detected table · scale estimated':`${d.replacements.length} objects replaced · splats masked · pose/scale from reviewed fit`,'ok'));
     // 05 PHYSICS
     this.phase(4);
     this.at(START[4]+.05,()=>{const objects=env.scene.objects.filter(o=>(o as typeof o&{enabled?:boolean}).enabled!==false);v.setBoxes(objects);v.select(null);fadeColliders(v,0);v.setLayers(true,false,true);this.collidersOn=true;this.cameraTo(this.home.pos,this.home.target,1.2);
@@ -212,21 +196,26 @@ class Show {
   async runTask(slug:string,robot:RobotId){const d=this.data;if(!d||!this.robotScene||this.onRunEnd)return;const task=d.tasks.find(t=>t.slug===slug);if(!task)return;
     this.set(u=>({...u,running:true}));const key=`${slug}/${robot}`;
     let replay=this.envelopes.get(key);
-    if(!replay){this.log(`GET ${taskUrl(slug,robot)}`);try{replay=parseTaskEnvelope(await getJson(taskUrl(slug,robot)),d.env,robot).replay;this.envelopes.set(key,replay)}catch(e){if(this.disposed)return;this.log(`${ROBOT_NAME[robot]} · “${task.task}” has no rollout: ${e instanceof Error?e.message:String(e)}`,'warn');this.set(u=>({...u,running:false,verdicts:{...u.verdicts,[robot]:{verdict:'missing',task:task.task}}}));return}}
+    if(!replay){const url=rolloutUrl(!!d.office,slug,robot);this.log(`GET ${url}`);try{replay=parseTaskEnvelope(await getJson(url),d.env,robot).replay;this.envelopes.set(key,replay)}catch(e){if(this.disposed)return;this.log(`${ROBOT_NAME[robot]} · “${task.task}” has no rollout: ${e instanceof Error?e.message:String(e)}`,'warn');this.set(u=>({...u,running:false,verdicts:{...u.verdicts,[robot]:{verdict:'missing',task:task.task}}}));return}}
     if(this.disposed)return;const ready=replay;
     this.log(`task “${task.task}” · ${ROBOT_NAME[robot]} · ${ready.frames.length} frames · planner ${ready.verdict?.planner??'n/a'}`,'ok');
     this.play(robot,ready,()=>this.set(u=>({...u,running:false,verdicts:{...u.verdicts,[robot]:{verdict:ready.verdict??'missing',task:task.task}}})));
   }
   private frame=(now:number)=>{if(this.disposed)return;this.raf=requestAnimationFrame(this.frame);
     const dt=this.last?Math.min((now-this.last)/1000,.1):0;this.last=now;const v=this.viewer;
-    const el=v.renderer.domElement,W=el.clientWidth,H=el.clientHeight,want=W>760&&this.t<START[4]?-Math.min(190,W*.15):0,shiftX=this.shift+=(want-this.shift)*Math.min(1,dt*3);if(W&&(v.camera.view?.fullWidth!==W||v.camera.view?.fullHeight!==H||v.camera.view?.offsetX!==shiftX)){v.camera.setViewOffset(W,H,shiftX,0,W,H)}
+    const el=v.renderer.domElement,W=el.clientWidth,H=el.clientHeight,want=W>760&&this.t<START[4]&&!this.data?.office?-Math.min(190,W*.15):0,shiftX=this.shift+=(want-this.shift)*Math.min(1,dt*3);if(W&&(v.camera.view?.fullWidth!==W||v.camera.view?.fullHeight!==H||v.camera.view?.offsetX!==shiftX)){v.camera.setViewOffset(W,H,shiftX,0,W,H)}
     if(this.tween){const k=easeInOutCubic((now-this.tween.start)/this.tween.dur);v.camera.position.lerpVectors(this.tween.from[0],this.tween.to[0],k);v.orbit.target.lerpVectors(this.tween.from[1],this.tween.to[1],k);if(k>=1)this.tween=null}
     if(this.reveal){const k=(now-this.revealStart)/2600;this.reveal.setRadius(easeOutCubic(k)*this.revealRadius);if(k>=1){this.reveal.dispose();this.reveal=null}}
-    if(this.morphing&&!this.paused)this.t+=dt;const t=this.t;
+    if(this.morphing&&!this.paused){
+      this.t+=dt;
+      // The office has just one object comparison.
+      if(this.data?.office&&this.t>START[2]+LUNA_SLOT&&this.t<START[3])this.t=START[3];
+    }
+    const t=this.t;
     if(this.morphing){for(const e of this.events)if(!e.done&&t>=e.at){e.done=true;e.fn()}
       const d=this.data!;
       if(this.scan){const k=progress(t,.3,6),a=Math.min(progress(t,.1,.3),1-progress(t,6.4,.5));this.scan.set(d.floor+(d.cut-d.floor)*easeInOutCubic(k),t<START[1]?a:0)}
-      const ringVis=Math.min(progress(t,RINGS_T,.5),1-progress(t,START[3],.5));this.rings.forEach(r=>r.update(now/1000,ringVis));
+      const ringVis=Math.min(progress(t,RINGS_T,.5),1-progress(t,d.office?START[2]:START[3],.5));this.rings.forEach(r=>r.update(now/1000,ringVis));
       for(const [i,s] of this.swaps.entries()){const p=progress(t,SWAP_T+i*SWAP_DT,.9);s.flash.update(progress(t,SWAP_T+i*SWAP_DT,1.1));const mesh=this.layerReady?this.layer?.getMesh(s.item.id):null;if(mesh)mesh.scale.setScalar(p>=1?s.item.scale:Math.max(.0001,backOut(p)*s.item.scale))}
       if(this.collidersOn)fadeColliders(v,t<START[5]?easeOutCubic(progress(t,START[4]+.1,1.4)):1-.8*progress(t,START[5],1));
       if(this.run&&this.robotScene){const rt=Math.max(0,(t-this.run.start)*this.run.speed);this.robotScene.update(Math.min(rt,this.run.replay.duration));
@@ -242,7 +231,8 @@ class Show {
             const body=this.robotScene!.robot.position;
             const offset=new THREE.Vector3(body.x-destination.x,body.y-destination.y,0).normalize();
             offset.applyAxisAngle(new THREE.Vector3(0,0,1),.78).multiplyScalar(1.7);offset.z=1.15;
-            this.cameraTo(destination.clone().add(offset),destination,.65);
+            if(d.office)this.lookAt(point,2.3,.65);
+            else this.cameraTo(destination.clone().add(offset),destination,.65);
           }else if(e.label.startsWith('Navigating')&&(this.run!.replay.wipes?.length||this.run!.replay.transfers?.length)){this.robotScene!.route.visible=true;this.cameraTo(this.home.pos,this.home.target,.8);}
           this.log(`[${this.run!.robot}] t=${e.time.toFixed(1)}s ${e.label}`,/cannot|fail|unable|no manipulator|partial/i.test(e.label)?'warn':'ok')}});
         if(rt>=this.run.replay.duration&&this.onRunEnd){const end=this.onRunEnd,r=this.run;this.onRunEnd=null;const vd=r.replay.verdict;if(vd)this.log(`verdict ${ROBOT_NAME[r.robot]} · ${vd.status} · ${vd.steps.filter(s=>s.status==='done').length}/${vd.steps.length} steps`,vd.status==='completed'?'ok':'warn');end()}}
@@ -257,8 +247,7 @@ class Show {
 }
 
 const INITIAL:UI={stage:'empty',status:'',error:'',data:null,phase:-1,now:0,paused:false,logs:[],crops:{},robot:null,verdicts:{},panel:false,running:false,pick:{robot:'stretch',slug:''},room:''};
-type Room={name:string;meta:string;kind:'kitchen'|'splat';discovery?:string;splat?:string;file?:string;up?:'y-down'|'y-up'|'z-up';credit?:string};
-const KITCHEN:Room={name:'Rustic Kitchen',meta:'500k gaussians',kind:'kitchen'};
+const rolloutUrl=(office:boolean,slug:string,robot:RobotId)=>office?`/api/office/tasks/${slug}/${robot}`:taskUrl(slug,robot);
 
 function Crop({base,view,pixel,size,span=230}:{base:string;view:number;pixel:[number,number];size:number;span?:number}){const s=size/span;
   return <div className="d-crop" style={{width:size,height:size,backgroundImage:`url(${base}/view${pad(view)}.jpg)`,backgroundSize:`${850*s}px ${874*s}px`,backgroundPosition:`${-(pixel[0]*s-size/2)}px ${-(pixel[1]*s-size/2)}px`}}><i/><i/><i/><i/></div>}
@@ -280,6 +269,14 @@ function Sheet({data,now}:{data:Data;now:number}){
 function LunaCard({data,item,crop,local}:{data:Data;item:Replacement;crop?:string;local:number}){
   const dec=item.decision,choice=dec?.trace[0]?.answers.find(a=>a.type==='choice'),preds=dec?.trace[0]?.answers.filter(a=>a.type==='predicate')??[];
   const probs=[...(choice?.probabilities??[])].sort((a,b)=>b.probability-a.probability).slice(0,4);const ranked=[...(dec?.candidates??[])].sort((a,b)=>b.score-a.score);const showRank=local>RANK_AT,decided=local>DECIDE_AT;
+  if(data.office)return <div className="d-luna">
+    <div className="d-luna-head"><span>Side table</span><span>Reading room</span></div>
+    <div className="d-luna-top">
+      {item.match&&<Crop base={data.base} view={item.match.view} pixel={item.match.pixel} size={128}/>}
+      <div className="d-cat"><b>Book</b><p>A red book stands in for the one in the scan. Its size is estimated.</p>
+      <img width={90} src={objectFile(item.assetId,'preview.jpg')} alt="Red book model"/></div>
+    </div>
+  </div>;
   return <div className="d-luna">
     <div className="d-luna-head"><span>{item.id.slice(0,8)}</span><span>POST /v1/decisions · gpt-6-luna</span></div>
     <div className="d-luna-top">{item.match?<Crop base={data.base} view={item.match.view} pixel={item.match.pixel} size={128}/>:crop?<div className="d-crop" style={{width:128,height:128,backgroundImage:`url(${crop})`,backgroundSize:'cover'}}><i/><i/><i/><i/></div>:<div className="d-crop empty" style={{width:128,height:128}}>live crop</div>}
@@ -299,19 +296,21 @@ function LunaCard({data,item,crop,local}:{data:Data;item:Replacement;crop?:strin
 
 export default function Demo(){
   const host=useRef<HTMLDivElement>(null),labels=useRef<HTMLDivElement>(null),show=useRef<Show|null>(null),logEnd=useRef<HTMLDivElement>(null);
-  const [ui,setUi]=useState<UI>(INITIAL),[gen,setGen]=useState(0),[auto,setAuto]=useState(false),room=useRef<Room>(KITCHEN);
+  const [ui,setUi]=useState<UI>(INITIAL),[gen,setGen]=useState(0),[auto,setAuto]=useState(false);
+  const office=new URLSearchParams(location.search).get('room')==='office';
+  const room=office?'reading room':'kitchen';
   const fail=(e:unknown)=>{console.warn(e);setUi(u=>({...u,stage:'empty',error:e instanceof Error?e.message:String(e)}))};
-  const load=(s:Show,r:Room)=>{setUi(u=>({...u,error:'',room:r.name}));void (r.kind==='kitchen'?s.loadKitchen():s.loadScan(r)).catch(fail)};
+  const load=(s:Show)=>{setUi(u=>({...u,error:'',room}));void s.loadRoom(office).catch(fail)};
   useEffect(()=>{const s=new Show(host.current!,setUi,()=>labels.current);show.current=s;setUi(INITIAL);
-    if(auto)load(s,room.current);
+    if(auto)load(s);
     return()=>{s.dispose();show.current=null}},[gen]);
   useEffect(()=>{const box=logEnd.current?.parentElement;if(box)box.scrollTop=box.scrollHeight},[ui.logs.length]);
   // Loading ends in a slow reveal of the scan; the tour starts itself after it.
   useEffect(()=>{if(ui.stage!=='ready'||!ui.data)return;const id=setTimeout(()=>show.current?.startMorph(),2800);return()=>clearTimeout(id)},[ui.stage,ui.data]);
-  const start=(r:Room)=>{if(ui.stage!=='empty'||!show.current)return;room.current=r;load(show.current,r)};
+  const start=()=>{if(ui.stage==='empty'&&show.current)load(show.current)};
   const restart=()=>{setAuto(true);setGen(g=>g+1)};
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.target instanceof HTMLElement&&e.target.closest('button,a,input,select,textarea'))return;const s=show.current;if(!s)return;
-      if(e.code==='Space'){e.preventDefault();if(ui.stage==='ready')s.startMorph();else if(ui.stage==='morph')s.togglePause();else if(ui.stage==='empty')start(KITCHEN)}
+      if(e.code==='Space'){e.preventDefault();if(ui.stage==='ready')s.startMorph();else if(ui.stage==='morph')s.togglePause();else if(ui.stage==='empty')start()}
       else if(e.key==='ArrowRight'){s.next()}else if(e.key.toLowerCase()==='r'&&ui.stage!=='empty'&&ui.stage!=='loading')restart()};
     addEventListener('keydown',key);return()=>removeEventListener('keydown',key)});
   const d=ui.data,now=ui.now,phase=ui.phase;
@@ -325,8 +324,9 @@ export default function Demo(){
    <div className="studio">
     <aside className="panel" aria-label="Tour">
      <div className="panel-body">
-      <div className="panel-head"><h1>From scan to simulation</h1><p>{touring?ABOUT[Math.max(0,phase)]:'See how a 3D scan of a room becomes a place where robots can practise. It takes about a minute.'}</p></div>
+      <div className="panel-head"><h1>{office?'Reading room':'From scan to simulation'}</h1><p>{office&&(!touring||phase===0)?'Explore the Spark fireplace scan. The furniture and floor are approximations at an estimated scale.':office&&phase===2?'A book on the side table becomes a movable object.':office&&phase===5?'Compare planned routes. Go2 can walk to the book but has no arm to carry it.':touring?ABOUT[Math.max(0,phase)]:'See how a 3D scan of a room becomes a place where robots can practise. It takes about a minute.'}</p></div>
       <ol className="steps" aria-label="Tour steps">{PHASES.map((p,i)=><li key={p} className={touring&&i<phase?'verified':undefined} aria-current={touring&&i===phase?'step':undefined}><span>{touring&&i<phase?<Check size={14} aria-label="Done"/>:i+1}</span><span>{p}</span></li>)}</ol>
+      {ui.stage==='empty'&&<a href={office?'/?view=demo':'/?view=demo&room=office'}>{office?'Tour the kitchen':'Explore the reading room'}</a>}
       {ui.error&&<p role="alert">{ui.error}</p>}
       {touring&&ui.panel&&<div className="section ruled">
         <h2>Send in a robot</h2>
@@ -336,7 +336,7 @@ export default function Demo(){
       {touring&&<Fold title="Build log" open value={stamp(now)}><div className="tour-log" tabIndex={0} aria-label="Build log">{ui.logs.map(l=><div key={l.id} className={l.tone}><time>{l.at}</time><span>{l.text}</span></div>)}<div ref={logEnd}/></div></Fold>}
      </div>
      <div className="panel-foot">
-      {!touring?<button className="primary big" disabled={busy||ui.stage==='ready'} onClick={()=>start(KITCHEN)}>{busy?<LoaderCircle className="spin" size={17}/>:<Play size={17}/>}{busy?'Loading the kitchen…':ui.stage==='ready'?'Starting…':'Start the tour'}</button>
+      {!touring?<button className="primary big" disabled={busy||ui.stage==='ready'} onClick={()=>start()}>{busy?<LoaderCircle className="spin" size={17}/>:<Play size={17}/>}{busy?`Loading the ${room}…`:ui.stage==='ready'?'Starting…':'Start the tour'}</button>
       :<>{ui.panel&&<button className="primary big" disabled={ui.running||!ui.pick.slug} onClick={()=>void show.current?.runTask(ui.pick.slug,ui.pick.robot)}>{ui.running?<LoaderCircle className="spin" size={17}/>:<Play size={17}/>}{ui.running?'Running…':'Run the chore'}</button>}
        <div className="row"><button className="grow" onClick={()=>show.current?.togglePause()}>{ui.paused?<Play size={16}/>:<Pause size={16}/>}{ui.paused?'Resume':'Pause'}</button>{phase<5&&<button className="grow" onClick={()=>show.current?.next()}><SkipForward size={16}/>Next</button>}<button className="grow" onClick={restart}><RotateCcw size={16}/>Restart</button></div></>}
      </div>
@@ -344,12 +344,12 @@ export default function Demo(){
     <section className="stage" aria-label="The room">
      <div className="tour-canvas" ref={host} hidden={ui.stage==='empty'}/>
     <div className="d-labels" ref={labels}>
-      {d&&phase>=1&&phase<=3&&now>=RINGS_T&&d.report.map((o,i)=><div key={`r${i}`} className={`d-pin ${o.result}`} data-x={o.position[0]} data-y={o.position[1]} data-z={o.position[2]}><span>{o.label} · v{pad(o.view)} · {pct(o.confidence)}<b>{o.result}</b></span></div>)}
+      {d&&phase>=1&&phase<=(d.office?1:3)&&now>=RINGS_T&&d.report.map((o,i)=><div key={`r${i}`} className={`d-pin ${o.result}`} data-x={o.position[0]} data-y={o.position[1]} data-z={o.position[2]}><span>{o.label} · v{pad(o.view)} · {pct(o.confidence)}<b>{o.result}</b></span></div>)}
       {d&&phase===4&&now>START[4]+1.8&&landmarkList.map(l=><div key={l.id} className="d-pin land" data-x={l.position[0]} data-y={l.position[1]} data-z={l.position[2]+l.size[2]/2}><span>{l.label}<b>{l.size.slice(0,2).map(n=>Math.abs(n).toFixed(2)).join('×')} m</b></span></div>)}
     </div>
-     {ui.stage==='empty'&&<img className="tour-poster" src="/rooms/rustic-kitchen.jpg" alt="The rustic kitchen scan"/>}
+     {ui.stage==='empty'&&<img className="tour-poster" src={office?'/discovery/office/view00.jpg':'/rooms/rustic-kitchen.jpg'} alt={office?'Reading room scan':'The rustic kitchen scan'}/>}
      <div className="stage-top"><span className="tape">Simulation</span>{ui.paused&&<span className="badge" data-tone="warn">Paused</span>}{event&&ui.running&&<span className="float" role="status">{event.label}</span>}</div>
-     {busy&&<div className="stage-message"><LoaderCircle className="spin" size={28}/><h2>Loading the kitchen</h2><p>{ui.status}</p></div>}
+     {busy&&<div className="stage-message"><LoaderCircle className="spin" size={28}/><h2>Loading the {room}</h2><p>{ui.status}</p></div>}
      {touring&&<div className="tour-over">
       {phase===0&&<div className="d-counters"><div><b>{fmt(Math.round(d.numSplats*scanK))}</b><small>points of colour</small></div><div><b>{fmt(Math.round(d.samples*easeOutCubic(progress(now,1.2,2.2))))}</b><small>surface samples</small></div><div><b>{now>2.6?`z≈${d.floor.toFixed(3)}`:'—'}</b><small>floor level</small></div><div><b>{floor?`${floor.size[0].toFixed(2)}×${floor.size[1].toFixed(2)}`:'—'}</b><small>floor size, metres</small></div><div><b>{(d.cut).toFixed(2)} m</b><small>walls cut at</small></div></div>}
             {phase===1&&<Sheet data={d} now={now}/>}

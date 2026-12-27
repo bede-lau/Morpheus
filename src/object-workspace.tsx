@@ -14,7 +14,7 @@ import './object-workspace.css';
 type Match={category:string;candidates:{asset:Asset;score:number;confidence:number}[];trace:unknown[];message:string};
 const sample='/samples/rustic-kitchen-500k.spz',mesh='/samples/rustic-kitchen-collider.glb';
 // `?view=objects&scan=office` opens the office scan instead of the kitchen (used by scripts/discover-objects.py --room office).
-const SCANS:Record<string,{url:string;file:string;name:string}>={office:{url:'/samples/spark-fireplace.spz',file:'spark-fireplace.spz',name:'Office (sparkjs.dev fireplace sample)'}};
+const SCANS:Record<string,{url:string;file:string;name:string}>={office:{url:'https://sparkjs.dev/assets/splats/fireplace.spz',file:'spark-fireplace.spz',name:'Office (sparkjs.dev fireplace sample)'}};
 // `?view=objects&room=room-…` works on a room saved in the Room builder.
 const roomParam=new URLSearchParams(location.search).get('room');
 const roomId=isRoomId(roomParam)?roomParam:null;

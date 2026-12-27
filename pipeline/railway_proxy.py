@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from . import gateway, landmarks, task_planner
+from . import gateway, hosted_arm, landmarks, task_planner
 from .read_api import validate_replay
 
 # These routes use the Vercel-only Decisions credential.
@@ -71,12 +71,15 @@ def forward(req, host):
         method = "GET"
     headers = {"Accept-Encoding": "identity"}
     data = None
+    training = hosted_arm.ROUTE.fullmatch(path)
     if method == "POST":
         try:
             size = int(req.headers.get("Content-Length", "-1"))
         except ValueError:
             size = -1
         limit = 12_000_000 if path.startswith("/api/objects/") else 5 * 1024 * 1024
+        if training:
+            limit = hosted_arm.MAX_BODY
         if not 0 <= size <= limit:
             return req._json(413 if size > limit else 411, {"error": "Invalid request size"})
         if req.headers.get_content_type() != "application/json":
@@ -88,13 +91,15 @@ def forward(req, host):
 
     private = gateway.visitor_route(path, method)
     compressed = req.headers.get("X-Morpheus-Body-Encoding") == "gzip"
-    if private or (method == "POST" and compressed and path in gateway.BINARY_ROUTES):
+    if private or training or (method == "POST" and compressed and path in gateway.BINARY_ROUTES):
         token = req.headers.get("X-Morpheus-Visitor", "")
-        if private and not re.fullmatch("[a-f0-9]{64}", token):
+        if (private or training) and not re.fullmatch("[a-f0-9]{64}", token):
             return req._json(401, {"error": "A valid visitor session is required"})
         try:
             body = json.loads(data) if data is not None else None
-        except (ValueError, UnicodeError):
+            if training:
+                json.dumps(body, allow_nan=False)
+        except (ValueError, UnicodeError, RecursionError):
             return req._json(400, {"error": "Invalid JSON"})
         if private:
             req.load_snapshot(hashlib.sha256(token.encode()).hexdigest())
@@ -105,6 +110,9 @@ def forward(req, host):
                 (req.visitor_directory / "scene.json").write_text(json.dumps(files["scene.json"]))
             steps = _custom_steps(body, req)
         context = dict(method=method, path=path, files=files, body=body, steps=steps)
+        if training:
+            # Never forward a visitor bearer, snapshot, policy path or other credentials.
+            context["owner"] = hashlib.sha256(token.encode()).hexdigest()
         data = gzip.compress(json.dumps(context, separators=(",", ":"), ensure_ascii=False,
                                         allow_nan=False).encode(), compresslevel=3)
         headers.update({"Authorization": "Bearer " + os.environ["MORPHEUS_GATEWAY_KEY"],

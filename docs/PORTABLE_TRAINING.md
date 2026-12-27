@@ -1,4 +1,4 @@
-# Run SO-101 training on your own compute
+# Run SO-101 training
 
 ## Train from the website
 
@@ -12,6 +12,16 @@ Open [Teach → Tabletop arm](https://morpheus-swart.vercel.app/?view=train&robo
 The free path uses MuJoCo 4.1 WebAssembly in a dedicated worker. TypeScript implements clipped PPO with a 9–48–48–3 actor and critic, 40 updates of 48 episodes, eight fixed practice starts and 24 separate checks. PPO adjusts reach, grip and release within a fixed motion sequence. The viewer plays complete measured probe clips while the optimizer progresses. Browser trials use the same simulator as training. Native runs use PyTorch and verify in native CPU MuJoCo even for GPU jobs. Random streams differ across implementations. Scores describe this simulation only.
 
 The browser collision model derives from [MuJoCo Menagerie SO-101](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101) under [Apache 2.0](../src/web-arm/LICENSE.txt). After preparing the arm, regenerate with `python -m scripts.export_web_arm`. The generator removes visual geometry and adds the native tabletop. Three.js draws the arm separately.
+
+## Hosted CPU
+
+[Start a hosted run](https://morpheus-swart.vercel.app/?view=train&robot=so101&compute=hosted) or select **Hosted CPU** under **Compute**. Choose simulator state or the simulated RGB-D camera. Press **Train and watch**. The browser can close after the run starts. Return to its URL in the same browser to see progress, compare the before and after replays, download the JSON policy or try a fresh start. Imported weights require explicit confirmation.
+
+The Railway service runs native MuJoCo 4.1 and CPU PyTorch in a separate process. It uses the same pinned SO-101 collision model as the browser. Training runs 1,920 episodes, selects on eight practice starts and evaluates the selected weights on 24 held-out starts. At least 20 placements unlock a fresh trial. Each trial uses a new start and returns a recorded physical rollout. This exercise covers one simulated cube and bowl.
+
+**Capacity and privacy.** The shared service runs one job at a time. If it is busy, choose Browser CPU or try again later. In 15 minutes each visitor can start three training runs and 12 trials. The service allows eight training runs and 40 trials in the same window. The time limits are seven minutes for training and 45 seconds for a trial. Cancel stops the worker. The service retains at most 24 runs in memory, accessible for up to an hour after completion. A restart clears them. Download the weights to keep them.
+
+**Deployment.** Run one Railway replica. Vercel forwards the visitor digest and job through the authenticated gateway. Training does not need Blob storage or a separate API key. The Dockerfile installs the training environment under `/opt/arm` and sets `MORPHEUS_ARM_PYTHON`. The kitchen keeps its original runtime. To test the full gateway with native CPU training in both sensor modes, run `MORPHEUS_TEST_HOSTED_TRAINING=1 .venv-training/bin/python -m pytest -q tests/test_hosted_arm.py` after installing the training requirements.
 
 ## From a checkout
 

@@ -19,7 +19,7 @@ type Setup={device:string;sensor:string;gpu?:string};
 type Choices={cuda:boolean;modal:boolean;image:string;gpus:string[];workers:string[]};
 const local:Choices={cuda:false,modal:false,image:'default',gpus:[],workers:[]};
 function hardware(setup:Setup){
-  return setup.device==='browser'?'Browser CPU':setup.device==='cpu'?'Local CPU':setup.device==='cuda'?'Local CUDA':
+  return setup.device==='hosted'?'Hosted CPU':setup.device==='browser'?'Browser CPU':setup.device==='cpu'?'Local CPU':setup.device==='cuda'?'Local CUDA':
     setup.device==='modal'?'Modal · '+setup.gpu:setup.device.replace('worker:','');
 }
 type Point={update:number;episodes:number;placed:number;lifted:number;trials:number;reward:number|null;solverLimitedWorlds?:number};
@@ -27,7 +27,7 @@ export type Job={
   id:string;request:string;robot:string;active:boolean;status:string;qualified:boolean;archived?:boolean;
   liveId:string|null;frame:(Trial & {state:number[]})|null;results:Trial[];
   logs:{message:string}[];version:string;
-  arm:{policyAvailable?:boolean;setup?:Setup;hardware?:string;workerSeconds?:number;imported?:boolean;history:Point[];updates:number;batch:number;initial?:Clip;preview?:Clip;best?:number};
+  arm:{policyAvailable?:boolean;setup?:Setup;hardware?:string;workerSeconds?:number;imported?:boolean;history:Point[];updates:number;batch:number;initial?:Clip;preview?:Clip;trial?:Clip;best?:number};
 };
 const titles:Record<string,string>={checking:'Preparing the arm',training:'Training in MuJoCo',testing:'Testing new starts',
   ready:'Training complete',starting:'Starting trial',running:'Live trial',passed:'Cube placed',failed:'Trial failed',
@@ -35,22 +35,26 @@ const titles:Record<string,string>={checking:'Preparing the arm',training:'Train
 
 // Only loopback addresses are accepted. Remove the capability from history immediately.
 const pair=HOSTED?pairing(location.hash):undefined;
+// The optional Connect viewer serves the UI on the helper's own loopback origin.
+// Its API only runs paired jobs. Do not mistake that server for Railway.
+const hostedCPU=HOSTED&&(!pair||new URL(pair.endpoint).origin!==location.origin);
+const cameraDevice=hostedCPU?'hosted':'cpu';
 if(pair)history.replaceState(null,'',location.pathname+location.search);
-function transport(path:string,options:RequestInit={}){
-  if(!HOSTED)return fetch('/api/training/so101'+path,options);
+function transport(path:string,options:RequestInit={},hosted=false){
+  if(!HOSTED||hosted)return fetch('/api/training/so101'+path,options);
   if(!pair)throw Error('Start Morpheus Connect to use this device.');
   const headers=new Headers(options.headers);
   headers.set('Authorization','Bearer '+pair.token);
   return fetch(pair.endpoint+path,{...options,headers,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
 }
 const serviceDown='SO-101 run unavailable. Check the local training service.';
-async function request(id:string,body?:object,token?:string|null):Promise<Job>{
+async function request(id:string,body?:object,token?:string|null,hosted=false):Promise<Job>{
   const res=await transport(id?'/'+id:'',{
     method:body?'POST':'GET',cache:'no-store',body:body?JSON.stringify(body):undefined,
     headers:{'Content-Type':'application/json',...(token?{'X-Morpheus-Run':token}:{})}
-  });
+  },hosted);
   const data=await res.json().catch(()=>null);
-  if(!res.ok||data?.robot!=='so101'||!data.arm)throw new Error(data?.error??serviceDown);
+  if(!res.ok||data?.robot!=='so101'||!data.arm)throw new Error(data?.error??(hosted?'Hosted trainer unavailable. Try Browser CPU.':serviceDown));
   return data;
 }
 
@@ -92,9 +96,9 @@ function Scores({points,total}:{points:Point[];total:number}){
 export default function ArmTraining(){
   const [task,setTask]=useState(new URLSearchParams(location.search).get('task')||example);
   const [choices,setChoices]=useState<Choices>(local);
-  const [device,setDevice]=useState(pair?.device??(HOSTED?'browser':'cpu'));
+  const [device,setDevice]=useState<string>(pair?.device??(HOSTED?(new URLSearchParams(location.search).get('compute')==='hosted'?'hosted':'browser'):'cpu'));
   const [paired,setPaired]=useState(false);
-  const needsConnect=HOSTED&&device!=='browser'&&(!paired||(device==='modal'&&!choices.modal)||(device==='cuda'&&!choices.cuda));
+  const needsConnect=HOSTED&&device!=='hosted'&&device!=='browser'&&(!paired||(device==='modal'&&!choices.modal)||(device==='cuda'&&!choices.cuda));
   const commandLine=(navigator.platform.startsWith('Win')?'py':'python3')+' morpheus-connect.py --'+device+
     (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(location.origin)||location.origin==='https://morpheus-production-0cbad816.up.railway.app'?' --origin '+location.origin:'');
   const [gpu,setGpu]=useState('L4');
@@ -116,7 +120,7 @@ export default function ArmTraining(){
       if(file.size>256*1024)throw new Error();
       const policy=JSON.parse(await file.text());
       if(policy?.format!=='morpheus.so101.ppo.v1'||!['state','camera'].includes(policy.sensor)||!policy.weights)throw new Error();
-      if(device==='browser'&&policy.sensor==='camera')setDevice('cpu');
+      if(device==='browser'&&policy.sensor==='camera')setDevice(cameraDevice);
       setSensor(policy.sensor);setInitial({name:file.name,policy});
     }catch{setError('Choose a compatible SO-101 PPO JSON policy under 256 KB.');}
     finally{setBusy(false);}
@@ -138,8 +142,11 @@ export default function ArmTraining(){
   const id=job?.id;
   const canTest=job?.qualified&&!active&&!job.archived;
   const score=job?.results.filter(r=>r.placed).length??0;
-  const clip=before?arm?.initial:arm?.preview;
-  const canSubmit=!needsConnect&&!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent);
+  // Run actions stay on the original device even if the retraining selector changes.
+  const hostedRun=arm?.setup?.device==='hosted';
+  const freshTrial=!!arm?.trial&&!before&&replay===0&&!active;
+  const clip=before?arm?.initial:freshTrial?arm?.trial:arm?.preview;
+  const canSubmit=!needsConnect&&!busy&&!!task.trim()&&task.length<=4096&&(!remote||consent)&&(device!=='hosted'||!initial||consent);
   const runSetup=arm?.setup??setup;
   const label=hardware(runSetup);
   const [shown,setShown]=useState<Clip>();
@@ -158,9 +165,9 @@ export default function ArmTraining(){
   useEffect(()=>{
     try{scene.current=armScene(host.current!,setError);}catch{setError('Enable WebGL 2 to see the simulation.');}
     const saved=new URLSearchParams(location.search).get('run');
-    if(!HOSTED&&saved&&/^[0-9a-f]{24}$/.test(saved)){
+    if((!HOSTED||hostedCPU)&&saved&&/^[0-9a-f]{24}$/.test(saved)){
       setBusy(true);
-      request(saved).then(j=>{setJob(j);setTask(j.request);
+      request(saved,undefined,null,HOSTED).then(j=>{setJob(j);setTask(j.request);
         if(j.arm.setup){setSensor(j.arm.setup.sensor);setDevice(j.arm.setup.device);setGpu(j.arm.setup.gpu??'L4');}}).catch(e=>setError(e.message)).finally(()=>setBusy(false));
     }
     return ()=>scene.current?.dispose();
@@ -170,23 +177,23 @@ export default function ArmTraining(){
     let closed=false,timer=0,failures=0;
     async function poll(){
       try{
-        const j=await request(id!,undefined,job?.liveId);
+        const j=await request(id!,undefined,job?.liveId,hostedRun);
         if(!closed){failures=0;setJob(j);setError(e=>e.startsWith('Reconnecting')?'':e);}
       }catch{
         if(closed)return;
         if(HOSTED&&++failures>=6){
-          setPaired(false);
+          if(!hostedRun)setPaired(false);
           setJob(null);
-          setError('Connection lost. A remote job may still be running. Check your provider before restarting the helper.');
+          setError(hostedRun?'Lost the hosted connection. Reload this run to reconnect.':'Connection lost. A remote job may still be running. Check your provider before restarting the helper.');
           return;
         }
-        setError('Reconnecting to the local training service…');
+        setError(hostedRun?'Reconnecting to hosted training…':'Reconnecting to the local training service…');
       }
-      if(!closed)timer=window.setTimeout(poll,failures?1500:live?30:220);
+      if(!closed)timer=window.setTimeout(poll,failures?1500:hostedRun?1100:live?30:220);
     }
     void poll();
     return ()=>{closed=true;clearTimeout(timer);};
-  },[active,id,busy,live,job?.liveId]);
+  },[active,id,busy,live,job?.liveId,hostedRun]);
 
   // Play a complete measured rollout while the optimizer runs faster than real time.
   // Switch to the newest available weights only at the next rollout boundary.
@@ -211,7 +218,7 @@ export default function ArmTraining(){
         const frame=current.frames[i];previous=i;
         scene.current?.apply(frame,current.bowl);
         const stage=i===current.frames.length-1?(current.placed?'Placed':'Missed'):phases[frame[0]];
-        setView({label:current.update?'Update '+current.update:'Starting policy',stage,height:frame[9]-.018});
+        setView({label:freshTrial?'Fresh trial':current.update?'Update '+current.update:'Starting policy',stage,height:frame[9]-.018});
       }
       if(i===current.frames.length-1){
         if(!active)return;
@@ -223,7 +230,7 @@ export default function ArmTraining(){
     };
     raf=requestAnimationFrame(tick);
     return ()=>cancelAnimationFrame(raf);
-  },[id,active,before,replay,showTrial,live,hasClip]);
+  },[id,active,before,replay,showTrial,live,hasClip,freshTrial]);
 
   async function send(command?:'start'|'cancel'){
     setBusy(true);setError('');setBefore(false);restart(0);
@@ -238,9 +245,10 @@ export default function ArmTraining(){
         return;
       }
       if(!command)browser.dispose();
-      const j=command?await request(id!,{text:command,liveId:job?.liveId}):await request('',{task,robot:'so101',room:'lab',setup,initial:initial?.policy});
+      const j=command?await request(id!,{text:command,liveId:job?.liveId},null,hostedRun):
+        await request('',{task,robot:'so101',room:'lab',setup,initial:initial?.policy},null,device==='hosted');
       if(!command)setConsent(false);
-      setJob(j);history.replaceState(null,'',HOSTED?url:url+'&run='+j.id);
+      setJob(j);history.replaceState(null,'',HOSTED&&j.arm.setup?.device!=='hosted'?url:url+'&run='+j.id);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -249,7 +257,7 @@ export default function ArmTraining(){
       let file:Blob;
       if(id==='browser')file=new Blob([JSON.stringify(browser.policy)],{type:'application/json'});
       else{
-        const response=await transport('/'+id+'/policy');
+        const response=await transport('/'+id+'/policy',{},hostedRun);
         if(!response.ok)throw Error('Policy unavailable.');
         file=await response.blob();
       }
@@ -298,6 +306,7 @@ export default function ArmTraining(){
                   <ReuiSelect id="device" disabled={busy} value={device} onChange={e=>{setDevice(e.target.value);setConsent(false);setError('');
                     if(e.target.value==='browser'){setSensor('state');if(sensor==='camera')setInitial(undefined);}}}>
                     {HOSTED&&<option value="browser">Browser CPU</option>}
+                    {hostedCPU&&<option value="hosted">Hosted CPU</option>}
                     <option value="cpu">{HOSTED?'Native CPU':'Local CPU · Free'}</option>
                     <option value="cuda" disabled={!HOSTED&&!choices.cuda}>Local NVIDIA GPU</option>
                     <option value="modal" disabled={!HOSTED&&!choices.modal}>Modal cloud</option>
@@ -305,12 +314,17 @@ export default function ArmTraining(){
                   </ReuiSelect>
                 </div>
                 <div className="field"><label htmlFor="sensor">Observation</label>
-                  <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);if(device==='browser'&&e.target.value==='camera')setDevice('cpu');setConsent(false);}}>
+                  <ReuiSelect id="sensor" disabled={busy||!!initial} value={sensor} onChange={e=>{setSensor(e.target.value);if(device==='browser'&&e.target.value==='camera')setDevice(cameraDevice);setConsent(false);}}>
                     <option value="state">Simulator state</option><option value="camera">RGB-D camera</option>
                   </ReuiSelect>
                 </div>
               </div>
-              {device==='browser'&&<p className="hint">Free · Runs in this tab with MuJoCo WebAssembly. Keep the tab open and save your weights before leaving. RGB-D uses the native helper.</p>}
+              {device==='browser'&&<p className="hint">Free · Runs in this tab with MuJoCo WebAssembly. Keep the tab open and save your weights before leaving. RGB-D is available on {hostedCPU?'Hosted CPU':'Native CPU'}.</p>}
+              {device==='hosted'&&<p className="hint">Train on Morpheus without a local setup. Reopen this run in the same browser for up to an hour. Download the policy to keep it.</p>}
+              {device==='hosted'&&initial&&<label className="arm-consent">
+                <input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
+                Send the imported weights to Morpheus for this run.
+              </label>}
               {needsConnect&&<section className="connect-guide">
                 <h3>Connect {device==='modal'?'your Modal account':device==='cuda'?'an NVIDIA GPU':'the native trainer'}</h3>
                 <p>Download the helper. In your downloads folder, run this with Python 3.10 or newer.</p>
@@ -318,7 +332,7 @@ export default function ArmTraining(){
                 {pair&&!paired&&<p>If the browser blocks the connection, stop the helper with Ctrl+C and run <code>{commandLine} --local-viewer</code> to open the trainer locally.</p>}
                 <p>First use installs PyTorch and MuJoCo. {device==='modal'?'Sign in to Modal when prompted. Charges start only when you confirm a job.':device==='cuda'?'Requires an NVIDIA driver with CUDA support.':''} Keep the terminal open. Continue in the new paired tab and allow local network access.</p>
               </section>}
-              {HOSTED&&paired&&!needsConnect&&device!=='browser'&&<small role="status">Morpheus Connect · Connected</small>}
+              {HOSTED&&paired&&!needsConnect&&device!=='browser'&&device!=='hosted'&&<small role="status">Morpheus Connect · Connected</small>}
               {sensor==='camera'&&<p className="hint">Simulated depth and color markers with randomized lighting, grip friction and sensor noise.</p>}
               {device==='modal'&&!needsConnect&&<>
                 <label htmlFor="gpu">Modal GPU · {choices.image} image</label>
@@ -370,10 +384,11 @@ export default function ArmTraining(){
           <div className="stage-bottom">
             {hasClip&&!active&&<div className="seg arm-compare" role="group" aria-label="Compare policies">
               <button aria-pressed={before} onClick={()=>{setBefore(true);restart(v=>v+1);}}>Before training</button>
-              <button aria-pressed={!before&&!showTrial} onClick={()=>{setBefore(false);restart(v=>v+1);}}>{arm?.best!==undefined?'Selected policy':'Latest policy'}</button>
+              <button aria-pressed={!before&&!showTrial&&!freshTrial} onClick={()=>{setBefore(false);restart(v=>v+1);}}>{arm?.best!==undefined?'Selected policy':'Latest policy'}</button>
+              {arm?.trial&&<button aria-pressed={freshTrial} onClick={()=>{setBefore(false);restart(0);}}>Fresh trial</button>}
             </div>}
             <div className="float view-bottom"><span>{view.stage?'Cube lift · '+Math.max(0,view.height*100).toFixed(1)+' cm':'Drag to orbit · Scroll to zoom'}</span>
-              <span> · {live?(id==='browser'?'Fresh trial replay':'Live physics'):seen&&!showTrial?'RGB-D · '+seen.pickupPixels+' target pixels':active&&hasClip?'Practice replay · 2×':hasClip&&!showTrial?'Practice replay · 1×':'MuJoCo'}</span></div>
+              <span> · {freshTrial?'Trial replay · 1×':live?(hostedRun?'Simulating':id==='browser'?'Fresh trial replay':'Live physics'):seen&&!showTrial?'RGB-D · '+seen.pickupPixels+' target pixels':active&&hasClip?'Practice replay · 2×':hasClip&&!showTrial?'Practice replay · 1×':'MuJoCo'}</span></div>
           </div>
         </div>
       </section>
