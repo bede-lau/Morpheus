@@ -254,7 +254,35 @@ Nothing was tuned on these results.
   hand now always ends the request, where the older version sometimes picked it up again.
 - Completed per station in the grid: kitchen 57 before and 49 now, workshop 52 and 44.
 
+### Carry safety, second round (fixed friction settings)
+
+Same requests for the grid, new seeds for the fresh set. The old code (`85ab628`) ran again with only the friction fix added. The new code is
+`ce4c8f7`. Each request ran once per version, and nothing was tuned on these results. All other results on this page are from the old friction settings.
+
+| Set | Requests | Completed, old code | Completed, now | Unsafe, old code | Unsafe, now |
+|---|---|---|---|---|---|
+| Known grid 89000000–239 | 240 | 154 | **141** (3 gained, 16 lost, p = .004) | 0 | 0 |
+| Fresh, healthy | 40 | 25 | 19 (0 gained, 6 lost) | 0 | **1** |
+| Fresh, crowded | 40 | 23 | 21 (0 gained, 2 lost) | 1 | **1** |
+| Fresh, dropped by the test | 40 | 10 | 0 (0 gained, 10 lost) | 2 | 0 |
+| Fresh, swapped by the test | 40 | 0 | 0 | 15 | 9 |
+| Fresh 98000160–319, all | 160 | 58 | **40** (0 gained, 18 lost, p < .001) | 18 | **11** |
+
+- **The aim of no unsafe run is met on the grid and not on the fresh set.** Nine of the 11 are swaps in the middle of a carry, where the test itself
+  puts a neighbour into the closed hand. The robot stopped in all nine. The other two (98000259 and 98000265) are caused by the new code: a finger knocked an apple,
+  the hand tried again, knocked it a second time, and a neighbour moved by 6 cm and 96 cm. The old code closed the fingers at the first try and
+  moved nothing in these two scenes.
+- **One rule causes most of the cost.** Since round one the hand does not close on an object it has just knocked. It looks again instead. That happened in 79 of
+  the 320 grid, healthy and crowded requests, and none of the 79 completed. The old code completed 20 of them. They are 20 of the 24 moves lost there, mostly fish that a finger
+  tipped (grid: fish 9 completed before, 1 now). The rule was chosen on the old friction settings, and the development scenes did not show this cost.
+- The 10 lost moves among dropped objects are intended: a lost grip now ends the request, where the old code picked the object up again.
+- No command followed any of the 109 stops of the carry monitor, and no such run was retried or counted as a success.
+- With the friction fix alone, the old code moves no neighbour in the grid, also not in the three scenes of issue 33.
+- Completed per station in the grid: kitchen 83 with the old code and 75 now, workshop 71 and 66.
+
 ## Failure cases
+
+These runs are from the first round, on the old friction settings.
 
 `scripts/stress-manipulation.py` runs 27 cases at both stations with four scenes each. 214 of 216 episodes ended as
 intended, and **none touched or moved a neighbour**. The first version moved one in 128. After every fault, no further command
@@ -292,7 +320,9 @@ reported a success. It now issues none. The workshop went from 560 to none.
 - Round objects cannot be placed reliably.
 - **A neighbour can still be moved when an object slides out after the stop.** No command may follow a detected loss, so the hand cannot
   lower it any more. See 98000042 above.
-- The identity check compares coarse colors only. Objects of similar color that are exchanged before the grasp can be mixed up. See 98000094 above.
+- **An object that a finger knocks on the way down is not picked up any more, and a second try can push it into a neighbour.** See 98000259 above.
+- The identity check compares coarse colors, height and outline. Apple and lemon look the same to it, so an exchange between those two before the grasp can get through.
+- A fish that was tipped over is reported as possibly the wrong object, because its outline has changed.
 - When there is no room to place an object, it is lowered again, but it can roll: in 6 of 36 such runs it ended 6 to 17 cm
   from where it started.
 - An avocado that turns in the fingers can be reported as the wrong object. The robot stops, which is safe, but the reason is wrong.
