@@ -152,25 +152,34 @@ class RigContract:
             self.assertIsInstance(action,Look,(row,now))
 
     def test_after_a_slip_the_hand_goes_straight_up_and_then_back(self):
-        from types import SimpleNamespace
-        from pipeline.training.grasp_policy import GraspPolicy
-
         rig = self.robot.rig
         for row in poses(rig,np.random.default_rng(5),25):
             now = Setpoint(tuple(map(float,row[:3])),float(rig.wind(row)),0.)
             clear = float(min(rig.high[2],row[2]+.10))
-            policy = SimpleNamespace(rig=rig,clear_height=clear,purpose="release",low=None,_look=lambda purpose:None,
-                                     _there=lambda *at:GraspPolicy._there(None,*at),_to=lambda *to:GraspPolicy._to(None,*to))
+            policy = GraspPolicy(None)
+            policy.rig = rig
+            policy._withdraw_for("release",clear)
+            policy._between = lambda seen:None
+            checked = False
             for _ in range(200):
-                goal = GraspPolicy._withdraw(policy,None,now)
-                if goal is None:
+                goal = getattr(policy,"_"+policy.phase)(None,now)
+                if isinstance(goal,Look):
+                    if policy.pending=="clearance":
+                        self.assertFalse(checked)
+                        self.assertGreaterEqual(now.tool[2],clear-.004)
+                        self.assertIsNone(policy._after_clearance(None,now))
+                        checked = True
+                        continue
+                    self.assertEqual(policy.pending,"release")
                     break
-                if now.tool[2]<clear-.004:
+                if not checked or now.tool[2]<clear-.004:
                     np.testing.assert_allclose(goal.tool[:2],now.tool[:2],atol=1e-9)
-                    if now.tool[2]<min(row[2]+.05,clear)-.001:      # a round object may still lean on a finger
-                        self.assertLessEqual(goal.tool[2]-now.tool[2],.0031)
+                if now.tool[2]<min(row[2]+.05,clear)-.001:      # a round object may still lean on a finger
+                    self.assertLessEqual(goal.tool[2]-now.tool[2],.0031)
                 now = limit(rig,now,goal,DT)
-            self.assertIsNone(goal,"the hand never got back")
+            self.assertTrue(checked)
+            self.assertIsInstance(goal,Look,"the hand never got back")
+            self.assertEqual(policy.pending,"release")
 
     def test_the_trainer_can_label_a_good_grasp(self):
         # The arm once moved at a fifth of its speed in training only, so every grasp was labelled a failure.

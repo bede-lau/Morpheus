@@ -585,6 +585,24 @@ class NeighbourTests(unittest.TestCase):
         self.assertTrue(0<policy.opening<.0011,policy.opening)      # .8 mm a frame; the last millimeter goes in one
         self.assertTrue(0<policy.rising<.0031,policy.rising)
 
+    def test_open_fingers_must_not_drag_a_snagged_object_sideways(self):
+        class Snagged(GraspPolicy):
+            def _after_open_hand(self, seen, now):
+                with mock.patch("pipeline.training.grasp_policy.visibility",return_value=(0.,1.,0.)):
+                    return super()._after_open_hand(seen,now)
+
+            def _between(self, seen):
+                # A visible surface followed the opening fingers up by the height of a test lift and more.
+                z = seen.commands[-1].tool[2]
+                return np.zeros(3),np.max(self.target.points[:,2])+.03-z,z
+
+        result,policy = episode(policy=Snagged(Centered()))
+        self.assertFalse(result["success"])
+        self.assertEqual(result["stop"].code,"release_uncertain")
+        self.assertNotIn("release_uncertain",RETRY_WITHOUT_SKILL)
+        self.assertEqual([r["kind"] for r in policy.episode.recoveries],["knocked"])
+        self.assertLess(result["evidence"]["distractor_max_motion_m"],.002)
+
     def test_a_second_knock_ends_the_request_for_good(self):
         """Trying a third time pushed the object into a neighbour (63000097, 63002047)."""
         class Clumsy(GraspPolicy):

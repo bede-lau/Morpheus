@@ -25,7 +25,7 @@ POLICY_KEYS = {"policy","grasp_model"}      # what may differ when an operator l
 RETRY = {"slipped","missed","loose","slip","lift_short","grasp_miss","destination_moved","target_moved","placement_unverified","not_complete"}
 # Nothing the robot saw can be trusted, or it touched what it should not have.
 NEVER_RESUMED = {"not_confirmed","blind","stale_observation","invalid_observation","distractor_contact","fixture_contact","distractor_motion","unverified_target",
-                 "neighbour_moved","unstable","wrong_identity","grader_disagrees",
+                 "neighbour_moved","unstable","wrong_identity","grader_disagrees","release_uncertain",
                  "carry_lost","carry_unseen","carry_slipping","identity_conflict"}
 REASONS = {
     "absent":"I cannot find it in view.",
