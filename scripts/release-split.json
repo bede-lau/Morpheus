@@ -1,7 +1,7 @@
 {
- "note": "One check before the first release. DRAFT until frozen is true. The final seeds have never been drawn; the rehearsal seeds are for development.",
- "frozen": false,
- "chosen": null,
+ "note": "Frozen for one simulation evaluation on 28 December 2026. The candidate is the commit that first sets frozen to true. Its runtime matches 6b7fa4e. Retain the exact commit, tree and weight digests with the reports. Never reuse the final set.",
+ "frozen": true,
+ "chosen": "all",
  "provisional": "all",
  "lists": {
   "all": [
@@ -17,7 +17,7 @@
    "water bottle"
   ]
  },
- "choice": "Made before the freeze and before any result of this check. The rule was: 'all' only if issue 29's refit meets its bar, otherwise 'sure'. The refit MISSED its bar: it finds the water bottle in 49 of 51 development scenes, round 3 in 50, and no drop was allowed. Rehearsing with 'all' is an exception made after seeing that result, not a pass. If the exception is not approved, undo the one commit that brought the refit: it returns round 3's file and the list 'sure'.",
+ "choice": "All five objects selected before opening the final set. The owner approved a one-miss exception to the recognition rule. The updated selector with the shipped calibration found 50 of 51 water bottles, compared with 51 of 51 with the earlier file. This remains a missed recognition criterion. There is no exception to the motion safety, independent completion, coverage or comparison rules.",
  "measured_rooms": "mug, cup and the flat book, in both cases",
  "versions": {
   "old": "85ab628 plus the three physics fixes dc75770, 8c51ddc, 32f4903 in that order",

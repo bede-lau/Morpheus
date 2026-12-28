@@ -2,6 +2,14 @@
 
 The original handoff below records the development results before integration. PRs [#43](https://github.com/bede-lau/Morpheus/pull/43) and [#44](https://github.com/bede-lau/Morpheus/pull/44) have since merged. A green deployment does not certify the manipulation policy. [The release split](../scripts/release-split.json) defines the paired comparison and the one-time safety check.
 
+## Frozen five-object evaluation
+
+The owner approved the one-miss water bottle exception described in [the recognition comparison](RECOGNITION.md). The five-object list and all independent checks are fixed. The freeze commit is the candidate. The same simulator code and weights ran the development rehearsal, which completed 18 of 20 counter requests against 2 of 20 on the original version, 8 of 8 measured-room requests and 15 of 24 experimental two-step tasks. The registered reading-room worker also passed a cup lift and three new starts.
+
+All 137 Python test files ran on 437d6ba. There were 2,620 passes, two CUDA skips and one failure outside this scope. The fish lift in `test_real_live_semantic_skill_transfers_to_new_distractors_and_order` failed before transfer. The subsequent starter UI change left the Python runtime and tests unchanged. These results concern simulation only.
+
+The reproduction instructions below apply to development data. The final requests are reserved for a single evaluation. Do not run them again, including after a failed check.
+
 ## Reproduce the development rehearsal
 
 Use the [simulation environment](DEVELOPER_HANDOFF.md) with the G1 assets, kitchen backdrop and vision models available in both checkouts. Keep each checkout clean. Install the release model with `python pipeline/training/prepare_vision.py --model manipulation`. The old checkout needs the original `grasp-v1.pt` under `.morpheus/assets/manipulation/`. Its recorded SHA-256 starts with `f8991a70af16092d`. A freshly trained scorer qualifies as that baseline only if its digest matches. Do not set a shared `MORPHEUS_GRASP_MODEL` override.
