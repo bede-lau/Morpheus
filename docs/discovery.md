@@ -1,3 +1,22 @@
+## Try a standard object
+
+These G1 tasks run locally in simulation. They do not require an API key. From the repository root with Python 3.12, uv, curl and Node 24 installed, run
+
+```sh
+uv venv --python 3.12 .venv-training
+uv pip install --python .venv-training/bin/python -r requirements-vision.txt sentencepiece==0.2.1 scipy==1.18.1
+npm ci
+npm run fetch-sample
+.venv-training/bin/python -m pipeline.room_mesh
+.venv-training/bin/python -m pipeline.training.prepare
+.venv-training/bin/python pipeline/training/prepare_vision.py
+.venv-training/bin/python -m pipeline.training.server
+```
+
+In a second terminal, run `npm run dev -- --port 5197 --strictPort` and open [Discover skills](http://127.0.0.1:5197/?view=discover&room=kitchen). Under **Start with a standard object**, choose a cup, sponge, water bottle, bottle or tape roll. Select **Preview robot’s view**, check the objects, then select **Discover**.
+
+Each example uses the vision policy on the tabletop at seed 0. The cup, sponge and water bottle share one arrangement. The other arrangement contains the cup, bottle and tape roll. Keeping the bottles separate makes the request unambiguous. The camera must still recognize the object and the simulator must verify the lift from the initial position and three new starts. Other objects remain available for experiments.
+
 ### Local GLBs for mixed kitchen props
 
 Put trusted self-contained rigid GLB files in the service install's

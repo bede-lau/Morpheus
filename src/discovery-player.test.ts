@@ -7,8 +7,33 @@ test('replay uses the recorded wrist geometry orientation rather than a commande
   assert.deepEqual(discoveryPose(palm),[0,0,Math.sin(angle/2),Math.cos(angle/2)]);
 });
 import { test } from 'node:test';
-import { canReplay, customPropRevision, customScene, graspSourceSummary, stoppedExplanation, stoppedBeforeMotion, recognitionSummary, replayFrames, showDiscoveryScene, type Run } from './discovery-player.ts';
+import { canReplay, customPropRevision, customScene, fillCounter, kitchenStarters, graspSourceSummary, stoppedExplanation, stoppedBeforeMotion, recognitionSummary, replayFrames, showDiscoveryScene, type Run } from './discovery-player.ts';
 import { doorCamera, cameraBackdrop, cameraBackdropSummary, cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, refusedActions, suggestActions, type RoomAction, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
+
+test('kitchen starters always include the target and keep the two bottles separate',()=>{
+  const names=['cup','sponge','water bottle','bottle','tape roll'];
+  const choices=kitchenStarters(names,3);
+  assert.deepEqual(choices.map(c=>c.task),names.map(n=>'Pick up the '+n));
+  for(const {task,props} of choices){
+    assert.ok(props.includes(task.slice('Pick up the '.length)));
+    assert.equal(props.filter(p=>p.endsWith('bottle')).length,1);
+    assert.equal(props.length,3);
+    assert.deepEqual(customScene(props,'0','tabletop'),{props,seed:0,layout:'tabletop'});
+  }
+  assert.deepEqual(kitchenStarters(names,2),[]);
+  assert.deepEqual(kitchenStarters(names.slice(0,3),3),choices.slice(0,3));
+  assert.deepEqual(kitchenStarters([],3),[]);
+});
+
+test('filling a counter preserves user choices and avoids a second ambiguous bottle',()=>{
+  const names=['bottle','water bottle','sponge','cup','tape roll','local-book'];
+  const empty=['','',''];
+  assert.deepEqual(fillCounter(empty,'Pick up the water bottle',names,{}),['water bottle','cup','sponge']);
+  assert.deepEqual(fillCounter(empty,'Pick up the bottle',names,{}),['bottle','cup','sponge']);
+  assert.deepEqual(fillCounter(['tape roll','','water bottle'],'Lift the red book',names,{'local-book':'Red book'}),['tape roll','local-book','water bottle']);
+  assert.deepEqual(fillCounter(['bottle',''],'',['bottle','water bottle'],{}),['bottle','']);
+  assert.deepEqual(empty,['','','']);
+});
 
 test('custom requests opt into improved colors only when a local prop is selected',()=>{
   assert.deepEqual(customPropRevision(['fish','local-mug']),{prop_revision:'improved'});

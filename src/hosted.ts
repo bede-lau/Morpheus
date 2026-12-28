@@ -21,7 +21,7 @@ export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; 
   },
   discover: {
     title: 'Discover skills',
-    blurb: 'Skill discovery searches and verifies candidates in a local MuJoCo worker with the kitchen assets.',
+    blurb: 'Try a cup, sponge, water bottle, bottle or tape roll in the local G1 simulator. Preview the counter, then watch the robot try the lift and check it from three new starting positions.',
     guide: 'https://github.com/bede-lau/Morpheus/blob/main/docs/discovery.md',
   },
   vision: {

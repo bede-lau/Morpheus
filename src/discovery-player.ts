@@ -180,6 +180,34 @@ export function recognitionSummary(run:Run){
   return {refused:false,text:[heading,...telemetry].join(' · ')};
 }
 
+// Two repeatable arrangements keep “bottle” unambiguous. The camera still has to select the target.
+export function kitchenStarters(catalogue:readonly string[],maxProps:number){
+  if(maxProps<3)return [];
+  return ['cup','sponge','water bottle','bottle','tape roll'].map(target=>{
+    const props=target==='bottle'||target==='tape roll'
+      ?['cup','bottle','tape roll']:['cup','sponge','water bottle'];
+    return {task:'Pick up the '+target,props};
+  }).filter(item=>item.props.every(name=>catalogue.includes(name)));
+}
+
+export function fillCounter(props:readonly string[],task:string,catalogue:readonly string[],labels:Record<string,string>){
+  const text=task.toLowerCase();
+  const named=[...catalogue].sort((a,b)=>b.length-a.length)
+    .filter(name=>text.includes((labels[name]??name).toLowerCase()));
+  const order=[...named,'cup','sponge','water bottle','tape roll','bottle',...catalogue];
+  const chosen=new Set(props);
+  const otherBottle=(name:string)=>name==='bottle'?'water bottle':name==='water bottle'?'bottle':null;
+  return props.map(prop=>{
+    if(prop)return prop;
+    const next=order.find(name=>{
+      const rival=otherBottle(name);
+      return catalogue.includes(name)&&!chosen.has(name)&&(!rival||!chosen.has(rival));
+    });
+    if(next)chosen.add(next);
+    return next??'';
+  });
+}
+
 export function customScene(props:string[],seed:string,layout:string,maxProps=3){
   const value=Number(seed);
   return props.length>0&&props.length<=maxProps&&props.every(Boolean)&&new Set(props).size===props.length&&/^\d+$/.test(seed)

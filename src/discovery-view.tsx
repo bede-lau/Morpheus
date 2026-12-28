@@ -6,7 +6,7 @@ import { readRecent, saveRecent, type Recent } from './ui/recent';
 import { ReuiSelect } from './reui-dropdown';
 import { RoomProblems } from './room-review';
 import { listRooms, type RoomCheck, type RoomSummary } from './rooms';
-import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, triedActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
+import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, fillCounter, kitchenStarters, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, triedActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
 import { isStepsTask, stopText, usePlan, type Plan } from './discovery-steps';
 import { StepsList } from './discovery-steps-list';
 import { discoveryScene } from './discovery-scene';
@@ -14,8 +14,6 @@ import { CameraFeed } from './discovery-camera';
 import './discovery.css';
 
 const api='/api/training/discovery';
-/** Everyday objects used by “Fill in for me”, after any object the task names. */
-const everyday=['cup','sponge','water bottle','tape roll','lemon','apple'];
 class ServiceDown extends Error{}
 const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
 type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
@@ -47,6 +45,7 @@ export default function Discovery(){
   const [policyExamples,setPolicyExamples]=useState<string[]>([]),[stepExamples,setStepExamples]=useState<string[]>([]);
   const [mine,setMine]=useState<RoomSummary[]>([]),[own,setOwn]=useState<{check:RoomCheck;current:boolean;room:{id:string;name:string;revision:number;digest:string}}|null>(null),[solid,setSolid]=useState(false);
   const [actions,setActions]=useState<RoomAction[]>([]);
+  const [starter,setStarter]=useState(false);
   const [custom,setCustom]=useState(false),[seed,setSeed]=useState('0'),[attempt,setAttempt]=useState(-1);
   const [preview,setPreview]=useState<(Preview&{key:string})|null>(null),[previewing,setPreviewing]=useState(false);
   const [error,setError]=useState(''),[sceneError,setSceneError]=useState(''),[submitting,setSubmitting]=useState(false);
@@ -162,7 +161,7 @@ export default function Discovery(){
   function switchRoom(next:Room){
     if(next===room||sceneControlsLocked)return;
     editTask('',next);
-    setCustom(false);setProps(['','','']);setSeed('0');setPreview(null);setLanguageLayout('tabletop');
+    setStarter(false);setCustom(false);setProps(['','','']);setSeed('0');setPreview(null);setLanguageLayout('tabletop');
     setSceneError('');setError('');setPauseError('');setExamples([]);setActions([]);setExperimental([]);setLayout(undefined);setRoom(next);
   }
 
@@ -223,19 +222,26 @@ export default function Discovery(){
     finally{setCanceling(false);}
   }
 
-  function changeScene(){setPreview(null);editTask(task);}
+  function changeScene(){setStarter(false);setPreview(null);editTask(task);}
+
+  const starters=room==='kitchen'&&(!custom||starter)&&controllers.includes('vision')&&languageLayouts.includes('tabletop')
+    ?kitchenStarters(catalogue,maxProps):[];
+  function loadStarter(item:ReturnType<typeof kitchenStarters>[number]){
+    if(sceneControlsLocked)return;
+    setCustom(true);setStarter(true);setProps(item.props);setSeed('0');setLanguageLayout('tabletop');
+    setStation('kitchen');setController('vision');setPreview(null);editTask(item.task);
+  }
 
   function fillProps(){
-    const named=[...catalogue].sort((a,b)=>b.length-a.length).filter(name=>task.toLowerCase().includes((propLabels[name]??name).toLowerCase()));
-    const spare=[...named,...everyday,...catalogue].filter((name,i,all)=>catalogue.includes(name)&&!props.includes(name)&&all.indexOf(name)===i);
-    setProps(old=>old.map(p=>p||spare.shift()||''));changeScene();
+    setProps(old=>fillCounter(old,task,catalogue,propLabels));
+    changeScene();
   }
 
   const refused=refusedActions(actions);
   const allExamples=ownRoom?[...triedActions(actions).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
   // Lead with everyday requests; the full list stays one click away.
   const lead=ownRoom?suggestActions(actions,examples):[...experimental.filter(t=>/^pick up/i.test(t)).slice(0,1),...policyExamples.slice(0,1),...stepExamples.slice(0,1),...examples.slice(0,stepExamples.length?1:2)].filter(t=>allExamples.includes(t));
-  const example=(text:string)=><li key={text}><button type="button" aria-pressed={text===task} disabled={live} onClick={()=>editTask(text)}>{text}{(experimental.includes(text)||stepExamples.includes(text))&&' (experimental)'}</button></li>;
+  const example=(text:string)=><li key={text}><button type="button" aria-pressed={text===task} disabled={sceneControlsLocked} onClick={()=>{if(starter){setStarter(false);setCustom(false);setPreview(null);}editTask(text);}}>{text}{(experimental.includes(text)||stepExamples.includes(text))&&' (experimental)'}</button></li>;
   const unverifiedBackdrop=needsScan&&!backdrop?.registered_kitchen;
   const archived=run?.kind==='semantic-lift'&&unverifiedBackdrop;
   const heading=!run?'':run.status==='passed'?(archived?'Archived lift · camera backdrop unverified':'Verified')
@@ -308,7 +314,14 @@ export default function Discovery(){
               {plan?.steps.length?<><h3>The plan</h3><StepsList steps={plan.steps} plan/></>:plan?.message&&<Notice tone="warn" role="status">{plan.message}</Notice>}
               <p id="discovery-task-help" className="hint">{plan?.steps.length?'Nothing has moved yet. The robot first looks for every object, and refuses if it is not sure. ':'Say one step at a time, joined with “then”. '}Several steps are experimental: the camera often does not recognise an object, and then nothing moves.</p>
             </div>}
-            {!live&&lead.length>0&&<ul className="chips" aria-label="Suggested tasks">{lead.map(example)}</ul>}
+            {!live&&starters.length>0&&<fieldset disabled={sceneControlsLocked}>
+              <legend>Start with a standard object</legend>
+              <ul className="chips" aria-label="Suggested tasks">{starters.map(item=><li key={item.task}>
+                <button type="button" aria-pressed={starter&&task===item.task} onClick={()=>loadStarter(item)}>{item.task}</button>
+              </li>)}</ul>
+              <p className="hint">Each example sets up three objects. Preview the counter before the robot moves.</p>
+            </fieldset>}
+            {!live&&!starters.length&&lead.length>0&&<ul className="chips" aria-label="Suggested tasks">{lead.map(example)}</ul>}
             {languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
             {!languageTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
