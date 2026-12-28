@@ -1,3 +1,22 @@
+## Try a standard object
+
+These G1 tasks run locally in simulation. They do not require an API key. From the repository root with Python 3.12, uv, curl and Node 24 installed, run
+
+```sh
+uv venv --python 3.12 .venv-training
+uv pip install --python .venv-training/bin/python -r requirements-vision.txt sentencepiece==0.2.1 scipy==1.18.1
+npm ci
+npm run fetch-sample
+.venv-training/bin/python -m pipeline.room_mesh
+.venv-training/bin/python -m pipeline.training.prepare
+.venv-training/bin/python pipeline/training/prepare_vision.py
+.venv-training/bin/python -m pipeline.training.server
+```
+
+In a second terminal, run `npm run dev -- --port 5197 --strictPort` and open [Discover skills](http://127.0.0.1:5197/?view=discover&room=kitchen). Under **Start with a standard object**, choose a cup, sponge, water bottle, bottle or tape roll. Select **Preview robot’s view**, check the objects, then select **Discover**.
+
+Each example uses the vision policy on the tabletop at seed 0. The cup, sponge and water bottle share one arrangement. The other arrangement contains the cup, bottle and tape roll. Keeping the bottles separate makes the request unambiguous. The camera must still recognize the object and the simulator must verify the lift from the initial position and three new starts. Other objects remain available for experiments.
+
 ### Local GLBs for mixed kitchen props
 
 Put trusted self-contained rigid GLB files in the service install's
@@ -8,7 +27,7 @@ the API. A file named `PaperCup.glb` is listed as **paper cup** with ID
 nouns/adjectives, letters, spaces, underscores or hyphens. Colliding normalized
 names and symlinks are not listed.
 
-In Discover Skills → Kitchen → **Choose mixed props**, add rows, choose the
+In Discover skills → Kitchen → **Choose the objects myself**, add rows, choose the
 local prop, and preview before discovery. Scenes accept up to 24 distinct IDs
 and are checked against available reachable counter space, object clearance,
 and the renderer's 160,000-triangle scene budget. Preview checks those limits but does not
@@ -86,7 +105,7 @@ seed pairs for each of standalone and combined lifting. Use `--baseline-only` fo
 
 ## Language-selected tabletop lifts (experimental)
 
-In Kitchen, try `Pick up the avocado` or `Pick up the water bottle`. The scene seed chooses the same scene
+In Kitchen, try `Pick up the cup` or `Pick up the water bottle`. The scene seed chooses the same scene
 regardless of the description. Foreground depth components above the observed
 counter supply padded RGB crops for local SigLIP2. The model combines four
 prompt templates and contrast against generic descriptions. It also scores
@@ -170,9 +189,9 @@ arrangement with a toy car, lemon and tape roll. An HTTP semantic job can
 also specify `"layout":"pantry"`; omitting the field keeps the default
 tabletop scene.
 
-In Kitchen, enable **Choose mixed props** to choose three distinct catalogue
+In Kitchen, enable **Choose the objects myself** to choose three distinct catalogue
 props and a scene seed before writing a language lift request. **Preview
-first-person camera** shows the stationary 640×480 head-camera RGB and
+robot’s view** shows the stationary 640×480 head-camera RGB and
 colorized depth with a millimeter scale; changing
 the props, seed or layout requires a new preview. The prompt never changes the
 scene. Semantic skill lookup uses the normalized description, not the scene seed,
@@ -329,10 +348,11 @@ The qualified examples below are not a whitelist. Unknown or unconsumed clauses 
 
 ## CPU and service limits
 
-The simulator steps sequentially with one MuJoCo worker and no parallel candidate evaluations. The default budget is 192 trials; the hard maximum is 384, at most 12 segments × 100 steps at 5 ms per candidate plus 60 settling steps. Search stops at 200,000 simulation steps or a 16-second active search deadline, plus at most one bounded replay of the best attempt. Held-out replay uses at most 48 warm and 72 fresh search trials per start, plus the nominal and up to five retargeted trials and a bounded re-record. The service checks three held-outs and limits worker execution to approximately 28 active seconds, excluding user pauses. No discovery worker (including a paused one) overlaps ordinary training or live play in the same service process.
+The simulator steps sequentially with one MuJoCo worker and no parallel candidate evaluations. Learning a push from the camera takes at most 96 tries, the offline state search at most 192 (hard maximum 384). One try has at most 12 segments × 100 steps at 5 ms plus 60 settling steps. The number of tries decides, not the clock, so a busy computer gives the same result as a quiet one. A search also stops at 200,000 simulation steps, and after 90 active seconds as a safety stop: that is reported as `ran_out_of_time`, not as a failed push. At most one bounded replay of the best attempt follows. A held-out start uses at most 48 tries from the camera (offline: 48 warm and 72 fresh, plus the nominal and up to five retargeted trials) and a bounded re-record. The service checks three held-outs and ends a push after 240 active seconds, excluding user pauses. No discovery worker (including a paused one) overlaps ordinary training or live play in the same service process.
 
 - POST `/api/training/discovery` with `{room, task}` starts a local job; error 400 on invalid or unschedulable requests. GET `/api/training/discovery/{id}` reloads progress, result and recorded frames. POST `/api/training/discovery/{id}/cancel` accepts local cancellation. GET `/api/training/discovery/examples?room=kitchen` lists examples plus the scene descriptor used by the renderer.
 - POST `/api/training/discovery/{id}/pause` and `/resume` preserve the current optimizer, simulator and trial count. GET adds `paused`, `progress.source` (`search` or `reuse` once known), `progress.segments` (count once there is a candidate), and `revalidation.as_is` / `revalidation.replanned` (successful starts only).
+- `room` may also name a room you measured yourself, `room-…`. Then `room_digest` is required and an old version is refused with 409. See [measured rooms](MEASURED_ROOMS.md).
 - The UI is `/?view=discover&room=kitchen`, with `&run=<id>` for persistent runs. Recorded replays contain validated nominal data on pass; recoverable failures may include a best attempt for scrubbing. Reload is local to the same machine and output directory.
 
 ## First integration snapshot and Mac setup

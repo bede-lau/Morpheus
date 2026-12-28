@@ -1,11 +1,12 @@
 """Discover and track objects from calibrated depth and RGB crops."""
+from base64 import b64encode
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import re
 
 import numpy as np
 
-from . import semantic_competition, semantic_owl, semantic_relief
+from . import semantic_competition, semantic_owl, semantic_ranking, semantic_relief
 from .semantic_request import descriptive_base, parts
 from .vision_perception import Estimate, MAX_COAST
 
@@ -32,6 +33,8 @@ OWL_DISAGREEMENT_RATIO = 2.
 MEMORY_SIMILARITY = .80
 MEMORY_MARGIN = .025
 MEMORY_LANGUAGE_RATIO = np.exp(5.)
+SURE = .99               # calibrated confidence that also lets a thin or shallow surface be tracked
+SELECTOR = "calibrated"     # "cascade" is the earlier two-model selector, kept for paired comparisons
 
 
 class SelectionError(RuntimeError):
@@ -49,8 +52,19 @@ class Candidate:
     grasp_cloud: tuple | None = None
     shallow: bool = False
     thin_surface: bool = False
+    large: bool = False         # a place to put something, or a second copy, but not something to lift
     relief: np.ndarray | None = None
     surface_rgb: np.ndarray | None = None
+
+
+# Pixels, width and height of one object in the 160x120 frame. Beyond the first, a thing may be found but not lifted.
+SEEN_AT_MOST = (450,50,55)
+LARGE_AT_MOST = (900,75,75)
+RESTS = .045                # metres above the counter that the lowest part of a large thing may start; the hand is higher
+
+
+def _within(ys, xs, scale, limit):
+    return len(ys)<=limit[0]*scale**2 and np.ptp(xs)<=limit[1]*scale and np.ptp(ys)<=limit[2]*scale
 
 
 def point_image(depth, camera):
@@ -87,13 +101,19 @@ def components(mask, points):
             yield np.asarray(pixels).T
 
 
-def proposal_components(parts, points, scale, eye):
+def proposal_components(parts, points, scale, eye, *, calibrated=False):
     parts = tuple(parts)
     sizes = [len(y) for y,_ in parts]
     boxes = [(int(x.min()),int(y.min()),int(x.max()),int(y.max())) for y,x in parts]
     eligible = [i for i,(l,t,r,d) in enumerate(boxes)
                 if sizes[i]<=450*scale**2 and r-l<=50*scale and d-t<=55*scale]
     roots = list(range(len(parts)))
+    # The nearer side of a curved object can lie between two samples. It is
+    # not a third surface hiding a gap between them.
+    if calibrated:
+        labels = np.full(points.shape[:2],-1,dtype=np.int32)
+        for i,(ys,xs) in enumerate(parts):
+            labels[ys,xs] = i
 
     def root(i):
         while roots[i]!=i:
@@ -133,7 +153,11 @@ def proposal_components(parts, points, scale, eye):
             # Require an observed foreground occluder, not an empty gap.
             delta = np.linalg.norm(center-eye,axis=1)
             expected = np.minimum(np.linalg.norm(first-eye,axis=1),np.linalg.norm(last-eye,axis=1))
-            if np.any((np.linalg.norm(first-last,axis=1)<.046) & (delta>.10) & (delta+.018<expected)):
+            interrupted = (delta>.10) & (delta+.018<expected)
+            if calibrated:
+                blocker = np.array([root(i) for i in roots]+[-1])[labels[mid[:,0],mid[:,1]]]
+                interrupted &= (blocker!=a) & (blocker!=b)
+            if np.any((np.linalg.norm(first-last,axis=1)<.046) & interrupted):
                 boxes[a],sizes[a],roots[b] = union,sizes[a]+sizes[b],a
     buckets = {}
     for i,part in enumerate(parts):
@@ -179,11 +203,13 @@ def depth_estimate(xyz, support, eye):
     return Estimate(LABEL,tuple(center),tuple(extent),len(xyz),1.,"tracked")
 
 
-def _depth_proposals(valid, points, support, above, scale, eye, plane):
+def _depth_proposals(valid, points, support, above, scale, eye, plane, *, calibrated):
     regular = np.zeros_like(valid)
-    for ys,xs in proposal_components(components(above,points),points,scale,eye):
-        if len(ys)>450*scale**2 or np.ptp(xs)>50*scale or np.ptp(ys)>55*scale:
-            continue
+    for ys,xs in proposal_components(components(above,points),points,scale,eye,calibrated=calibrated):
+        if not _within(ys,xs,scale,SEEN_AT_MOST):
+            if (scale==1 or not _within(ys,xs,scale,LARGE_AT_MOST)
+                    or np.quantile(points[ys,xs,2],.04)-support>RESTS):
+                continue
         regular[ys,xs] = True
         yield ys,xs,support,False
     if scale!=1:
@@ -232,6 +258,11 @@ def _thin_surface_components(valid, points, support, plane, claimed):
             yield ys,xs
 
 
+def calibrated_candidates(rgb, depth, camera):
+    """Opt in for calibrated recognition. Legacy cascade and standalone geometry keep the original fragments."""
+    return discover_candidates(rgb,depth,dict(camera,calibrated_proposals=True))
+
+
 def discover_candidates(rgb, depth, camera):
     points = point_image(depth,camera)
     support_data = _depth_support(depth,points,camera)
@@ -244,7 +275,9 @@ def discover_candidates(rgb, depth, camera):
     candidates = []
     thin_enabled = scale==1 and camera.get("thin_surface_association",False)
     claimed = np.zeros_like(valid) if thin_enabled else None
-    for ys,xs,proposal_support,shallow in _depth_proposals(valid,points,support,above,scale,eye,plane):
+    proposals = _depth_proposals(valid,points,support,above,scale,eye,plane,
+                                 calibrated=camera.get("calibrated_proposals",False))
+    for ys,xs,proposal_support,shallow in proposals:
         if claimed is not None:
             claimed[ys,xs] = True
         xyz = points[ys,xs]
@@ -272,7 +305,8 @@ def discover_candidates(rgb, depth, camera):
             cx = round(camera["cx"]+camera["fx"]*px/pz)
             cy = round(camera["cy"]+camera["fy"]*py/pz)
             context = (crop(cx,cy,2*round(.70*side)),crop(cx,cy,2*round(.90*side)))
-        candidate = Candidate(estimate,square,context,foreground,(xyz,proposal_support),shallow)
+        candidate = Candidate(estimate,square,context,foreground,(xyz,proposal_support),shallow,
+                              large=not _within(ys,xs,scale,SEEN_AT_MOST))
         if scale>1:
             relief,count,fraction = semantic_relief.shade(candidate,depth,camera)
             if count>=MIN_PIXELS and fraction>=semantic_relief.MIN_VALID_FRACTION:
@@ -585,7 +619,7 @@ def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, re
     if scores is None:
         raw = _batches(score,crops,MAX_CROPS*4,query)
         if raw.shape!=(len(crops),) or not np.isfinite(raw).all() or np.any((raw<0)|(raw>1)):
-            raise SelectionError("Semantic model returned invalid scores.")
+            raise SelectionError("Semantic model returned invalid scores.",status="ambiguous",query=query,candidates=len(candidates))
         def pool(row,candidate):
             if candidate.foreground is None:
                 return float(np.median(row))
@@ -598,7 +632,7 @@ def _choose_rgb(candidates, query, score, cache, *, confirm=None, embed=None, re
             cache.pop(next(iter(cache)))
         cache[key] = scores
     if len(scores)!=len(candidates) or not np.isfinite(scores).all():
-        raise SelectionError("Semantic model returned invalid scores.")
+        raise SelectionError("Semantic model returned invalid scores.",status="ambiguous",query=query,candidates=len(candidates))
     ranked = sorted(range(len(scores)),key=lambda i:-scores[i])
     best = ranked[0]
     runner_up = scores[ranked[1]] if len(ranked)>1 else 0.
@@ -1081,6 +1115,8 @@ def select_visible(candidates, query, score, cache, *, confirm, embed=None, refe
 def _supports_shallow_lock(selection):
     if not selection or selection.get("status")!="selected":
         return False
+    if selection.get("method")=="calibrated":
+        return SURE<=selection.get("confidence",float("nan"))<=1.
     top,runner = (selection.get(key,float("nan")) for key in ("confidence","runner_up"))
     confirmer = selection.get("confirmer") or {}
     owl,margin = (confirmer.get(key,float("nan")) for key in ("confidence","margin"))
@@ -1294,11 +1330,21 @@ def _refutes_skill(candidate, depth, camera, query, contradiction, model, confir
     return verdict("multiview_dominance")
 
 
+def _question(candidates, rgb, camera, closest):
+    """What to show a person who is asked to point at the object: the picture, every object in it, and the best guess."""
+    from .vision_verifier import _png
+    found = semantic_ranking.outlines(candidates,camera)
+    places = [c.estimate.pos_base for c in semantic_ranking._visible(candidates)]
+    guess = int(np.argmin([np.linalg.norm(np.subtract(place,closest)) for place in places]))
+    return dict(picture="data:image/png;base64,"+b64encode(_png(rgb)).decode("ascii"),width=camera["width"],
+                height=camera["height"],objects=found,guess=guess)
+
+
 class SemanticTracker:
     labels = (LABEL,)
 
     def __init__(self, camera, query, score, cache, confirm, embed, reference, supports_clause=None,
-                 primary_evidence=None, skill_references=None, verified_reference=False):
+                 primary_evidence=None, skill_references=None, verified_reference=False, examples=None, point=None, album=None):
         self.camera,self.query,self.score,self.cache = camera,query,score,cache
         self.confirm = confirm
         self.embed,self.reference = embed,reference
@@ -1308,6 +1354,9 @@ class SemanticTracker:
         self.competition = model if isinstance(model,semantic_competition.semantic_model.Siglip) else None
         self.skill_references = skill_references
         self.verified_reference = verified_reference
+        self.examples,self.point = examples,point      # pictures of the object a person has shown; where they point now
+        self.first_look = None
+        self.album = album              # pictures of the model of a room's object (room_pictures)
         self.selected_views = ()
         self.grasp_cloud = None
         self.projected_surface = None
@@ -1319,29 +1368,58 @@ class SemanticTracker:
         self.selection = None
         self.error = None
 
+    @property
+    def _calibrated(self):
+        return self.competition is not None and SELECTOR=="calibrated"
+
+    def _discover(self,rgb,depth,camera):
+        discover = calibrated_candidates if self._calibrated else discover_candidates
+        return discover(rgb,depth,camera)
+
     def recognize(self,rgb,depth,time,camera):
         if self.selection is not None or self.error is not None:
             return
-        candidates = discover_candidates(rgb,depth,camera)
+        self._choose(self._discover(rgb,depth,camera),rgb,depth,camera)
+
+    @property
+    def looking_again(self):
+        """True after a refusal that a closer picture could still change."""
+        return self.first_look is not None
+
+    def look_closer(self, rgb, depth, camera):
+        """Decide again, with a finer picture from the same place added to the first one."""
+        first,self.first_look,self.error = self.first_look,None,None
+        self._choose(*first,closer=(rgb,depth,camera))
+
+    def _choose(self, candidates, rgb, depth, camera, closer=None):
         try:
-            estimate,selection = select_visible(candidates,self.query,self.score,self.cache,
-                                                       confirm=self.confirm,embed=self.embed,reference=self.reference,
-                                                       supports_clause=self.supports_clause,
-                                                       primary_evidence=self.primary_evidence,
-                                                       competition=self.competition,depth_context=(depth,camera),
-                                                       verified_reference=self.verified_reference)
-            selected = next(c for c in candidates if c.estimate is estimate)
+            calibrated = self._calibrated
+            if calibrated:
+                selected,selection = self._select_calibrated(candidates,rgb,depth,camera,closer)
+                estimate = selected.estimate
+            else:
+                candidates = tuple(c for c in candidates if not c.large)
+                estimate,selection = select_visible(candidates,self.query,self.score,self.cache,
+                                                           confirm=self.confirm,embed=self.embed,reference=self.reference,
+                                                           supports_clause=self.supports_clause,
+                                                           primary_evidence=self.primary_evidence,
+                                                           competition=self.competition,depth_context=(depth,camera),
+                                                           verified_reference=self.verified_reference)
+                selected = next(c for c in candidates if c.estimate is estimate)
             if any(c is not selected and np.linalg.norm(
                     np.subtract(c.estimate.pos_base[:2],estimate.pos_base[:2]))<.035 for c in candidates):
                 raise SelectionError("Camera depth proposals are too close to isolate the requested object.",
                                      status="ambiguous",query=self.query,candidates=len(candidates))
             if self.supports_clause is not None:
                 bare = descriptive_base(self.query)
+                if bare is None and calibrated:
+                    plain = self.query.split(" with ",1)[0].split(" for ",1)[0]
+                    bare = None if plain==self.query else plain
                 if bare is not None and not self.supports_clause((selected.crop,*selected.context),self.query,bare):
                     raise SelectionError("The current camera views do not support the requested description.",
                                          **dict(selection,status="unsupported_description"))
             trusted = {}
-            direct = selection.get("memory") if self.reference is not None else None
+            direct = selection.get("memory") if self.reference is not None and not calibrated else None
             direct_check = None
             if self.verified_reference and selection.get("branch") in (
                     "memory-wide","memory-no-strong-owl-disagreement",
@@ -1366,7 +1444,7 @@ class SemanticTracker:
                                          **dict(selection,status="ambiguous"))
                 trusted.clear()
                 selection["cross_skill_refuted"] = contradiction
-            if self.competition is not None:
+            if self.competition is not None and not calibrated:
                 if trusted:
                     relief = dict(ran=False,reason="verified_memory",valid_fraction=None)
                 else:
@@ -1399,6 +1477,38 @@ class SemanticTracker:
             self.estimates[LABEL] = estimate
         except SelectionError as exc:
             self.error = exc
+            if exc.evidence.pop("look_again",False):
+                self.first_look = candidates,rgb,depth,camera
+
+    def _select_calibrated(self, candidates, rgb, depth, camera, closer=None):
+        if self.point is not None:
+            return self._select_pointed(candidates,rgb,depth,camera)
+        selected,evidence = semantic_ranking.select(candidates,self.query,rgb,depth,camera,self.competition,closer=closer,
+                                                    reference=self.reference,examples=self.examples,album=self.album)
+        if evidence["status"]=="unsure":
+            evidence["question"] = _question(candidates,rgb,camera,evidence["closest"])
+        if selected is None:
+            raise SelectionError(semantic_ranking.explain(self.query,evidence["status"],evidence),**evidence)
+        if selected.large:
+            raise SelectionError(f'The "{self.query}" is too large or too near for the robot to pick up.',
+                                 **dict(evidence,status="too_large"))
+        memory = evidence.get("memory")
+        if memory and memory["similarity"]-memory["margin"]>=MEMORY_SIMILARITY and memory["margin"]<=-MEMORY_MARGIN:
+            raise SelectionError("The saved skill's picture matches a different object in view.",
+                                 **dict(evidence,status="ambiguous"))
+        return selected,evidence
+
+    def _select_pointed(self, candidates, rgb, depth, camera):
+        """A person's answer to the question. It names the object, so the name is not judged again."""
+        evidence = dict(query=self.query,method="pointed",candidates=len(candidates),point=[float(v) for v in self.point])
+        selected = semantic_ranking.pointed(candidates,self.point,camera)
+        if selected is None:
+            raise SelectionError("There is no separate object at that point.",**dict(evidence,status="absent"))
+        if selected.large:
+            raise SelectionError("That object is too large or too near for the robot to pick up.",
+                                 **dict(evidence,status="too_large"))
+        example = semantic_ranking.example(selected,rgb,depth,camera,self.competition)
+        return selected,dict(evidence,status="selected",example=example)
 
     def update(self, rgb, depth, time):
         prior = self.estimates[LABEL]
@@ -1410,7 +1520,7 @@ class SemanticTracker:
             candidates = ()
         else:
             camera = dict(self.camera,thin_surface_association=True) if surface_association else self.camera
-            candidates = discover_candidates(rgb,depth,camera)
+            candidates = self._discover(rgb,depth,camera)
         estimate = None
         if prior.pos_base is not None and not self.surface_locked:
             nearby = sorted((np.linalg.norm(np.subtract(c.estimate.pos_base,prior.pos_base)),i)

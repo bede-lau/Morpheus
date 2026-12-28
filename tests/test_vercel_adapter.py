@@ -2,12 +2,16 @@ import copy
 import hashlib
 import io
 import json
+import os
 import unittest
 from unittest.mock import patch
 from wsgiref.util import setup_testing_defaults
 
-from api.morpheus import app
+import pipeline.room_mesh  # noqa: F401 - reads its paths before the hosted app changes them for a server
 from pipeline.visitor_blob import SnapshotConflict
+
+with patch.dict(os.environ):        # the hosted app sets paths of a server, which other tests must not get
+    from api.morpheus import app
 
 
 class MemoryBlob:

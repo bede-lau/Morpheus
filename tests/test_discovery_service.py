@@ -83,6 +83,13 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
     async def launch(self,task=EXAMPLES["kitchen"][0],*,room="kitchen"):
         return await self.client.post(PREFIX,json={"room":room,"task":task})
 
+    async def test_every_kitchen_example_names_only_things_in_the_scene_that_the_page_opens(self):
+        shown = await (await self.client.get(PREFIX+"/examples?room=kitchen")).json()
+        there = {item["category"] for item in semantic_scene.scene(0)}
+        for text in (*shown["language_examples"],*shown["policy_examples"],*shown["step_examples"]):
+            named = {kind for kind in semantic_scene.catalogue() if kind in text.lower().replace("water bottle","" if kind=="bottle" else "water bottle")}
+            self.assertTrue(named and named<=there and named<={"cup","sponge","water bottle"},(text,there))
+
     async def test_custom_prop_validation_and_stationary_preview(self):
         props = ["lantern","fish","truck"]
         body = dict(room="kitchen",task="Pick up the fish",props=props,seed=41)
@@ -381,6 +388,25 @@ class DiscoveryRoutesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(job["frames"][0]["door"]["angle"],0.)
             self.assertIsNotNone(kitchen_manipulation.load_skill(
                 self.storage/("camera-"+kitchen_manipulation.LIBRARY_NAME),task,observation="camera"))
+
+    def test_manipulation_budget_includes_three_rechecks_and_stays_bounded(self):
+        clock = SimpleNamespace(now=0.)
+        clock.monotonic = lambda: clock.now
+        observed = []
+
+        def timed(run, result, *, check, **kwargs):
+            for seconds in (30., 42., 119., 120.):
+                clock.now = seconds
+                observed.append(check())
+            result.update(status="passed", error=None)
+
+        run = dict(kind="manipulation", room="kitchen", progress={}, perception={"blind": False})
+        with patch("pipeline.training.discovery_service.time", clock), \
+             patch.object(self.jobs, "_manipulation", timed), patch.object(self.jobs, "_archive"):
+            self.jobs._execute(run)
+        self.assertEqual(observed, [True, True, True, False])
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("time limit", run["error"])
 
     async def test_combined_manipulation_returns_evidence_from_the_same_rollout(self):
         response = await self.launch(kitchen_manipulation.TASKS[2])

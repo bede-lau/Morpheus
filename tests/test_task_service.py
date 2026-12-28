@@ -1,0 +1,165 @@
+"""Several steps in Discover: the plan before motion, each step's state, the stop, unseen starts and saving."""
+import asyncio
+from types import SimpleNamespace
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+from pipeline.training import task_sequence, task_service
+from pipeline.training.discovery_service import DiscoveryJobs, register_discovery
+from test_task_sequence import Room
+
+PATH = "/api/training/discovery"
+TASK = "put the cup on the book, then move the sponge to the left"
+
+
+class World(Room):
+    """The stand-in room with what the Discover run reads from the simulated one."""
+    made = []
+    spoil = None            # called with each new world
+
+    def __init__(self, items, *, station, check=None, memory=None, progress=None, record=False):
+        super().__init__()
+        self.items,self.memory,self.learned,self.recorded = items,memory or {},{"cup":{"grasp":1}},record
+        self.frames = [dict(time=0.),dict(time=1.)]
+        self.grader = SimpleNamespace(finished=lambda plan,data:[self.true(s) for s in plan.steps])
+        self.data = None
+        self.progress = progress
+        World.made.append(self)
+        if World.spoil:
+            World.spoil(self,len(World.made))
+
+    def act(self, step, seen):
+        self.progress(step,"lift")
+        return super().act(step,seen)
+
+    def backdrop(self):
+        return dict(status="registered_scan",registered_kitchen=True)
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    World.made,World.spoil = [],None
+    real = task_service.execute
+    monkeypatch.setattr(task_service,"execute",lambda *a,**k:real(*a,**k,world=World))
+
+
+def talk(tmp_path, story):
+    async def main():
+        @web.middleware
+        async def errors(request, handler):
+            try:
+                return await handler(request)
+            except ValueError as exc:
+                return web.json_response(dict(error=str(exc)),status=400)
+        jobs = DiscoveryJobs(tmp_path)
+        app = web.Application(middlewares=[errors])
+        register_discovery(app,"/api/training",jobs,asyncio.Lock(),lambda:jobs.active)
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            return await story(client,jobs)
+        finally:
+            await jobs.shutdown()
+            await client.close()
+    return asyncio.run(main())
+
+
+def run(tmp_path, task=TASK, **more):
+    async def story(client, jobs):
+        response = await client.post(PATH,json=dict(room="kitchen",task=task,controller="steps",**more))
+        body = await response.json()
+        if response.status!=202:
+            return response.status,body
+        await jobs.task
+        return 202,await (await client.get(PATH+"/"+body["id"])).json()
+    return talk(tmp_path,story)
+
+
+def test_the_plan_is_shown_without_looking_or_moving(tmp_path):
+    async def story(client, jobs):
+        return [await (await client.post(PATH+"/steps",json=dict(task=t))).json() for t in (TASK,"put it on the book","dance")]
+    plan,question,unknown = talk(tmp_path,story)
+    assert [s["text"] for s in plan["steps"]]==["Put the cup on the book","Move the sponge to the left"]
+    assert {s["state"] for s in plan["steps"]}=={"pending"} and plan["message"] is None
+    assert not question["steps"] and question["question"] and question["message"]
+    assert not unknown["steps"] and unknown["message"]
+    assert not World.made
+
+
+def test_every_step_done_here_and_from_three_starts_is_saved_and_used_again(tmp_path):
+    _,first = run(tmp_path)
+    assert first["status"]=="passed",first["error"]
+    assert [s["state"] for s in first["steps"]]==["verified","verified"] and first["stop"] is None
+    assert first["revalidation"]["passed"]==first["revalidation"]["total"]==3
+    assert first["source"]=="vision_policy" and len(first["frames"])==2
+    assert [w.recorded for w in World.made]==[True,False,False,False]
+    assert all(w.memory for w in World.made[1:]) and not World.made[0].memory
+    World.made.clear()
+    _,again = run(tmp_path)
+    assert again["status"]=="passed" and again["source"]=="saved_policy" and World.made[0].memory
+
+
+def test_the_run_says_which_step_stopped_and_why(tmp_path):
+    def spoil(world, n):
+        world.faults = {1:"distractor_contact"}
+    World.spoil = spoil
+    _,done = run(tmp_path)
+    assert done["status"]=="failed"
+    assert [s["state"] for s in done["steps"]][0]=="verified" and done["steps"][1]["state"]!="verified"
+    assert done["stop"]["step"]==2 and done["failure_code"]=="distractor_contact" and done["error"]
+    assert len(World.made)==1 and not (tmp_path/task_service.LIBRARY_NAME).exists()
+
+
+def test_a_refusal_before_motion_has_no_commands_and_no_replay(tmp_path):
+    def spoil(world, n):
+        world.unready = {"sponge":"ambiguous"}
+    World.spoil = spoil
+    _,done = run(tmp_path)
+    assert done["status"]=="failed" and done["commanded_control_steps"]==0 and done["frames"]==[]
+    assert [s["state"] for s in done["steps"]]==["pending","pending"]
+
+
+def test_one_failed_start_saves_nothing(tmp_path):
+    def spoil(world, n):
+        if n==3:
+            world.unready = {"cup":"absent"}
+    World.spoil = spoil
+    _,done = run(tmp_path)
+    assert done["status"]=="failed" and done["failure_code"]=="held_starts_failed"
+    assert (done["revalidation"]["passed"],done["revalidation"]["total"],len(done["revalidation"]["cases"]))==(2,3,3)
+    assert not (tmp_path/task_service.LIBRARY_NAME).exists()
+
+
+def test_a_program_that_says_done_is_checked_against_the_simulator(tmp_path):
+    def spoil(world, n):
+        world.grader = SimpleNamespace(finished=lambda plan,data:[True,False])
+    World.spoil = spoil
+    _,done = run(tmp_path)
+    assert done["status"]=="failed" and len(World.made)==1 and not (tmp_path/task_service.LIBRARY_NAME).exists()
+
+
+@pytest.mark.parametrize("more,words",[(dict(task="put it on the book"),""),(dict(station="garage"),"station"),
+                                       (dict(variation={}),"kitchen counter")])
+def test_a_request_it_cannot_follow_starts_nothing(tmp_path, more, words):
+    status,body = run(tmp_path,**more)
+    assert status==400 and words in body["error"] and not World.made
+
+
+def test_a_measured_room_that_is_not_there_starts_nothing(tmp_path):
+    async def story(client, jobs):
+        response = await client.post(PATH,json=dict(room="room-"+"a"*12,task=TASK,controller="steps",room_digest="b"*64))
+        return response.status,await response.json()
+    status,body = talk(tmp_path,story)
+    assert status==400 and body["error"] and not World.made
+
+
+def test_a_changed_room_version_ends_a_saved_task(tmp_path):
+    world = World([],station="kitchen",progress=lambda *a:None)
+    world.id = dict(id="room-1",revision="a"*64)
+    task_sequence.start(TASK,world,tmp_path/"t.json")
+    world.id = dict(id="room-1",revision="b"*64)
+    with pytest.raises(task_sequence.CheckpointError) as caught:
+        task_sequence.resume(tmp_path/"t.json",world)
+    assert "room changed" in str(caught.value)

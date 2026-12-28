@@ -40,7 +40,7 @@ export function createStage(host:HTMLDivElement) {
   rim.position.set(-3,-3,3);
   const floor = new T.Mesh(new T.PlaneGeometry(12,12),new T.ShadowMaterial({opacity:.16}));
   floor.receiveShadow = true;
-  const grid = new T.GridHelper(8,80,0x829890,0xa5b5ae);
+  const grid = new T.GridHelper(8,80,0x8f9095,0xb5b6b4);
   grid.rotation.x = Math.PI/2;
   grid.material.transparent = true;
   grid.material.opacity = .28;

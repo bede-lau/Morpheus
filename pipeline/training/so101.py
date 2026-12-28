@@ -35,7 +35,7 @@ def rotate(xy, pan):
     return PIVOT + np.array([[c,s],[-s,c]]) @ (np.array(xy)-PIVOT)
 
 
-def compile_model(configure=None):
+def model_tree(configure=None):
     path = ASSETS / "so101" / "so101.xml"
     if not path.exists():
         raise ValueError("Run python -m pipeline.training.prepare --so101 to install the arm.")
@@ -56,15 +56,22 @@ def compile_model(configure=None):
                       quat=f"{math.cos(a/2)} 0 0 {math.sin(a/2)}")
     if configure is not None:
         configure(world)
+    return root
+
+
+def compile_model(configure=None):
+    root = model_tree(configure)
     model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
     assert model.nq == 13 and model.nu == 6 and model.opt.timestep == .005
     return model
 
 
 class Table:
-    def __init__(self, stream=None, *, configure=None):
+    def __init__(self, stream=None, *, configure=None, model=None):
         self.stream = stream
-        self.m = compile_model(configure)
+        if model is not None and configure is not None:
+            raise ValueError("Cannot reconfigure a compiled model.")
+        self.m = compile_model(configure) if model is None else model
         self.d = mj.MjData(self.m)
         self.cube = self.m.geom("cube").id
         self.rest_z = float(self.m.geom_size[self.cube,2])

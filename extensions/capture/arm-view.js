@@ -149,14 +149,29 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
     displayJob,
     ignoredJob
   const running = () => state?.status === 'training'
+  const remote = () => !['cpu', 'cuda'].includes($('arm-device').value)
   function controls() {
-    $('arm-start').disabled = !allowed || running() || waiting || !$('pickup').value
-    for (const id of ['pickup', 'bowl', 'grams', 'arm-instruction'])
+    const device = $('arm-device')
+    $('arm-gpu-label').hidden = device.value !== 'modal'
+    $('arm-sensor-note').hidden = $('arm-sensor').value !== 'camera'
+    $('arm-consent').hidden = !remote() || running() || waiting
+    if (remote()) {
+      const provider = device.selectedOptions[0].label
+      const gpu = device.value === 'modal' ? ' · ' + $('arm-gpu').value : ''
+      $('arm-disclosure').textContent =
+        'Send desk dimensions, object and obstacle geometry, mass, arm placement and any imported weights to ' +
+        provider + gpu + ' for this run. Charges may apply. The raw scan stays local.'
+    }
+    $('arm-start').disabled = !allowed || running() || waiting || !$('pickup').value ||
+      (remote() && !$('arm-share').checked)
+    for (const id of ['pickup', 'bowl', 'grams', 'arm-instruction', 'arm-device', 'arm-gpu',
+      'arm-sensor', 'arm-initial', 'arm-reset-model', 'arm-share'])
       $(id).disabled = running() || waiting
     $('arm-stop').hidden = !running()
     $('arm-before').disabled = !state?.before || state.status !== 'complete'
     $('arm-after').disabled = !state?.episode || state.status !== 'complete'
     $('arm-policy').hidden = state?.status !== 'complete'
+    $('arm-json').hidden = state?.status !== 'complete' || !state?.setup
     $('arm-start').textContent = running()
       ? 'Training…'
       : state?.status === 'complete'
@@ -181,6 +196,9 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
     state = null
     ignoredJob = null
     waiting = false
+    $('arm-device').value = 'cpu'
+    $('arm-share').checked = false
+    $('arm-initial').value = ''
     $('arm-live').hidden = true
     $('geometry').inert = false
   }
@@ -211,6 +229,15 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
     const p = data.history.at(-1)
     const done = data.status === 'complete'
     $('arm-live').hidden = false
+    const device = data.setup?.device ?? 'cpu'
+    const compute = {cpu: 'Local CPU', cuda: 'Local CUDA', modal: 'Modal'}[device] ?? device
+    const sensor = data.setup?.sensor === 'camera' ? 'Simulated RGB-D' : 'Simulator state'
+    const issue = data.episode?.camera?.failure
+    $('arm-run-info').textContent = [
+      compute, data.hardware ?? data.setup?.gpu, sensor, data.imported ? 'Imported policy' : '',
+      issue, done && data.tests.some(t => t.camera?.failure)
+        ? data.tests.filter(t => t.camera?.failure).length + ' camera stops' : '',
+    ].filter(Boolean).join(' · ')
     $('arm-step').textContent = done
       ? 'Checkpoint ' + data.selected
       : data.status + ' · ' + (p?.update ?? 0) + '/40'
@@ -235,6 +262,7 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
       data.history.map((v) => [v.update * 7, 67 - (64 * v.placed) / v.trials].join(',')).join(' '),
     )
     $('arm-policy').href = '/api/' + key + '/so101.pt'
+    $('arm-json').href = '/api/' + key + '/so101.json'
     controls()
   }
   async function receive(data) {
@@ -243,6 +271,7 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
     if (
       previous?.job === data.job &&
       previous.status === data.status &&
+      previous.hardware === data.hardware &&
       previous.history.length === data.history.length
     )
       return
@@ -295,7 +324,9 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
     if (token === epoch) timer = setTimeout(() => poll(token), running() ? 450 : 2500)
   }
   function revise() {
-    if (!key || running() || waiting || !state) return
+    if (!key || running() || waiting) return
+    $('arm-share').checked = false
+    if (!state) return controls()
     ignoredJob = state.job
     state = null
     dispose()
@@ -307,6 +338,13 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
   $('bowl').onchange = revise
   $('grams').oninput = revise
   $('arm-instruction').oninput = revise
+  for (const id of ['arm-device', 'arm-sensor', 'arm-gpu', 'arm-initial'])
+    $(id).onchange = revise
+  $('arm-share').onchange = controls
+  $('arm-reset-model').onclick = () => {
+    $('arm-initial').value = ''
+    revise()
+  }
   function pick(id) {
     if (!key || running()) return
     const el = $('pickup')
@@ -343,16 +381,45 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
       $('item').dispatchEvent(new Event('change'))
     }
     layers(true)
+    const token = epoch
+    try {
+      const modes = await api('/compute')
+      if (token !== epoch) return
+      $('arm-device').replaceChildren(
+        new Option('Local CPU', 'cpu'),
+        ...(modes.cuda ? [new Option('Local CUDA', 'cuda')] : []),
+        ...(modes.modal ? [new Option('Modal · ' + modes.image + ' image', 'modal')] : []),
+        ...modes.workers.map(name => new Option(name, 'worker:' + name)),
+      )
+      $('arm-gpu').replaceChildren(...modes.gpus.map(name => new Option(name, name)))
+    } catch (err) {
+      if (token !== epoch) return
+      $('arm-device').replaceChildren(new Option('Local CPU', 'cpu'))
+      warn(err)
+    }
     controls()
     await poll(epoch)
   }
   $('arm-start').onclick = async () => {
     if (!allowed || running() || waiting) return
     const token = epoch
+    const setup = { device: $('arm-device').value, sensor: $('arm-sensor').value }
+    if (setup.device === 'modal') setup.gpu = $('arm-gpu').value
+    if (remote()) {
+      if (!$('arm-share').checked) return
+      setup.consent = true
+    }
+    $('arm-share').checked = false
     waiting = true
     controls()
     try {
+      const file = $('arm-initial').files[0]
+      if (file && file.size > 256 * 1024) throw Error('Use an SO-101 JSON policy under 256 KiB.')
+      const initial = file ? JSON.parse(await file.text()) : undefined
+      if (file && !initial) throw Error('Choose a valid SO-101 policy JSON file.')
+      if (token !== epoch) return
       const data = await api('/arm', {
+        setup, initial,
         id: key,
         revision: scene.revision,
         target: $('pickup').value,
@@ -373,7 +440,7 @@ export function armPanel({ api, say, warn, syncMenus, layers }) {
   }
   $('arm-stop').onclick = () => api('/stop-arm', { id: key, job: state.job }).catch(warn)
   $('arm-before').onclick = () => {
-    say('Untrained policy · same desk')
+    say('Initial policy · same desk')
     replay(state.before)
   }
   $('arm-after').onclick = () => {

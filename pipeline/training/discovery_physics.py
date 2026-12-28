@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 import mujoco as mj
 import numpy as np
 
+from .. import room_physics
 from .discovery_goals import inside, touches, violations, workspace
 
 DT = .005
@@ -80,12 +81,16 @@ def build(room):
     ET.SubElement(default, "geom", friction=f"{room.friction} .006 .002", condim="6", solref=".012 1")
     world, actuator = ET.SubElement(root, "worldbody"), ET.SubElement(root, "actuator")
     ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
-    _box(world, "support", room.surface, room.support, room.height)
+    custom = getattr(room, "add_to", None)      # a calibrated scan brings its own shapes
+    if custom:
+        custom(root, world)
+    else:
+        _box(world, "support", room.surface, room.support, room.height)
     if room.support:
         _box(world, "registered_counter", room.surface, 0., room.support)
-    for index, (rect, height) in enumerate(room.obstacles):
+    for index, (rect, height) in enumerate(() if custom else room.obstacles):
         _box(world, f"obstacle_{index}", rect, room.height, room.height+height)
-    for obj in room.objects:
+    for obj in () if custom else room.objects:
         pos = (*obj.xy, room.height+obj.half_height)
         body = ET.SubElement(world, "body", name=obj.name, pos=_vec(pos))
         ET.SubElement(body, "freejoint", name=f"{obj.name}_free")
@@ -107,8 +112,10 @@ def build(room):
     _drive(pusher, actuator, "tool_z", (-.66, .12), 1600, 40, 38)
     ET.SubElement(pusher, "geom", name="tool_tip", type="sphere", size=str(_PUSH_RADIUS), mass=".28",
                   rgba=".24 .28 .34 1", friction=".32 .004 .0001")
+    if custom:
+        room_physics.share_grip(root)
     model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
-    if model.neq or model.nmocap or model.nmesh:
+    if model.neq or model.nmocap or model.nmesh and not custom:
         raise ValueError("discovery scene must not contain equality constraints, mocap or dynamics meshes")
     return model
 
@@ -132,18 +139,23 @@ class Bench:
         self.actuators = np.array([model.actuator(n).id for n in (*_CONTROLS, *_LEG_NAMES)])
         self.joint_addrs = np.array([model.joint(n).qposadr[0] for n in (*_CONTROLS, *_LEG_NAMES)])
         self.tip = model.geom("tool_tip").id
-        self.support = model.geom("support").id
+        supports,fixtures = getattr(room,"geoms",(("support",),tuple(f"obstacle_{i}" for i in range(len(room.obstacles)))))
+        self.supports = {model.geom(name).id for name in supports}
         self.base_id = model.body("discovery_base").id
         self.pelvis = model.body("pelvis").id
         self.links = tuple((model.body(i).name, i) for i in range(model.nbody)
                            if i == self.pelvis or model.body(i).name.endswith("_link"))
+        self.whole = list(range(model.ngeom))       # a thing with a handle has several shapes: each counts as its first
+        for _, body, geom, _, _ in self.objects:
+            for part in range(model.body_geomadr[body], model.body_geomadr[body]+model.body_geomnum[body]):
+                self.whole[part] = geom
         self.active_geoms = {geom for obj, _, geom, _, _ in self.objects if obj.name in active}
-        self.obstacles = {model.geom(f"obstacle_{i}").id for i in range(len(room.obstacles))}
+        self.obstacles = {model.geom(name).id for name in fixtures}
         self.ws = np.array(workspace(room)).reshape(2, 2)
         x0, y0, x1, y1 = room.surface
         self.base_min = np.array([x1+.36, y0+.11])
         self.base_max = np.array([x1+.48, y1-.11])
-        self.home = np.array([x1+.09, (y0+y1)/2, room.height+.035])
+        self.home = np.array([x1+.09, (y0+y1)/2, room.height+getattr(room,"start",.035)])
 
     def _reset(self, start_seed):
         data = mj.MjData(self.model)
@@ -182,6 +194,9 @@ class Bench:
                                  type=obj.shape, size=[obj.radius, obj.radius, obj.half_height] if obj.shape=="box"
                                  else [obj.radius, obj.half_height, 0.], rgba=list(obj.rgba))
                    for obj, _, _, q, _ in self.objects]
+        for shown,(obj,*_) in zip(objects,self.objects):
+            if getattr(obj,"dimensions",None):      # measured objects may differ in all three sizes
+                shown.update(size=[v/2 for v in obj.dimensions],dimensions=list(obj.dimensions),id=obj.ident,asset=obj.asset)
         primary = next(obj for obj in objects if obj["name"] in self.active)
         return dict(time=round(step*DT, 3), phase=phase, progress=progress, objects=objects,
                     bowl=primary["pos"], quat=primary["quat"], geoms=geoms)
@@ -251,11 +266,12 @@ class Bench:
                     break
                 touching, support = set(), set()
                 for a, b in data.contact.geom:
+                    a, b = self.whole[a], self.whole[b]
                     if a == self.tip or b == self.tip:
                         other = b if a == self.tip else a
                         touching.add(other)
-                    if a == self.support or b == self.support:
-                        support.add(b if a == self.support else a)
+                    if a in self.supports or b in self.supports:
+                        support.add(b if a in self.supports else a)
                 contacts += bool(touching & self.active_geoms)
                 if phase == "control" and step % FRAME_STEPS == 0:
                     tip = data.geom_xpos[self.tip]

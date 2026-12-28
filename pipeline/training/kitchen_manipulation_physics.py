@@ -1,10 +1,12 @@
 """Physical kitchen manipulation model and per-step evidence."""
 
+from dataclasses import dataclass
 import math
 from xml.etree import ElementTree as ET
 
 import numpy as np
 
+from .. import room_physics
 from .discovery_physics import DT, _LEG_NAMES, _STANCE, _box, _drive, _mount_g1, _vec, mj, poll
 from .semantic_evaluator import LiftTelemetry
 
@@ -13,9 +15,32 @@ X_FRONT = 1.16
 Y_LOW, Y_HIGH = .68, 1.04
 SHELF = .81
 COUNTER = .67
+ROLLING = .001                  # metres; also the least rolling friction in a measured room, whatever lower value it lists
 BASE = (1.78, .86)
 ROOT_Z = 1.06
 HOME = (1.43, .86, .99)
+
+
+@dataclass(frozen=True)
+class Station:
+    """A place to work: its surface, and where the head camera sits on the pelvis."""
+    name: str
+    counter: float = COUNTER
+    friction: float = .9
+    rgba: str | None = None
+    camera: tuple | None = None     # forward (m), up (m), downward pitch (degrees)
+    kitchen: bool = True
+
+
+STATIONS = {"kitchen":Station("kitchen"),
+            "workshop":Station("workshop",counter=.715,friction=.6,rgba=".45 .47 .50 1",
+                               camera=(.07,.50,47.),kitchen=False)}
+
+
+def station(variation):
+    """A built-in station by name, or a measured room, which brings its own shapes (``room_manipulation.Place``)."""
+    place = variation.get("station","kitchen")
+    return STATIONS[place] if isinstance(place,str) else place
 GRIP = .053
 WRIST = "semantic_wrist_yaw"
 HEIGHT = .08
@@ -43,44 +68,12 @@ def _geom(parent, name, kind, pos, size, **kwargs):
     return ET.SubElement(parent, "geom", name=name, type=kind, pos=_vec(pos), size=_vec(size), **kwargs)
 
 
-def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=30, friction_scale=1.,
-          wrist_yaw=False):
-    root = ET.Element("mujoco", model="G1 kitchen cupboard")
-    ET.SubElement(root, "compiler", angle="radian")
-    ET.SubElement(root, "option", timestep=str(timestep), integrator="implicitfast",
-                  iterations=str(iterations), gravity="0 0 -9.81")
-    default = ET.SubElement(root, "default")
-    ET.SubElement(default, "geom", condim="4", friction=_vec((.9*friction_scale,.008,.001)),
-                  solref=".008 1")
-    world, actuators = ET.SubElement(root, "worldbody"), ET.SubElement(root, "actuator")
-    ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
-    _box(world, "manip_counter", (.72,.53,1.42,1.13), COUNTER-.035, COUNTER)
-    if cupboard:
-        hinge = variation["hinge"]
-        side = 1 if hinge["side"]=="left" else -1
-        pivot_y = Y_LOW if side==1 else Y_HIGH
-        width = Y_HIGH-Y_LOW
-        for name,rect,low,high in (
-            ("shelf",(.85,Y_LOW,X_FRONT,Y_HIGH),COUNTER,SHELF),
-            ("cupboard_back",(.83,Y_LOW,.85,Y_HIGH),SHELF,1.24),
-            ("cupboard_low",(.85,Y_LOW-.02,X_FRONT,Y_LOW),SHELF,1.24),
-            ("cupboard_high",(.85,Y_HIGH,X_FRONT,Y_HIGH+.02),SHELF,1.24),
-            ("cupboard_top",(.85,Y_LOW,X_FRONT,Y_HIGH),1.22,1.24),
-        ):
-            _box(world,name,rect,low,high,rgba=".58 .37 .20 1")
-        door = ET.SubElement(world,"body",name="cupboard_door",pos=_vec((X_FRONT+.012,pivot_y,SHELF+.01)))
-        ET.SubElement(door,"joint",name="cupboard_hinge",type="hinge",axis=_vec((0,0,-side)),
-                      range="0 2.02", damping=str(hinge["damping"]), frictionloss=str(hinge["friction"]))
-        _geom(door,"door_panel","box",(0,side*width/2,.195),(.012,width/2,.195),mass=".65",
-              rgba=".69 .45 .25 1")
-        _geom(door,"handle_stem","box",(.034,side*(width-.055),hinge["handle_height"]-SHELF-.01),
-              (.024,.012,.012),mass=".016",rgba=".26 .24 .22 1")
-        _geom(door,"cupboard_handle","sphere",(.073,side*(width-.055),hinge["handle_height"]-SHELF-.01),
-              (.025,),mass=".028",friction=_vec((1.5*friction_scale,.01,.001)),rgba=".30 .32 .34 1")
+def add_props(root, world, variation, surface, friction_scale=1.):
+    """Put the scene's free objects on a surface. Every robot's bench uses the same ones."""
     mesh_assets = None
     for i,prop in enumerate(variation.get("semantic_objects",())):
         scale = prop["scale"]
-        body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],COUNTER+.0003)),
+        body = ET.SubElement(world,"body",name=f"prop_{i}",pos=_vec((*prop["xy"],surface+.0003)),
                              euler=_vec((0,0,prop["yaw"])))
         ET.SubElement(body,"freejoint",name=f"prop_free_{i}")
         if "local_mesh" in prop:
@@ -103,6 +96,60 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
                   mass=str(prop["mass"]*part.get("mass_share",1/len(prop["parts"]))),
                   rgba=_vec((*color[:3],0.) if "asset" in prop or part.get("invisible") else color),
                   friction=_vec((prop["friction"]*friction_scale,.01,.001)))
+
+
+def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=30, friction_scale=1.,
+          wrist_yaw=False):
+    root = ET.Element("mujoco", model="G1 kitchen cupboard")
+    ET.SubElement(root, "compiler", angle="radian")
+    # With the default pyramidal cone and impratio 1, a held object creeps out of a grip that is strong enough.
+    # The SO-101 bench uses the same two settings.
+    ET.SubElement(root, "option", timestep=str(timestep), integrator="implicitfast",
+                  iterations=str(iterations), gravity="0 0 -9.81", cone="elliptic", impratio="10")
+    default = ET.SubElement(root, "default")
+    # condim 6 turns on the rolling friction (third value, metres). Without it a knocked round object never slows down.
+    ET.SubElement(default, "geom", condim="6", friction=_vec((.9*friction_scale,.008,.001)),
+                  solref=".008 1")
+    world, actuators = ET.SubElement(root, "worldbody"), ET.SubElement(root, "actuator")
+    ET.SubElement(world, "geom", name="floor", type="plane", size="6 6 .1")
+    place = station(variation)
+    measured = hasattr(place,"add_to")
+    if cupboard and not measured and place.name!="kitchen":
+        raise ValueError("The cupboard is only modelled in the kitchen.")
+    if measured:
+        place.add_to(root,world)
+        place.add_items(root,world,variation.get("semantic_objects",()))
+        if cupboard:
+            place.add_door(world,variation["hinge"],friction_scale)
+    else:
+        look = {} if place.rgba is None else dict(rgba=place.rgba)
+        if place.friction!=.9:
+            look["friction"] = _vec((place.friction*friction_scale,.008,.001))
+        _box(world, "manip_counter", (.72,.53,1.42,1.13), place.counter-.035, place.counter, **look)
+    if cupboard and not measured:
+        hinge = variation["hinge"]
+        side = 1 if hinge["side"]=="left" else -1
+        pivot_y = Y_LOW if side==1 else Y_HIGH
+        width = Y_HIGH-Y_LOW
+        for name,rect,low,high in (
+            ("shelf",(.85,Y_LOW,X_FRONT,Y_HIGH),COUNTER,SHELF),
+            ("cupboard_back",(.83,Y_LOW,.85,Y_HIGH),SHELF,1.24),
+            ("cupboard_low",(.85,Y_LOW-.02,X_FRONT,Y_LOW),SHELF,1.24),
+            ("cupboard_high",(.85,Y_HIGH,X_FRONT,Y_HIGH+.02),SHELF,1.24),
+            ("cupboard_top",(.85,Y_LOW,X_FRONT,Y_HIGH),1.22,1.24),
+        ):
+            _box(world,name,rect,low,high,rgba=".58 .37 .20 1")
+        door = ET.SubElement(world,"body",name="cupboard_door",pos=_vec((X_FRONT+.012,pivot_y,SHELF+.01)))
+        ET.SubElement(door,"joint",name="cupboard_hinge",type="hinge",axis=_vec((0,0,-side)),
+                      range="0 2.02", damping=str(hinge["damping"]), frictionloss=str(hinge["friction"]))
+        _geom(door,"door_panel","box",(0,side*width/2,.195),(.012,width/2,.195),mass=".65",
+              rgba=".69 .45 .25 1")
+        _geom(door,"handle_stem","box",(.034,side*(width-.055),hinge["handle_height"]-SHELF-.01),
+              (.024,.012,.012),mass=".016",rgba=".26 .24 .22 1")
+        _geom(door,"cupboard_handle","sphere",(.073,side*(width-.055),hinge["handle_height"]-SHELF-.01),
+              (.025,),mass=".028",friction=_vec((1.5*friction_scale,.01,.001)),rgba=".30 .32 .34 1")
+    if not measured:            # a measured room brings its own objects
+        add_props(root,world,variation,place.counter,friction_scale)
     if with_object and "semantic_objects" not in variation:
         obj = variation["object"]
         shape, size = obj["shape"], obj["size"]
@@ -129,11 +176,33 @@ def build(variation, *, cupboard, with_object, inside, timestep=DT, iterations=3
         _drive(finger,actuators,f"jaw_{side}",(0.,GRIP),900,10,24,axis=_vec((0,-sign,0)))
         _geom(finger,f"{side}_pad","box",(-.011,0,0),(.043,.010,.014),
               mass=".045",friction=_vec((1.6*friction_scale,.014,.001)),rgba=_vec(_FINGER_RGBA))
+    if measured:
+        room_physics.least_rolling(root,ROLLING)
+        room_physics.share_grip(root)
     model = mj.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
-    if model.neq or model.nmocap or model.nmesh != sum(
+    if model.neq or model.nmocap or not measured and model.nmesh != sum(
             "local_mesh" in prop for prop in variation.get("semantic_objects",())):
         raise ValueError("Expected actuator-only dynamics and validated local collision hulls")
     return model
+
+
+def prop_visuals(bodies, variation):
+    """Textured meshes for the camera: (body, triangles, colours)."""
+    visuals = []
+    for body,prop in zip(bodies,variation.get("semantic_objects",())):
+        if "triangles" in prop:         # a measured object brings its own look, in metres
+            if prop["triangles"] is not None:
+                visuals.append((body,prop["triangles"],prop["colours"]))
+            continue
+        if "asset" not in prop:
+            continue
+        if "local_mesh" in prop:
+            triangles,colors = prop["local_mesh"].triangles,prop["local_mesh"].colors
+        else:
+            from .semantic_assets import visual
+            triangles,colors,_,_ = visual(prop["asset"])
+        visuals.append((body,triangles*prop["scale"]*prop["asset_scale"],colors))
+    return tuple(visuals)
 
 
 class ManipulationBench:
@@ -145,30 +214,30 @@ class ManipulationBench:
         self.model = m = build(variation,cupboard=self.open_goal is not None,with_object=self.lift,
                                inside=self.inside,wrist_yaw=wrist_yaw,**physics)
         self.dt = float(m.opt.timestep)
+        # In a measured room: the least rolling friction of any contact a measured object can make, as simulated.
+        self.materials = dict(rolling_friction_m=float(m.pair_friction[:,3].min())) if m.npair else {}
         self.frame_steps = round(.05/self.dt)
         self.door = m.body("cupboard_door").id if self.open_goal is not None else None
         self.handle = m.geom("cupboard_handle").id if self.door is not None else None
         self.hinge = int(m.joint("cupboard_hinge").qposadr[0]) if self.door is not None else None
         self.props = tuple(m.body(f"prop_{i}").id for i in range(len(variation.get("semantic_objects",()))))
         self.parts = {i:tuple(np.flatnonzero(m.geom_bodyid==i)) for i in self.props}
-        self.visuals = ()
-        if self.props:
-            from .semantic_assets import visual
-            visuals = []
-            for body,prop in zip(self.props,variation["semantic_objects"]):
-                if "asset" not in prop:
-                    continue
-                if "local_mesh" in prop:
-                    triangles,colors = prop["local_mesh"].triangles,prop["local_mesh"].colors
-                else:
-                    triangles,colors,_,_ = visual(prop["asset"])
-                visuals.append((body,triangles*prop["scale"]*prop["asset_scale"],colors))
-            self.visuals = tuple(visuals)
+        self.visuals = prop_visuals(self.props,variation)
+        place = station(variation)
+        measured = hasattr(place,"add_to")
+        self.place = place if measured else None
+        self.visuals += getattr(place,"standing",())
+        self.supports = {m.geom(n).id for n in (place.geoms[0] if measured else ("manip_counter",))}
+        self.fixtures = {m.geom(n).id for n in place.geoms[1]} if measured else set()
+        self.stance = place.stance if measured else _STANCE
+        self.home = HOME if self.door is not None else getattr(place,"home",HOME)
         self.selected = None
         self.obj = m.geom("manip_object").id if self.lift and not self.props else None
         self.jaws = tuple(m.geom(f"{side}_pad").id for side in ("left","right"))
         self.hand = m.body("manip_hand").id
         self.palm = m.geom("palm").id
+        self.sides = {geom:i for i,geom in enumerate(self.jaws)}    # which finger each geom belongs to
+        self.body_geoms = frozenset((self.palm,))                   # the rest of the robot that can touch things
         self.links = tuple((m.body(i).name,i) for i in range(m.nbody)
                            if m.body(i).name=="pelvis" or m.body(i).name.endswith("_link"))
         self.geometry = [m.geom(n).id for n in ("manip_counter","shelf","cupboard_back","cupboard_low",
@@ -181,14 +250,28 @@ class ManipulationBench:
         self.ctrl = np.array([m.actuator(n).id for n in names])
 
     def signals(self, target):
-        return (*np.subtract(target[:3],(*BASE,ROOT_Z)),target[3],target[3],*_STANCE,*target[4:])
+        return (*np.subtract(target[:3],(*BASE,ROOT_Z)),target[3],target[3],*self.stance,*target[4:])
+
+    @staticmethod
+    def command(setpoint):
+        """A policy setpoint as the target that ``signals`` and ``drive`` take."""
+        from .policy_rig import command
+        return command(setpoint)
+
+    def drive(self, data, target):
+        """Write one actuator command."""
+        data.ctrl[self.ctrl] = self.signals(target)
+
+    def telemetry(self, data):
+        """The independent verifier's recorder for this robot."""
+        return LiftTelemetry(self,data)
 
     def control_steps(self, ticks):
         return max(1,round(ticks*DT/self.dt))
 
     def reset(self):
         d = mj.MjData(self.model)
-        target = np.array((*HOME,0.,*((0.,) if self.wrist is not None else ())))
+        target = np.array((*self.home,0.,*((0.,) if self.wrist is not None else ())))
         d.qpos[self.q] = self.signals(target)
         d.ctrl[self.ctrl] = self.signals(target)
         mj.mj_forward(self.model,d)
@@ -225,7 +308,10 @@ class ManipulationBench:
             objects = []
             for j,(body,prop) in enumerate(zip(self.props,self.variation["semantic_objects"])):
                 item = dict(name=f"prop_{j}",pos=d.xpos[body].tolist(),quat=d.xquat[body].tolist())
-                if "asset" in prop:
+                if "dimensions" in prop:
+                    item.update(type=prop["shape"],size=[v/2 for v in prop["dimensions"]],dimensions=list(prop["dimensions"]),
+                                rgba=list(prop["rgba"]),id=prop["ident"],asset=prop["asset"],label=prop["category"])
+                elif "asset" in prop:
                     item.update(asset=prop["asset"],asset_origin=prop["asset_origin"],
                                 asset_scale=prop["scale"]*prop["asset_scale"])
                     if "asset_revision" in prop:
@@ -236,7 +322,7 @@ class ManipulationBench:
                 objects.append(item)
             primary = objects[self.props.index(self.selected)] if self.selected is not None else objects[0]
         else:
-            shape = self.variation["object"]["shape"]
+            shape = self.variation["object"].get("shape")       # in front of a measured door there is nothing to lift
             objects = [dict(geom(self.obj,shape),name="unfamiliar",shape=shape,
                             size=self.variation["object"]["size"])] if self.obj is not None else []
             primary = objects[0] if objects else geom(self.handle,"sphere")
@@ -288,7 +374,7 @@ class ManipulationBench:
 
         def physical_evidence():
             forces = np.array(best_interval or [[0.,0.]])
-            evidence = dict(door_angle_max_deg=max_angle,door_angle_final_deg=math.degrees(last["angle"]),
+            evidence = dict(self.materials,door_angle_max_deg=max_angle,door_angle_final_deg=math.degrees(last["angle"]),
                             handle_contact_s=contact_ticks*self.dt,
                             lift_height_max=max_lift,lift_sustained_s=lift_best*self.dt,
                             lift_terminal_hold_s=lift_ticks*self.dt,bilateral_contact_s=bilateral_ticks*self.dt,

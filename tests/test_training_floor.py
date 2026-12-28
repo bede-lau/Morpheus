@@ -6,6 +6,7 @@ pytest.importorskip("hypothesis")
 from hypothesis import given, strategies as st
 from pipeline.training import vision_floor
 from pipeline.training.vision_floor import FloorImage, FloorWatch
+from pipeline.training.vision import camera_rays
 
 
 def render(watch, y, fov, exposure=1., obstacle=False):
@@ -45,8 +46,6 @@ def test_clearing_a_teaching_position_requires_floor_in_every_view(x,y,changed,r
 
 @given(st.floats(1.87,2.29),st.floats(.85,1.25),st.floats(.022,.026),st.booleans(),st.integers(0,2))
 def test_witness_floor_reference_vetoes_a_shallow_surface_under_shared_drift(x,y,bias,range_drift,missing):
-    from pipeline.training.vision import camera_rays
-
     watch=FloorWatch([0.,0.,0.])
     site=np.array([x,y])
     angle=np.deg2rad(38)

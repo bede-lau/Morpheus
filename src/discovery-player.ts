@@ -1,5 +1,9 @@
+import { isRoomId } from './rooms';
+import type { Step, StepStop } from './discovery-steps';
 export const rooms=['kitchen','workshop','studio'] as const;
-export type Room=typeof rooms[number];
+export type OwnRoom=`room-${string}`;
+export type Room=typeof rooms[number]|OwnRoom;
+export const isOwnRoom=(room:string):room is OwnRoom=>isRoomId(room);
 export type Rect=[number,number,number,number];
 export type Pose={pos:number[];quat:number[]};
 export type Prop=Pose&{name:string;type:string;shape?:string;size:number[];rgba:number[]};
@@ -11,12 +15,38 @@ export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop
 export function discoveryPose(p:Pose):[number,number,number,number]{
   return [p.quat[1],p.quat[2],p.quat[3],p.quat[0]];
 }
+/** What can be asked in a measured room. `reason` says why it cannot. */
+export type RoomAction={action:'lift'|'move'|'on'|'beside'|'open';target:string;text:string;ready:boolean;code:string|null;reason:string|null;reference?:string;side?:string;tried?:boolean};
+/** Requests like ones that have passed. The rest can still be typed. */
+export const triedActions=(actions:RoomAction[]=[])=>actions.filter(a=>a.ready&&a.tried!==false);
+/** One request of each kind that works, so the suggestions show everything the robot can do here. */
+export function suggestActions(actions:RoomAction[]=[],pushes:string[]=[]){
+  const kinds=(['lift','move','on','beside','open'] as const).flatMap(kind=>triedActions(actions).filter(a=>a.action===kind).slice(0,1).map(a=>a.text));
+  return [...kinds,...pushes.slice(0,1)];
+}
+/** Every reason once, with the kinds of request it stops. */
+export function refusedActions(actions:RoomAction[]=[]){
+  const found=new Map<string,string[]>();
+  for(const a of actions)if(!a.ready&&a.reason)found.set(a.reason,[...(found.get(a.reason)??[]),a.text]);
+  return [...found].map(([reason,texts])=>({reason,texts}));
+}
+/** An object from a measured room. Sizes are exact, per axis, in metres. */
+export type MeasuredObject={dimensions:[number,number,number];shape:'box'|'cylinder'|'ellipsoid';rgba:number[];asset?:string|null};
+export type MeasuredProp=Prop&{dimensions:[number,number,number];id:string;asset:string|null};
+export type OwnRoomScene=Omit<Scene,'name'|'objects'>&{name:OwnRoom;title:string;revision:number;digest:string;
+  statics:[string,number[],number[],[number,number,number],number[],string][];
+  objects:(MeasuredObject&{name:string;ident:string;xy:number[];half_height:number;quaternion:number[]})[];
+  fixed:(MeasuredObject&{ident:string;xy:number[];half_height:number;quaternion:number[]})[];
+  solids?:Record<string,number[][][]>;
+  scan:{matrix:number[];format:'spz'|'ply'|'splat';fileName:string;sites:{position:number[];size:number[];quaternion:number[]}[]}};
+export const ownScene=(scene?:unknown):OwnRoomScene|null=>{const s=scene as Partial<OwnRoomScene>|undefined;return s?.name&&isOwnRoom(s.name)&&s.scan?s as OwnRoomScene:null;};
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
   obstacles:[Rect,number][];regions:[string,Rect][];
   objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[]}[]};
-export type Goal={kind?:string;type?:'open'|'lift';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
-  xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number};
-export type Evidence={door_angle_max_deg?:number;door_angle_final_deg?:number;handle_contact_s?:number;lift_height_max?:number|null;
+export type Goal={kind?:string;type?:'open'|'lift'|'place';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
+  xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number;description?:string;direction?:string;min_distance?:number};
+export type Evidence={placed?:boolean;place_distance_m?:number;place_height_error_m?:number;released?:boolean;
+  door_angle_max_deg?:number;door_angle_final_deg?:number;handle_contact_s?:number;lift_height_max?:number|null;
   partial?:boolean;
   association_unverified?:boolean;
   selected_object?:string;selected_fixture_category?:string;identity_verified?:boolean;
@@ -25,14 +55,18 @@ export type Evidence={door_angle_max_deg?:number;door_angle_final_deg?:number;ha
   object?:{shape?:string;size?:number[];mass?:number}|null;
   hinge?:{side?:string;damping?:number;friction?:number;handle_height?:number}|null};
 export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refine';frames:DiscoveryFrame[];
-  paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift';evidence?:Evidence|null;
+  room_revision?:{id:string;name:string;revision:number;digest:string};
+  paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift'|'steps';steps?:Step[];stop?:StepStop|null;evidence?:Evidence|null;
+  controller?:'search'|'vision'|'steps';station?:string;reuse_skip_reason?:string;
+  attempts?:{outcome?:string}[];recoveries?:{kind:string}[];
   layout?:string;seed?:number;props?:string[];failure_code?:string|null;wrist_attempts?:{frames:DiscoveryFrame[]}[];
   /** Control steps the policy actually commanded. Absent in archives that never recorded it. */
   commanded_control_steps?:number;
-  source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search';
+  source?:'frozen_replay'|'visual_transfer'|'rediscovery'|'search'|'vision_policy'|'saved_policy';
   grasp_transfer?:{executed?:boolean;success?:boolean}|null;
-  recognition?:{query?:string;model?:string;status?:string;
+  recognition?:{matched_by?:'name'|'picture';query?:string;model?:string;status?:string;
     confidence?:number;margin?:number;candidates?:number;resolution?:number[];
+    method?:string;nearest_name?:string|null;copies?:number|null;
     confirmer?:{model:string;status:'selected'|'absent';confidence:number;runner_up:number;margin:number;view?:string};
     memory?:{similarity:number;runner_up:number;margin:number};
     cross_view_rival?:{prompt?:string}|null;
@@ -42,7 +76,7 @@ export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refin
   variation?:{hinge?:{side?:string}};
   /** First-person camera record of a run. Opaque here so older archives still type-check; read with cameraTrace. */
   camera?:unknown;perception?:unknown;observation?:unknown;camera_backdrop?:CameraBackdrop;
-  progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer';segments?:number|null};
+  progress:{trial:number;budget:number;stage:string;best:number|null;source?:'search'|'reuse'|'visual_transfer'|'policy';segments?:number|null;phase?:string};
   revalidation:{passed:number;total:number;as_is?:number;replanned?:number;
     cases?:{variation?:unknown;pose_seed?:number;success:boolean;mode:'frozen'|'replanned'|null;
       failure_code?:string|null;reason?:string|null}[]};error?:string};
@@ -66,7 +100,13 @@ export function graspSourceSummary(run:Run){
       return "The saved grasp didn't work. Searched for a new grasp";
     case 'search':
       return 'Searched for a new grasp';
+    case 'vision_policy':
+      return run.reuse_skip_reason?"The saved skill didn't work. Chose a new grasp from the camera":'Chose a grasp from the camera, without trial runs';
+    case 'saved_policy':
+      return run.status==='passed'||run.failure_code==='held_starts_failed'
+        ?'Reused the saved skill, without trial runs':'Tried the saved skill, without trial runs';
     default:
+      if(run.progress.source==='policy')return 'Choosing a grasp from the camera';
       return run.progress.source&&(run.progress.source==='reuse'?'From the skill library':run.status==='passed'?'Discovered fresh':'Fresh search');
   }
 }
@@ -95,6 +135,10 @@ export function stoppedExplanation(match:NonNullable<Run['recognition']>):string
   }
   if(memory?.refuted!==true&&typeof label==='string'&&label)
     return `The camera saw a closer match for ‘${label}’ than for${target||' the requested object'}.`;
+  if(match.method==='calibrated'&&match.status==='absent')
+    return `The camera could not find${target||' the requested object'}.${match.nearest_name?` The closest object looks more like ‘${match.nearest_name}’.`:''} Try its everyday name, or move it into clear view.`;
+  if(match.method==='calibrated'&&match.status==='ambiguous'&&match.copies)
+    return `More than one object in view could be${target||' the requested object'}. Leave one in view, or ask for a detail that only one of them has.`;
   if(match.status==='absent')return `The camera could not find${target||' the requested object'}.`;
   if(match.status==='ambiguous')return 'The camera could not identify a single target.';
   if(match.status==='unsupported_description')
@@ -132,8 +176,36 @@ export function recognitionSummary(run:Run){
   if(stopped){
     return {refused:true,text:[stoppedExplanation(match),...telemetry].join(' · ')};
   }
-  const heading=`Camera match ${match.status??'selected'}${match.query?': '+match.query:''}`;
+  const heading=`Camera match ${match.status??'selected'}${match.query?': '+match.query:''}${match.matched_by==='picture'?' (by the picture of its model, not by name alone)':''}`;
   return {refused:false,text:[heading,...telemetry].join(' · ')};
+}
+
+// Two repeatable arrangements keep “bottle” unambiguous. The camera still has to select the target.
+export function kitchenStarters(catalogue:readonly string[],maxProps:number){
+  if(maxProps<3)return [];
+  return ['cup','sponge','water bottle','bottle','tape roll'].map(target=>{
+    const props=target==='bottle'||target==='tape roll'
+      ?['cup','bottle','tape roll']:['cup','sponge','water bottle'];
+    return {task:'Pick up the '+target,props};
+  }).filter(item=>item.props.every(name=>catalogue.includes(name)));
+}
+
+export function fillCounter(props:readonly string[],task:string,catalogue:readonly string[],labels:Record<string,string>){
+  const text=task.toLowerCase();
+  const named=[...catalogue].sort((a,b)=>b.length-a.length)
+    .filter(name=>text.includes((labels[name]??name).toLowerCase()));
+  const order=[...named,'cup','sponge','water bottle','tape roll','bottle',...catalogue];
+  const chosen=new Set(props);
+  const otherBottle=(name:string)=>name==='bottle'?'water bottle':name==='water bottle'?'bottle':null;
+  return props.map(prop=>{
+    if(prop)return prop;
+    const next=order.find(name=>{
+      const rival=otherBottle(name);
+      return catalogue.includes(name)&&!chosen.has(name)&&(!rival||!chosen.has(rival));
+    });
+    if(next)chosen.add(next);
+    return next??'';
+  });
 }
 
 export function customScene(props:string[],seed:string,layout:string,maxProps=3){
@@ -152,7 +224,7 @@ export function replayFrames(run:Run|null,attempt:number){
 
 export function canReplay(run:Run|null,attempt:number){
   return !!run&&run.status!=='refine'&&replayFrames(run,attempt).length>1
-    &&(run.status==='passed'||run.kind==='semantic-lift'&&!!run.props?.length
+    &&(run.status==='passed'||run.kind==='steps'||run.kind==='semantic-lift'&&!!run.props?.length
       ||run.kind==='manipulation'&&run.failure_code==='blind'&&run.evidence?.partial===true);
 }
 
@@ -197,12 +269,52 @@ export function evidenceRows(e:Evidence,goals:Goal[]=[]):[string,string][]{
       rows.push(['Bilateral / unsupported',`${e.bilateral_contact_s.toFixed(2)} s / ${e.unsupported_s.toFixed(2)} s`]);
     const left=force('left'),right=force('right');
     if(left&&right)rows.push(['Finger forces (min / mean)',`Left ${left} · right ${right}`]);
+    if(measured(e.place_distance_m))
+      rows.push(['Placed',`${(e.place_distance_m*100).toFixed(1)} cm that way · ${e.released?'released':'still held'}`]);
     if(e.selected_object&&measured(e.distractor_max_motion_m))
       rows.push(['Maximum distractor motion',`${(e.distractor_max_motion_m*1000).toFixed(1)} mm`]);
     else if(!e.selected_object&&Array.isArray(object?.size)&&object.size.length&&object.size.every(measured))
       rows.push(['Object size parameters',`${object.size.map(m=>(m*100).toFixed(1)).join(' × ')} cm`]);
   }
   return rows;
+}
+
+const phases:Record<string,string>={raise:'Raising the hand',travel:'Moving to the object',wait:'Waiting for the object to settle',
+  descend:'Lowering onto the object',grasp:'Closing the hand',lift:'Lifting',hold:'Checking the hold',release:'Letting go to try again',
+  carry:'Carrying',place:'Setting down',retreat:'Moving clear'};
+/** What the vision policy is doing now, or how the finished episode went. Null for the search controller. */
+export function policySummary(run:Run){
+  if(run.controller!=='vision')return null;
+  if(run.status==='refine'){
+    if(run.progress.stage==='revalidate')return 'Checking the skill from unseen starts';
+    const phase=run.progress.phase&&phases[run.progress.phase];
+    return phase?`${phase}${run.progress.trial>1?` · attempt ${run.progress.trial}`:''}`:'Looking for the object';
+  }
+  const attempts=run.attempts?.length??0;
+  if(!attempts)return 'No grasp attempted';
+  const kinds=(run.recoveries??[]).map(r=>r.kind);
+  const count=(kind:string)=>kinds.filter(k=>k===kind).length;
+  const events=[[count('missed'),'missed'],[count('loose'),'loose'],[count('knocked'),'pushed aside'],[count('slipped'),'slipped'],[count('target_moved'),'target moved']] as const;
+  return [`${attempts} grasp ${attempts===1?'attempt':'attempts'}`,...events.filter(([n])=>n).map(([n,name])=>`${n} ${name}`)].join(' · ');
+}
+
+const directions='left|right|forward|back';
+/** Requests only the vision policy can run. */
+export function isPlacementTask(text:string){
+  return new RegExp(`^\\s*(?:(?:move|put|shift|carry)\\s+.+|(?:pick up|lift)\\s+.+\\s+and\\s+(?:put|place|set|move)\\s+it)\\s+(?:.*\\s)?(?:${directions})(?:\\s+side)?\\.?\\s*$`,'i').test(text);
+}
+
+/** What a run of several steps is doing now, in a few words. */
+export function stepsSummary(run:Run){
+  if(run.kind!=='steps'||!run.steps)return null;
+  const done=run.steps.filter(s=>s.state==='verified').length,total=run.steps.length;
+  if(run.status==='refine'){
+    if(run.progress.stage==='revalidate')return `Repeating all ${total} steps from unseen starts`;
+    if(run.progress.stage==='look')return 'Looking for the objects. Nothing moves until every step has been checked';
+    const phase=run.progress.phase&&phases[run.progress.phase];
+    return `Step ${run.progress.trial} of ${total}${phase?` · ${phase.toLowerCase()}`:''}`;
+  }
+  return `${done} of ${total} steps done here`;
 }
 
 export function isManipulationTask(text:string){
@@ -223,6 +335,8 @@ export function goalMarkers(goals:Goal[]=[]){
 
 export function taskHelp(scene:Pick<Scene,'name'|'surface'|'regions'|'obstacles'> & {objects:{name:string}[]}){
   const [west,south,east,north]=scene.surface;
+  if(isOwnRoom(scene.name))return {objects:scene.objects.map(({name})=>name).join(', '),bounds:`X ${west} to ${east} m; Y ${south} to ${north} m`,
+    patterns:['Pick up the A','Move the A to the left, to the right, forward or back','Open the A, for a door','Push the A d cm to the left or right','Push the A d cm forward or back','Push A to (x, y)']};
   const patterns=['Push A to (x, y)', 'Put A left or right of B by d m', 'Separate A and B by at least d m',
     'Line up A, B and C along x or y spaced d m'];
   const regions=scene.regions.map(([name])=>name==='zone'?'marked zone':name);
@@ -249,6 +363,14 @@ export function manipulationCamera(view:ManipulationCamera,hingeSide?:string):{e
   if(view==='close-up')return {eye:[1.68,.86,1.53],target:[1.25,.86,.91]};
   const side=hingeSide==='right'?-1:1;
   return {eye:[2.08,.86+side*1.68,1.90],target:[1.29,.86,.67]};
+}
+
+/** Where to look from to see a measured door open: beside the robot, on the side of the handle. */
+export function doorCamera(handle:number[],hinge:number[],robot:number[]):{eye:Point;target:Point}{
+  const dx=robot[0]-handle[0],dy=robot[1]-handle[1],far=Math.hypot(dx,dy)||1,out=[dx/far,dy/far],side=[-out[1],out[0]];
+  const way=(handle[0]-hinge[0])*side[0]+(handle[1]-hinge[1])*side[1]<0?-1:1;
+  const at=(ahead:number,aside:number,up:number):Point=>[handle[0]+out[0]*ahead+side[0]*way*aside,handle[1]+out[1]*ahead+side[1]*way*aside,handle[2]+up];
+  return {eye:at(1.15,1.75,.55),target:at(.25,0,-.12)};
 }
 
 export const initialDiscoveryPlayer={playback:initialPlayback,camera:'overview' as ManipulationCamera};
@@ -289,7 +411,7 @@ export function discoveryUrl(room:Room,run?:string){
 
 export function discoveryLocation(query:string){
   const q=new URLSearchParams(query), room=q.get('room'), run=q.get('run');
-  return {room:rooms.find(r=>r===room)??'kitchen',run:run&&/^[0-9a-f]{24}$/.test(run)?run:undefined};
+  return {room:room&&isOwnRoom(room)?room:rooms.find(r=>r===room)??'kitchen',run:run&&/^[0-9a-f]{24}$/.test(run)?run:undefined};
 }
 
 export function frameIndex(frames:DiscoveryFrame[],time:number){
@@ -351,6 +473,7 @@ export function cameraBackdropSummary(run?:BackdropRecord|null):string|undefined
     case 'corrupt_scan': label='Kitchen scan corrupt or unreadable';break;
     case 'synthetic_override': label='Sample-free camera test';break;
     case 'legacy_unrecorded': label='Legacy run — camera backdrop not recorded';break;
+    case 'room_scan': label='Your measured room scan';break;
     case 'non_kitchen': label='Non-kitchen scene';break;
     case 'not_captured': label='No head-camera capture';break;
     default: label='Registered kitchen backdrop unverified';

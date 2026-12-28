@@ -25,8 +25,7 @@ from .preflight import preflight
 from .physics import ROOT, PROPS, OBJECTS, World, DT
 from .plan import CAPABILITIES, EXAMPLES, MAX_REQUEST, verify_request
 from .trial import Trial, evaluate
-from . import so101, so101_ppo
-from .discovery_service import DiscoveryJobs, register_discovery, run_busy
+from . import compute, so101, so101_ppo
 
 RUNS = ROOT / ".morpheus/training"
 PREFIX = "/api/training"
@@ -88,7 +87,7 @@ def archived(ident):
     public = {k:saved.get(k) for k in ("id","robot","request","logs","results","frame","contract","calls","example","version","status",
                                       "skill")}
     if saved["robot"]=="so101":
-        public["arm"]=saved.get("arm")
+        public["arm"]=dict(saved.get("arm") or {}, policyAvailable=(folder / "policy.json").is_file())
     return dict(public, active=False, qualified=False, archived=True, room=saved.get("room","lab"),
                 environment=saved.get("environment"), physics=saved.get("physics"))
 
@@ -178,7 +177,9 @@ class Job:
     def check(self):
         if self.cancel.is_set():
             raise Cancelled()
-        if time.monotonic()-self.started > 300:
+        if time.monotonic()-self.started > getattr(self, "timeout", 300):
+            if getattr(self, "timeout", 300) > 300:
+                raise ValueError("This training worker reached its time limit.")
             raise ValueError("This run reached its five-minute time limit.")
 
     def snapshot(self):
@@ -205,7 +206,10 @@ class Job:
             self.log(str(exc))
             self.status = "refine"
         except Cancelled:
-            self.log("Cancelled. No further training or trials will run.")
+            if getattr(self, "setup", {}).get("device") in (None, "cpu", "cuda"):
+                self.log("Cancelled. No further training or trials will run.")
+            else:
+                self.log("Stopped locally. Check your provider to confirm remote training has stopped.")
             self.status = "cancelled"
         except Exception as exc:
             self.log(str(exc)[:240] if isinstance(exc, (ValueError, FileNotFoundError)) else
@@ -470,20 +474,30 @@ class Job:
 
 class ArmJob(Job):
     """Same worker, cancellation, reports and live-run controls as the other robots."""
-    def __init__(self, request):
+    def __init__(self, request, setup=None, initial=None):
+        self.setup = compute.options(setup)
+        if initial is not None:
+            compute.weights(initial, self.setup["sensor"])
+        self.initial_policy = initial
+        self.timeout = 300 if self.setup["device"] == "cpu" else compute.LIMIT + 150
         super().__init__("so101", request)
-        self.arm = dict(history=[], updates=so101_ppo.UPDATES, batch=so101_ppo.BATCH)
+        self.arm = dict(history=[], updates=so101_ppo.UPDATES, batch=so101_ppo.BATCH, setup=self.setup, imported=initial is not None)
 
     def snapshot(self):
         with self.lock:
-            return dict(super().snapshot(), arm=self.arm)
+            return dict(super().snapshot(), arm=dict(self.arm, policyAvailable=(self.folder / "policy.json").is_file()))
 
     def train(self):
         if not so101.accepts(self.request):
             raise IncompletePlan("This tabletop supports one cube and one bowl. Try “"+so101.EXAMPLE+"”")
         self.contract = dict(robot="so101",task="pick-place",object="cube",steps=so101.STAGES)
         self.status="training"
-        self.log("Training a fresh PPO policy on randomized cube and bowl positions.")
+        self.log(f"Starting {self.setup['device']} PPO with {self.setup['sensor']} observations.")
+        def notify(event):
+            with self.lock:
+                self.arm = dict(self.arm, **event)
+                if "hardware" in event:
+                    self.log(f"Connected to {event['hardware']}. Preparing parallel simulations.")
         def report(point,clip):
             with self.lock:
                 self.arm = dict(self.arm,history=[*self.arm["history"],point],preview=clip,
@@ -493,13 +507,16 @@ class ArmJob(Job):
                     self.status="testing"
                 if point["update"]%5==0:
                     self.save()
-        self.actor,best,_,rows=so101_ppo.train(report,self.check)
+        self.actor,best,_,rows=compute.train(report, self.check, self.setup,
+            initial=self.initial_policy, notify=notify)
         self.check()
         torch.save(dict(state=self.actor.state_dict(),update=best,seed=17,contract=self.contract),
                    self.folder/"so101-ppo.pt")
-        table=so101.Table()
+        table=compute.table_for(self.setup["sensor"])
         so101_ppo.rollout(table,self.actor,so101_ppo.PROBES.start,capture=True)
         count=sum(row["placed"] for row in rows)
+        (self.folder/"policy.json").write_text(json.dumps(
+            compute.policy(self.actor,self.setup["sensor"]),allow_nan=False))
         with self.lock:
             self.results=rows
             self.arm=dict(self.arm,best=best,preview=dict(**table.result(),frames=table.frames,update=best))
@@ -520,7 +537,7 @@ class ArmJob(Job):
         self.log("Running the selected policy on a new cube and bowl position.")
         self.status="running"
         self.heartbeat=time.monotonic()
-        table=so101.Table(stream)
+        table=compute.table_for(self.setup["sensor"], stream=stream)
         so101_ppo.rollout(table,self.actor,seed)
         self.status="passed" if table.success else "failed"
         self.live.append(table.result())
@@ -547,15 +564,19 @@ async def local_only(request, handler):
         return web.json_response({"error":str(exc)}, status=400)
 
 
-def app():
+def app(*, arm_only=False):
     service = web.Application(middlewares=[local_only], client_max_size=512*1024)
     creation = asyncio.Lock()
     previews = asyncio.Semaphore(2)
     jobs, tasks = {}, set()
-    discovery = DiscoveryJobs(ROOT / "output" / "skill-discovery")
+    discovery = None
+    if not arm_only:
+        from .discovery_service import DiscoveryJobs, register_discovery, run_busy
+        from .room_service import RoomStore, register_rooms
+        discovery = DiscoveryJobs(ROOT / "output" / "skill-discovery",RoomStore(Path(os.getenv("MORPHEUS_ROOMS",ROOT / "output" / "rooms"))))
 
     def busy():
-        return run_busy(jobs,discovery)
+        return run_busy(jobs,discovery) if discovery else any(job.active for job in jobs.values())
 
     def launch(job, operation):
         job.active = True
@@ -573,13 +594,14 @@ def app():
         task.add_done_callback(tasks.discard)
 
     async def shutdown(_):
-        if discovery.active:
+        if discovery and discovery.active:
             discovery.cancel.set()
         for job in jobs.values():
             if job.active:
                 job.cancel.set()
         await asyncio.gather(*list(tasks),return_exceptions=True)
-        await discovery.shutdown()
+        if discovery:
+            await discovery.shutdown()
 
     service.on_shutdown.append(shutdown)
 
@@ -596,12 +618,17 @@ def app():
         room = data.get("room","lab")
         if room not in ("lab","kitchen","custom") or (room!="custom" and "environment" in data):
             raise ValueError("Choose an imported room, the demo kitchen or the practice area.")
+        if arm_only and robot!="so101":
+            raise web.HTTPForbidden()
         if robot=="so101" and room!="lab":
             raise ValueError("Choose the SO-101 tabletop for this task.")
         async with creation:
             if busy():
                 raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
-            job = ArmJob(text) if robot=="so101" else await asyncio.to_thread(Job, robot, text, room, data.get("environment"))
+            if robot != "so101" and ("setup" in data or "initial" in data):
+                raise ValueError("This robot uses its own native training controller.")
+            job = (ArmJob(text, data.get("setup"), data.get("initial")) if robot=="so101"
+                   else await asyncio.to_thread(Job, robot, text, room, data.get("environment")))
             launch(job, job.train)
         return web.json_response(job.snapshot(), status=202)
 
@@ -663,9 +690,44 @@ def app():
             room = await asyncio.to_thread(Environment,data.get("robot"),data.get("environment"))
         return web.json_response(room.info())
 
-    register_discovery(service,PREFIX,discovery,creation,busy)
-    service.router.add_post(PREFIX+"/environment",preview_environment)
-    service.router.add_get(PREFIX+"/kitchen/{robot}",kitchen)
+    async def axis_train(req):
+        from . import embodiment
+        data = await req.json()
+        name = data.get("model") if isinstance(data, dict) else None
+        if not isinstance(name, str) or name not in embodiment.MODELS:
+            raise ValueError("Select a catalog model for the bench test.")
+        if creation.locked() or busy():
+            raise ValueError("Wait for the current run to finish.")
+        async with creation:
+            row = await asyncio.to_thread(lambda: next(embodiment.sweep(model=name)))
+        return web.json_response(dict(task=embodiment.TASK, catalogRevision=embodiment.CATALOG["revision"],
+                                      mujoco=mujoco.__version__, models=[row]))
+
+    if not arm_only:
+        service.router.add_post(PREFIX+"/axis", axis_train)
+
+    async def compute_info(req):
+        return web.json_response(await asyncio.to_thread(compute.choices),
+                                 headers={"Cache-Control": "no-store"})
+
+    async def download_policy(req):
+        ident = req.match_info["id"]
+        if not re.fullmatch("[a-f0-9]{24}", ident):
+            raise web.HTTPNotFound()
+        path = RUNS / ident / "policy.json"
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control":"no-store",
+            "Content-Disposition": 'attachment; filename="so101-' + ident + '.json"'})
+
+    service.router.add_get(PREFIX+"/compute",compute_info)
+    service.router.add_get(PREFIX+"/{id}/policy",download_policy)
+
+    if discovery:
+        register_rooms(service,PREFIX,discovery.rooms)
+        register_discovery(service,PREFIX,discovery,creation,busy)
+        service.router.add_post(PREFIX+"/environment",preview_environment)
+        service.router.add_get(PREFIX+"/kitchen/{robot}",kitchen)
     service.router.add_post(PREFIX, create)
     service.router.add_get(PREFIX+"/asset/{name}", asset)
     service.router.add_get(PREFIX+"/{id}", read)

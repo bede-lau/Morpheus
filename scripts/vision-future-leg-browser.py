@@ -123,6 +123,7 @@ def run(browser, robot, args):
         page.goto(args.url + "/?view=train&room=kitchen", wait_until="domcontentloaded")
         page.locator("#robot").select_option(robot)
         page.locator("#task").fill(TASK)
+        page.get_by_text("Use the robot’s camera instead", exact=True).click()
         page.get_by_role("button", name="Check camera-guided task").click()
         preview = page.get_by_role("region", name="Camera task preview").get_by_role("listitem")
         preview.last.wait_for()

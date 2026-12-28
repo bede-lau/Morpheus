@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run camera175 RGB-D fault qualification in the real semantic lift simulator."""
+"""Run integrated camera RGB-D fault qualification in the real semantic lift simulator."""
 
 import argparse
 from dataclasses import replace
@@ -21,13 +21,13 @@ from pipeline.training.semantic_request import UnsupportedRequest
 from pipeline.training.vision_hooks import shift
 
 
-CAMERA175 = {
+CAMERA_INPUTS = {
     "pipeline/training/discovery_backdrop.py": "a18b8c55354e3a9563931a3760ce8b3d1fa119ec8ef32b6e6296df74a1f47816",
-    "pipeline/training/kitchen_manipulation_physics.py": "a280937c0e3c3681d3457a08d9f7813eb7f97d8e8ac08bcae7de15aa9989af91",
-    "pipeline/training/semantic_lift.py": "1a027a8b4657e029e10bbd811ef73c0e461fbbe3f44520c5932efd11a0e04494",
+    "pipeline/training/kitchen_manipulation_physics.py": "4489d55d906385e652f9581362dcfafa70d971b153db56c986fc3945da8abd85",
+    "pipeline/training/semantic_lift.py": "14ae27f2c22c575a5cdfb5133c3b4caedf8d85eceb41c5b0b2f84169da6ebcbb",
     "pipeline/training/sensor_integrity.py": "45f46b8bc6203447e45ba5c789cb9edb164f671c96ccdc3ec2067d2ec9556c40",
-    "pipeline/training/vision_camera.py": "8e2c3c8dfd252354fa9c03416eee6abc2dd2a6338a664d3046470b7dbd9ca222",
-    "pipeline/training/vision_verifier.py": "43ed113bcacd6742488922ef13842f7c0b8613311b0e8de16d8f2dc2b1c9a3e6",
+    "pipeline/training/vision_camera.py": "1eac6fd58d3f4a65a255781d8342ab4badbd952b9ddab10ec695bd339bf67a37",
+    "pipeline/training/vision_verifier.py": "402370e3aa8c1e247f856472cc6abf31743d8c59d0785418edd2ea6555185543",
 }
 MODES = ("clean","shift-right","shift-left","mid-shift","blackout","mid-blackout","gray")
 
@@ -159,9 +159,9 @@ def main(argv=None):
     if not 0<=args.seed<2**32 or not 0<=args.held_starts<=100:
         parser.error("Expected an unsigned 32-bit seed and 0–100 held starts.")
     try:
-        for name,digest in CAMERA175.items():
+        for name,digest in CAMERA_INPUTS.items():
             if sha256((ROOT/name).read_bytes()).hexdigest()!=digest:
-                parser.error(f"Expected exact camera175 contents for {name}.")
+                parser.error(f"Expected exact integrated camera contents for {name}.")
         props = semantic_scene.validate_categories(args.props)
         semantic_scene.validate_revision(props,args.revision)
         task = args.query.strip()
@@ -177,11 +177,11 @@ def main(argv=None):
             scene["skill_library"] = args.library
             archived = semantic_lift.load_skill(args.library,task)
         if args.json is not None:
-            protected = [ROOT/name for name in CAMERA175]
+            protected = [ROOT/name for name in CAMERA_INPUTS]
             if args.library is not None:
                 protected.append(args.library)
             if args.json.exists() and any(args.json.samefile(path) for path in protected):
-                parser.error("--json must not overwrite the library or a camera175 file.")
+                parser.error("--json must not overwrite the library or an integrated camera file.")
         cases = [run_mode(mode,task,scene,archived,args.held_starts) for mode in dict.fromkeys(args.modes)]
         if args.json is not None:
             output = dict(task=task,seed=args.seed,layout=args.layout,props=props,prop_revision=args.revision,

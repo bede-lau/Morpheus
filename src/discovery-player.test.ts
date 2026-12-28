@@ -7,8 +7,33 @@ test('replay uses the recorded wrist geometry orientation rather than a commande
   assert.deepEqual(discoveryPose(palm),[0,0,Math.sin(angle/2),Math.cos(angle/2)]);
 });
 import { test } from 'node:test';
-import { canReplay, customPropRevision, customScene, graspSourceSummary, stoppedExplanation, stoppedBeforeMotion, recognitionSummary, replayFrames, showDiscoveryScene, type Run } from './discovery-player.ts';
-import { cameraBackdrop, cameraBackdropSummary, cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
+import { canReplay, customPropRevision, customScene, fillCounter, kitchenStarters, graspSourceSummary, stoppedExplanation, stoppedBeforeMotion, recognitionSummary, replayFrames, showDiscoveryScene, type Run } from './discovery-player.ts';
+import { doorCamera, cameraBackdrop, cameraBackdropSummary, cameraRows, cameraSummary, cameraTrace, decisionAt, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, goalMarkers, refusedActions, suggestActions, type RoomAction, initialDiscoveryPlayer, initialPlayback, isManipulationTask, manipulationCamera, playbackStart, statusBuckets, statusRuns, taskHelp, updateDiscoveryPlayer, updatePlayback, visibilityLabel, type Decision, type DiscoveryFrame, type Evidence } from './discovery-player.ts';
+
+test('kitchen starters always include the target and keep the two bottles separate',()=>{
+  const names=['cup','sponge','water bottle','bottle','tape roll'];
+  const choices=kitchenStarters(names,3);
+  assert.deepEqual(choices.map(c=>c.task),names.map(n=>'Pick up the '+n));
+  for(const {task,props} of choices){
+    assert.ok(props.includes(task.slice('Pick up the '.length)));
+    assert.equal(props.filter(p=>p.endsWith('bottle')).length,1);
+    assert.equal(props.length,3);
+    assert.deepEqual(customScene(props,'0','tabletop'),{props,seed:0,layout:'tabletop'});
+  }
+  assert.deepEqual(kitchenStarters(names,2),[]);
+  assert.deepEqual(kitchenStarters(names.slice(0,3),3),choices.slice(0,3));
+  assert.deepEqual(kitchenStarters([],3),[]);
+});
+
+test('filling a counter preserves user choices and avoids a second ambiguous bottle',()=>{
+  const names=['bottle','water bottle','sponge','cup','tape roll','local-book'];
+  const empty=['','',''];
+  assert.deepEqual(fillCounter(empty,'Pick up the water bottle',names,{}),['water bottle','cup','sponge']);
+  assert.deepEqual(fillCounter(empty,'Pick up the bottle',names,{}),['bottle','cup','sponge']);
+  assert.deepEqual(fillCounter(['tape roll','','water bottle'],'Lift the red book',names,{'local-book':'Red book'}),['tape roll','local-book','water bottle']);
+  assert.deepEqual(fillCounter(['bottle',''],'',['bottle','water bottle'],{}),['bottle','']);
+  assert.deepEqual(empty,['','','']);
+});
 
 test('custom requests opt into improved colors only when a local prop is selected',()=>{
   assert.deepEqual(customPropRevision(['fish','local-mug']),{prop_revision:'improved'});
@@ -142,6 +167,17 @@ test('each refusal reason is worded from the recorded status and memory only',()
   for(const match of [{status:'ambiguous' as const,query:'tiger'},{status:'absent' as const,query:'mug'},
     {status:'unsupported_description' as const,query:'small metal lantern'},{}])
     assert.equal(say(match).includes('Stopped before moving'),false);
+});
+
+test('a calibrated refusal says what the camera saw and what to try',()=>{
+  const method='calibrated';
+  assert.equal(stoppedExplanation({status:'absent',query:'hammer',method,nearest_name:'axe'}),
+    'The camera could not find ‘hammer’. The closest object looks more like ‘axe’. Try its everyday name, or move it into clear view.');
+  assert.equal(stoppedExplanation({status:'absent',query:'jar',method,nearest_name:null}),
+    'The camera could not find ‘jar’. Try its everyday name, or move it into clear view.');
+  assert.equal(stoppedExplanation({status:'ambiguous',query:'candle',method,copies:1}),
+    'More than one object in view could be ‘candle’. Leave one in view, or ask for a detail that only one of them has.');
+  assert.equal(stoppedExplanation({status:'ambiguous',query:'candle',method}),'The camera could not identify a single target.');
 });
 
 test('anything that moved, passed, searched or never recorded the step count is not a pre-motion stop',()=>{
@@ -500,4 +536,21 @@ test('the status strip keeps its cells readable by taking the worst status in ea
   const few=[decision(0,'visible'),decision(1,'occluded')];
   assert.deepEqual(statusBuckets(few).map(bucket=>[bucket.status,bucket.start,bucket.end]),[['visible',0,0],['occluded',1,1]]);
   assert.equal(statusBuckets([]).length,0);
+});
+
+test('a measured room suggests one request of each kind that works and gives each reason once',()=>{
+  const row=(action:RoomAction['action'],text:string,reason:string|null=null):RoomAction=>({action,target:'mug',text,ready:!reason,code:reason&&'x',reason});
+  const actions=[row('lift','Pick up the mug'),row('lift','Pick up the cup'),row('on','Put the mug on the cup','Too small.'),row('on','Put the cup on the mug','Too small.'),row('open','Open the unit door')];
+  assert.deepEqual(suggestActions(actions,['Push the mug 10 cm back','Push the cup 10 cm back']),['Pick up the mug','Open the unit door','Push the mug 10 cm back']);
+  assert.deepEqual(refusedActions(actions),[{reason:'Too small.',texts:['Put the mug on the cup','Put the cup on the mug']}]);
+  const untried={...row('lift','Pick up the jug'),tried:false};
+  assert.deepEqual(suggestActions([untried,...actions])[0],'Pick up the mug');
+  assert.deepEqual(refusedActions([untried]),[]);
+  assert.deepEqual(suggestActions(),[]);
+});
+
+test('a measured door is watched from the side of its handle',()=>{
+  const left=doorCamera([0,0,1],[0,-.4,1],[.8,0,.8]),right=doorCamera([0,0,1],[0,.4,1],[.8,0,.8]);
+  assert.ok(left.eye[1]>1&&right.eye[1]<-1);
+  for(const {eye} of [left,right])assert.ok(eye[0]>.5);
 });

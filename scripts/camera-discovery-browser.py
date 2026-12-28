@@ -271,7 +271,7 @@ def run(browser, args, mode):
                           job_status=job["status"],revalidation=job["revalidation"],posts=posts)
             return report
         page.goto(f"{args.url}/?view=discover&room={room}", wait_until="domcontentloaded")
-        field = controls.locator('textarea[aria-label="Task"]')
+        field = controls.locator("textarea#discovery-task")
         field.fill(task)
         assert field.input_value() == task
         if mode=="kitchen-language-pantry":
@@ -280,7 +280,7 @@ def run(browser, args, mode):
         custom = mode in CUSTOM_SCENES
         if custom:
             seed,props = CUSTOM_SCENES[mode]
-            mixed = controls.get_by_role("checkbox",name="Choose mixed props")
+            mixed = controls.get_by_role("checkbox",name="Choose the objects myself")
             mixed.check()
             controls.get_by_role("button",name="Prop 1",exact=True).wait_for()
             mixed.uncheck()
@@ -291,7 +291,7 @@ def run(browser, args, mode):
                 page.get_by_role("menuitemradio",name=prop,exact=True).click()
             controls.get_by_label("Scene seed").fill(str(seed))
             assert controls.get_by_role("button",name="Discover",exact=True).is_disabled()
-            controls.get_by_role("button",name="Preview first-person camera").click()
+            controls.get_by_role("button",name="Preview robot’s view").click()
             for alt in ("Initial head camera RGB","Initial head camera depth"):
                 page.get_by_alt_text(alt).wait_for()
                 page.wait_for_function("alt=>{const i=document.querySelector('img[alt='+JSON.stringify(alt)+']');return i?.complete&&i.naturalWidth===640&&i.naturalHeight===480}",arg=alt)
@@ -351,7 +351,8 @@ def run(browser, args, mode):
             query = LANGUAGE_QUERIES[mode]
             assert job["kind"]=="semantic-lift" and job["recognition"]["query"]==query
             assert job["recognition"]["status"]=="selected"
-            assert (job["recognition"].get("confirmer",{}).get("status")=="selected"
+            assert (job["recognition"].get("method")=="calibrated"
+                    or job["recognition"].get("confirmer",{}).get("status")=="selected"
                     or job["recognition"].get("memory"))
             assert job["layout"]==("pantry" if mode=="kitchen-language-pantry" else "tabletop")
             assert job["recognition"]["candidates"]>=2, "No distractors were considered"

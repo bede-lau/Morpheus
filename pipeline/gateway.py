@@ -14,6 +14,7 @@ import re
 from tempfile import TemporaryDirectory
 import zlib
 
+from . import hosted_arm
 from .visitor_blob import MAX_SNAPSHOT, restore_files
 
 ENDPOINT = "/_morpheus/visitor-v1"
@@ -61,11 +62,18 @@ def dispatch(handler):
         context = json.loads(raw)
         path, method = context["path"], context["method"]
         if (not re.fullmatch(r"/api/[a-zA-Z0-9_./-]+", path) or ".." in path
-                or not (visitor_route(path, method) or (method == "POST" and path in BINARY_ROUTES))):
+                or not (hosted_arm.ROUTE.fullmatch(path) or visitor_route(path, method) or (method == "POST" and path in BINARY_ROUTES))):
             raise ValueError
         body = json.dumps(context.get("body"), separators=(",", ":"), ensure_ascii=False,
                           allow_nan=False).encode()
-    except (KeyError, TypeError, OSError, EOFError, ValueError, zlib.error):
+        if hosted_arm.ROUTE.fullmatch(path):
+            owner = context["owner"]
+            if not re.fullmatch("[a-f0-9]{64}", owner) or len(body) > hosted_arm.MAX_BODY:
+                raise ValueError
+            # end_headers attaches the deployed revision only to /api/ routes.
+            handler.path = path
+            return handler._json(*hosted_arm.jobs.request(owner, path, method, context.get("body")))
+    except (KeyError, TypeError, OSError, EOFError, ValueError, RecursionError, zlib.error):
         return handler._json(400, {"error": "Invalid gateway request"})
 
     with TemporaryDirectory(prefix="morpheus-request-") as directory:

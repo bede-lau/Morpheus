@@ -62,3 +62,11 @@ The collider is a coarse static environment surface, not a collection of simulat
 ## NVIDIA SimReady assets
 
 Eight kitchenware/dishware assets from [nvidia/simready-assets](https://huggingface.co/datasets/nvidia/simready-assets) (revision recorded in `output/simready/catalogue.json`) are converted to centred, metre-scale, Z-up GLB/OBJ meshes under `output/simready/prepared/`. They are licensed CC-BY-4.0 by NVIDIA; the original USD packages and their license files stay in the ignored `output/simready/source/` cache and are re-downloaded by `python -m pipeline.simready --prepare`. Physics metadata is not carried into the GLBs. The saved replacement scene `output/simready/scene.json` records which asset replaced which scan region and whether the Decisions API or a person chose it.
+
+## Public 3D model delivery
+
+Vercel uses the read-only Worker in `cloudflare/models` with the private `morpheus-public-models` R2 binding. The browser fetches immutable `/v1/<sha256>.glb` URLs. Original assets and license information stay in Git for reproducibility. Local and Railway builds still bundle models. The kitchen sample stays with its publisher. The native backend retains physics assets and export inputs. Visitor saves and private scans never enter this bucket.
+
+1. For a new deployment, authenticate Wrangler, create the private bucket and deploy with `wrangler deploy --config cloudflare/models/wrangler.jsonc`. Adjust the origin in `scripts/models.py` for a fork.
+2. Review the tracked public GLBs under `src/catalog`, `src/robots`, `src/hands` and the prepared object directories, including redistribution rights. Run `python3 scripts/models.py --publish` from the repository root with Wrangler on PATH. It uploads only missing hashes and writes the index only after checking every response. Keep older hashes for previous deployments.
+3. Run `python3 scripts/models.py` for a read-only content and CORS check, `node --test tests/models.test.mjs` for Worker behavior and `VITE_MORPHEUS_VERCEL=1 npm run build` for the hosted bundle. Commit the verified index. Changed or new GLBs without an entry stay bundled. To roll back delivery, disable the modelCDN plugin and rebuild. Keep upstream assets available for cached pages.
