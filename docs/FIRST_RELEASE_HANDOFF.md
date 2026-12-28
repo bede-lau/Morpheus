@@ -1,6 +1,21 @@
 # First release qualification
 
-The original handoff below records the development results before integration. PRs [#43](https://github.com/bede-lau/Morpheus/pull/43) and [#44](https://github.com/bede-lau/Morpheus/pull/44) have since merged. A green deployment does not certify the manipulation policy. [The release split](../scripts/release-split.json) defines the paired comparison and the one-time safety check.
+## Passed in simulation · 28 December 2026
+
+The one-time check is complete. **Do not repeat the final set or use it to tune the policy.** Use the development rehearsal below. The [frozen candidate](https://github.com/bede-lau/Morpheus/commit/db9e03cbc83c3e71e1c13505bae01f6b7dc49786) and [original version](https://github.com/bede-lau/Morpheus/commit/148213b522fa31adf2d2642285dad6ac554602e7) ran on matching counter scenes. The [release rule](../scripts/release-split.json) passed. The commits, source trees and checkpoint digests matched all 272 recorded trials.
+
+| Task | Original | Candidate |
+| --- | --- | --- |
+| Counter lifts | 14/60 | 58/60 |
+| Counter moves | 10/60 | 51/60 |
+| Counter total | 24/120 | 109/120 |
+| Measured rooms | Unavailable | 29/32 |
+
+The candidate completed 87 counter tasks the original missed and lost two. Both losses were bottle moves refused before motion because the view was ambiguous. By object, the candidate completed 23/24 cup, 23/24 sponge, 18/24 bottle, 22/24 water bottle and 23/24 tape roll requests. Five counter requests stopped before motion. Six stopped after motion, five for lack of visible space and one for slipping.
+
+In the measured rooms, three arrangements were out of reach. One request was already satisfied and verified without motion. The summary field `refused_before_motion` counts all four stationary room requests together.
+
+The independent judge recorded zero unsafe moves and zero false completions in 152 candidate requests. For each outcome the exact two-sided 95% upper bound is 2.40% over all requests and 2.55% over the 143 with motion. This covers the specified simulated tasks only. Physical safety, unrestricted objects and longer chore sequences remain unqualified.
 
 ## Frozen five-object evaluation
 
@@ -36,11 +51,9 @@ python scripts/benchmark-task-sequence.py --set release --names camera --first 6
 
 The rehearsal compares 20 counter requests and adds eight measured-room requests. Its outcome is diagnostic. The separate 24 two-step requests stay experimental below 12 completions. Report every refusal, false completion and unsafe action. The judge exits unsuccessfully if the rule fails. Restarting with an existing JSONL file requires the same requests, commit and weights. Save each run under its own name and keep its reports outside Git.
 
-## Before opening the final set
-
-Resolve the recognition choice, complete the full test suite on the release candidate, verify the live worker in a measured room and run the rehearsal before freezing the object list and candidate. Only after those checks, run the three benchmark stages and the judge once with `--seeds final` on a fresh output directory. Retain the reports, including all failures, for independent review. Never use the final requests for tuning.
-
 ## Original handoff · 27 December 2026
+
+The following historical notes predate the completed evaluation above. Its final requests have been used.
 
 `feat/first-release` combines the redesign and issues 29, 30, 33, 34 and 36 with current `main`. **It is work in progress: not released, and not ready to merge.** Everything runs in simulation.
 
