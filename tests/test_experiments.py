@@ -164,7 +164,7 @@ class ScenarioTests(unittest.TestCase):
             "experimentDestination": True,
         }
         world = SimpleNamespace(
-            spawn=np.array([-0.4, 0]), spawn_yaw=0, mesh=None, by_id={"destination": lm}
+            spawn=np.array([-0.4, 0]), spawn_yaw=0, mesh=None, by_id={"destination": lm}, info={}
         )
         # Regression: a base near a broad region's edge is not near its center.
         world.landmark_rect = lambda lm: (0, -0.5, 4, 0.5)
