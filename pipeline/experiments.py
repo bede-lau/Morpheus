@@ -26,6 +26,8 @@ from .task_planner import ROBOTS, World, plan_task
 
 ROOT = Path(__file__).resolve().parents[1] / "output" / "experiments"
 LOCK = threading.Lock()
+# Identity of the campaign whose worker currently holds LOCK (visitor root + experiment id).
+ACTIVE = {"root": None, "id": None}
 VERSION = 1
 TASKS = {"bowl": "sink", "cup": "table", "plate": "counter"}
 
@@ -271,14 +273,23 @@ def freeze(body, scene_path=None):
     out["implementation"] = implementation_identity()
     from .simready import CACHE
 
-    out["assetHashes"] = {
-        a["id"]: hashlib.sha256(
-            (CACHE / "prepared" / a["id"] / "model.glb").read_bytes()
-        ).hexdigest()
-        for a in out["assets"]
-    }
+    out["assetHashes"] = {a["id"]: asset_content_hash(a, CACHE) for a in out["assets"]}
     out["hash"] = digest(out)
     return out
+
+
+def asset_content_hash(asset, cache):
+    """Hash a prepared asset for freeze.
+
+    Prefer the on-disk mesh when present; fall back to metadata geometrySha256 so
+    serverless preview works when model.glb is excluded from the Vercel bundle.
+    """
+    mesh = Path(cache) / "prepared" / asset["id"] / "model.glb"
+    if mesh.is_file():
+        return hashlib.sha256(mesh.read_bytes()).hexdigest()
+    if asset.get("geometrySha256"):
+        return asset["geometrySha256"]
+    raise FileNotFoundError(f"Prepared asset mesh missing: {asset['id']}")
 
 
 def supported(config, box, height):
@@ -327,10 +338,12 @@ def sample(config, index):
     objects = []
     rejected = 0
     originals = {o["id"]: o for o in config.get("source", {}).get("replacements", [])}
-    roles = [("target-" + t, t) for t in config["tasks"]]
+    # (role_id, category, is_task_target) — never infer targets from an "target-" ID prefix;
+    # saved object IDs may legally start with that string.
+    roles = [("target-" + t, t, True) for t in config["tasks"]]
     selected = {config.get("targetIds", {}).get(t) for t in config["tasks"]}
     roles += [
-        (ident, o.get("asset", {}).get("category"))
+        (ident, o.get("asset", {}).get("category"), False)
         for ident, o in originals.items()
         if ident not in selected
         and any(
@@ -339,17 +352,17 @@ def sample(config, index):
         )
     ]
     roles += [
-        ("distractor-" + str(i), None)
+        ("distractor-" + str(i), None, False)
         for i in range(int(rng.integers(config["distractors"] + 1)))
     ]
-    for role, category in roles:
+    for role, category, is_task_target in roles:
         candidates = [
             a for a in config["assets"] if category is None or a["category"] == category
         ]
         asset = copy.deepcopy(candidates[int(rng.integers(len(candidates)))])
         original = (
             originals.get(config.get("targetIds", {}).get(category))
-            if role.startswith("target-")
+            if is_task_target
             else originals.get(role)
         )
         scale = (
@@ -444,10 +457,13 @@ def carried_collision(config, scenario, replay):
         dx, dy, dz = obj["asset"]["dimensions"]
         radius = math.hypot(dx, dy) / 2
         previous = None
+        release_frame = None
         for frame in replay["frames"]:
             t = frame["time"]
-            if t < carry["pickTime"] or t >= carry["placeTime"]:
+            if t < carry["pickTime"] or t > carry["placeTime"]:
                 continue
+            if abs(t - carry["placeTime"]) <= abs((release_frame or frame)["time"] - carry["placeTime"]):
+                release_frame = frame
             x, y, z = frame["position"]
             lift = 0.98
             for moment, height in [
@@ -477,44 +493,109 @@ def carried_collision(config, scenario, replay):
                 )
                 + carry["carryOffset"]
             )
-            points = (
-                [center]
-                if previous is None
-                else np.linspace(
-                    previous,
-                    center,
-                    max(2, math.ceil(np.linalg.norm(center - previous) / 0.01) + 1),
-                )
-            )
-            for point in points:
-                px, py, pz = point
-                for box in config["room"]["objects"]:
-                    if not box.get("enabled", True) or box.get("role") == "floor":
-                        continue
-                    bx, by, bz = box["position"]
-                    sx, sy, sz = box["size"]
-                    if (
-                        abs(px - bx) < radius + sx / 2
-                        and abs(py - by) < radius + sy / 2
-                        and pz - dz / 2 < bz + sz / 2 - 0.005
-                        and pz + dz / 2 > bz - sz / 2 + 0.005
-                    ):
-                        return t
-                for other in scenario["objects"]:
-                    if other["id"] == obj["id"]:
-                        continue
-                    ox, oy, oz = other["position"]
-                    sx, sy, sz = other["asset"]["dimensions"]
-                    if (
-                        abs(px - ox)
-                        < radius + (other["bounds"][2] - other["bounds"][0]) / 2
-                        and abs(py - oy)
-                        < radius + (other["bounds"][3] - other["bounds"][1]) / 2
-                        and abs(pz - oz) < dz / 2 + sz / 2
-                    ):
-                        return t
+            hit = _proxy_hits(config, scenario, obj, radius, dz, previous, center, t)
+            if hit is not None:
+                return hit
             previous = center
+        # Always sweep through the actual release point so the final lowering interval is covered.
+        if previous is not None:
+            place = np.array(carry["placeAt"], float) + np.array(carry["carryOffset"], float)
+            if release_frame is not None:
+                # Keep tip XY from the release pose; use the recorded place height.
+                x, y, z = release_frame["position"]
+                c, s = math.cos(release_frame["yaw"]), math.sin(release_frame["yaw"])
+                arm = ARM_MOUNT[0] + ARM_LINK * (ARM_BASE + release_frame["armExtension"])
+                place = (
+                    np.array(
+                        [
+                            x + arm * c - ARM_MOUNT[1] * s,
+                            y + arm * s + ARM_MOUNT[1] * c,
+                            carry["placeAt"][2],
+                        ]
+                    )
+                    + carry["carryOffset"]
+                )
+            hit = _proxy_hits(
+                config, scenario, obj, radius, dz, previous, place, carry["placeTime"]
+            )
+            if hit is not None:
+                return hit
     return None
+
+
+def _box_half_extents(box):
+    """Axis-aligned half extents of a room box, expanding by its quaternion when present."""
+    size = np.array(box["size"], float)
+    quat = box.get("quaternion")
+    if not quat or list(quat) == [1, 0, 0, 0]:
+        return size / 2
+    from .calibrated_room import rotation
+
+    return np.abs(rotation(quat)) @ (size / 2)
+
+
+def _proxy_hits(config, scenario, obj, radius, dz, previous, center, t):
+    points = (
+        [center]
+        if previous is None
+        else np.linspace(
+            previous,
+            center,
+            max(2, math.ceil(np.linalg.norm(center - previous) / 0.01) + 1),
+        )
+    )
+    for point in points:
+        px, py, pz = point
+        for box in config["room"]["objects"]:
+            if not box.get("enabled", True) or box.get("role") == "floor":
+                continue
+            bx, by, bz = box["position"]
+            hx, hy, hz = _box_half_extents(box)
+            if (
+                abs(px - bx) < radius + hx
+                and abs(py - by) < radius + hy
+                and pz - dz / 2 < bz + hz - 0.005
+                and pz + dz / 2 > bz - hz + 0.005
+            ):
+                return t
+        for other in scenario["objects"]:
+            if other["id"] == obj["id"]:
+                continue
+            ox, oy, oz = other["position"]
+            sx, sy, sz = other["asset"]["dimensions"]
+            if (
+                abs(px - ox)
+                < radius + (other["bounds"][2] - other["bounds"][0]) / 2
+                and abs(py - oy)
+                < radius + (other["bounds"][3] - other["bounds"][1]) / 2
+                and abs(pz - oz) < dz / 2 + sz / 2
+            ):
+                return t
+    return None
+
+
+def _mark_failed(replay, failure, time=None):
+    """Flip a completed/partial verdict to failed and keep the terminal event consistent."""
+    replay["verdict"].update(status="failed", summary=failure)
+    if replay["verdict"].get("steps"):
+        replay["verdict"]["steps"][-1].update(status="failed", note=failure)
+    events = replay.setdefault("events", [])
+    for event in reversed(events):
+        if event.get("label") in (
+            "Task completed",
+            "Task partially completed",
+            "Task failed",
+        ):
+            event["label"] = "Task failed"
+            if time is not None:
+                event["time"] = round(float(time), 1)
+            return
+    events.append(
+        {
+            "time": round(float(time if time is not None else replay.get("duration", 0)), 1),
+            "label": "Task failed",
+        }
+    )
 
 
 def evaluate(config, scenario, task, robot):
@@ -619,7 +700,9 @@ def evaluate(config, scenario, task, robot):
     for carried in replay.get("carried", []):
         target = next(o for o in scenario["objects"] if o["id"] == carried["objectId"])
         x, y, _ = carried["placeAt"]
-        dx, dy, _ = target["asset"]["dimensions"]
+        # Use the same yaw-adjusted footprint accepted by the first landing check.
+        dx = target["bounds"][2] - target["bounds"][0]
+        dy = target["bounds"][3] - target["bounds"][1]
         bounds = destination["bounds"]
         frame = min(frames, key=lambda f: abs(f["time"] - carried["placeTime"]))
         actual_distance = math.dist(frame["position"][:2], carried["placeAt"][:2])
@@ -644,15 +727,12 @@ def evaluate(config, scenario, task, robot):
             for o in scenario["objects"]
         )
         if blocked:
-            replay["verdict"]["status"] = "failed"
             failure = "Placement point unreachable, obstructed or unsupported"
-            replay["verdict"]["steps"][-1].update(status="failed", note=failure)
-            replay["verdict"]["summary"] = failure
+            _mark_failed(replay, failure)
     collision = carried_collision(config, scenario, replay)
     if collision is not None:
         failure = "Conservative carried-object proxy intersects scene geometry"
-        replay["verdict"].update(status="failed", summary=failure)
-        replay["verdict"]["steps"][-1].update(status="failed", note=failure)
+        _mark_failed(replay, failure, collision)
         replay["events"].append({"time": collision, "label": failure})
         replay["events"].sort(key=lambda event: event["time"])
     points = np.array([f["position"][:2] for f in frames])
@@ -753,7 +833,14 @@ class Store:
         results = []
         for p in sorted(root.glob("trial-*.json")):
             results.append(json.loads(p.read_text()))
-        if state.get("status") == "running" and not LOCK.locked():
+        # Only the campaign whose worker holds LOCK is still running; any other
+        # stored "running" state is an orphan left by a restart.
+        owns = (
+            LOCK.locked()
+            and ACTIVE.get("root") == str(self.root.resolve())
+            and ACTIVE.get("id") == ident
+        )
+        if state.get("status") == "running" and not owns:
             state["status"] = "interrupted"
         state["results"] = [
             {k: v for k, v in r.items() if k != "envelope"} for r in results
@@ -789,9 +876,14 @@ class Store:
                     * len(config["robots"]),
                 },
             )
+            ACTIVE["root"] = str(self.root.resolve())
+            ACTIVE["id"] = ident
             threading.Thread(target=self.run, args=(ident, config), daemon=True).start()
             return {"id": ident}
         except Exception:
+            if ACTIVE.get("id") == ident:
+                ACTIVE["root"] = None
+                ACTIVE["id"] = None
             LOCK.release()
             raise
 
@@ -890,7 +982,17 @@ class Store:
                 root / "state.json", {"id": ident, "status": "error", "error": str(exc)}
             )
         finally:
+            if ACTIVE.get("id") == ident and ACTIVE.get("root") == str(self.root.resolve()):
+                ACTIVE["root"] = None
+                ACTIVE["id"] = None
             LOCK.release()
+
+
+def _prepare_collider(handler):
+    """Download the companion collider when the hosted prepare_plan hook is available."""
+    prepare = getattr(handler, "prepare_plan", None)
+    if callable(prepare):
+        prepare()
 
 
 def handle(handler, method, path, body=None):
@@ -905,14 +1007,17 @@ def handle(handler, method, path, body=None):
     try:
         parts = path.strip("/").split("/")
         if path == "/api/experiments/defaults" and method == "GET":
+            _prepare_collider(handler)
             result = defaults(store.scene_path)
         elif path == "/api/experiments/preview" and method == "POST":
+            _prepare_collider(handler)
             config = freeze(body, store.scene_path)
             result = {"config": config, "scenario": sample(config, 0)}
         elif path == "/api/experiments" and method == "POST":
             if is_serverless():
                 handler._json(503, {"error": SERVERLESS_ERROR})
                 return True
+            _prepare_collider(handler)
             result = store.start(body)
         elif len(parts) >= 3:
             ident = parts[2]
@@ -931,6 +1036,7 @@ def handle(handler, method, path, body=None):
                 if is_serverless():
                     handler._json(503, {"error": SERVERLESS_ERROR})
                     return True
+                _prepare_collider(handler)
                 result = store.start(None, ident)
             elif len(parts) == 4 and parts[3] == "csv" and method == "GET":
                 stream = io.StringIO()

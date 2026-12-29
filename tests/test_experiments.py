@@ -270,6 +270,116 @@ class ScenarioTests(unittest.TestCase):
         expected_hash = hashlib.sha256(all_content).hexdigest()
         self.assertEqual(identity["code"], expected_hash)
 
+    def test_carried_proxy_uses_rotated_room_box_extents(self):
+        """A 90° Z-rotated thin box must collide at its long-axis tip, matching the pre-rotated size."""
+        import math
+
+        c = self.config()
+        obj = {"id": "target-bowl", "asset": {"dimensions": [0.1, 0.1, 0.1]}}
+        scenario = {"objects": [obj]}
+        # Analytic Stretch tip at t=0 is ~(0.415, 0, lift); place the box so that tip
+        # sits at the long-axis tip (center offset by 0.4 m along -Y).
+        center = [0.41516, -0.4, 0.95]
+        rotated = {
+            "position": center,
+            "size": [0.8, 0.04, 0.4],
+            "quaternion": [
+                math.cos(math.pi / 4),
+                0,
+                0,
+                math.sin(math.pi / 4),
+            ],
+            "enabled": True,
+        }
+        prerotated = {
+            "position": center,
+            "size": [0.04, 0.8, 0.4],
+            "quaternion": [1, 0, 0, 0],
+            "enabled": True,
+        }
+        unrotated = {**rotated, "quaternion": [1, 0, 0, 0]}
+        carry = {
+            "objectId": "target-bowl",
+            "pickTime": 0,
+            "placeTime": 2,
+            "pickAt": [0.415, 0, 0.95],
+            "placeAt": [1, 0, 0.95],
+            "carryOffset": [0, 0, 0.05],
+        }
+        replay = {
+            "robot": "stretch",
+            "carried": [carry],
+            "frames": [
+                {"time": 0, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+                {"time": 1, "position": [0.1, 0.02, 0], "yaw": 0, "armExtension": 0},
+            ],
+        }
+        hx, hy, hz = e._box_half_extents(rotated)
+        self.assertAlmostEqual(hx, 0.02, places=5)
+        self.assertAlmostEqual(hy, 0.4, places=5)
+        self.assertAlmostEqual(hz, 0.2, places=5)
+        c["room"] = {"objects": [prerotated]}
+        self.assertEqual(e.carried_collision(c, scenario, replay), 0.0)
+        c["room"] = {"objects": [rotated]}
+        self.assertEqual(e.carried_collision(c, scenario, replay), 0.0)
+        c["room"] = {"objects": [unrotated]}
+        self.assertIsNone(e.carried_collision(c, scenario, replay))
+
+    def test_carried_proxy_includes_release_point(self):
+        """The sweep must cover the final placeAt sample, not stop at the prior 10 Hz frame."""
+        c = self.config()
+        obj = {"id": "target-bowl", "asset": {"dimensions": [0.1, 0.1, 0.1]}}
+        scenario = {"objects": [obj]}
+        # Thin shelf at the release height: frames before placeTime stay above it.
+        c["room"] = {
+            "objects": [
+                {
+                    "position": [1.0, 0.0, 0.70],
+                    "size": [0.3, 0.3, 0.02],
+                    "enabled": True,
+                }
+            ]
+        }
+        carry = {
+            "objectId": "target-bowl",
+            "pickTime": 0,
+            "placeTime": 1.0,
+            "pickAt": [0.415, 0, 0.95],
+            "placeAt": [1.0, 0.0, 0.70],
+            "carryOffset": [0, 0, 0.05],
+        }
+        replay = {
+            "robot": "stretch",
+            "carried": [carry],
+            "frames": [
+                {"time": 0.0, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+                {"time": 0.9, "position": [0.5, 0.02, 0], "yaw": 0, "armExtension": 0},
+            ],
+        }
+        self.assertIsNotNone(e.carried_collision(c, scenario, replay))
+
+    def test_asset_hashes_fall_back_to_geometry_sha(self):
+        """When model.glb is absent, freeze must use the prepared metadata geometrySha256."""
+        import hashlib
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            present = cache / "prepared" / "bowl-a"
+            present.mkdir(parents=True)
+            (present / "model.glb").write_bytes(b"mesh-bytes")
+            self.assertEqual(
+                e.asset_content_hash({"id": "bowl-a", "geometrySha256": "meta"}, cache),
+                hashlib.sha256(b"mesh-bytes").hexdigest(),
+            )
+            self.assertEqual(
+                e.asset_content_hash({"id": "bowl-b", "geometrySha256": "meta-b"}, cache),
+                "meta-b",
+            )
+            with self.assertRaises(FileNotFoundError):
+                e.asset_content_hash({"id": "bowl-c"}, cache)
+
 
 if __name__ == "__main__":
     unittest.main()
