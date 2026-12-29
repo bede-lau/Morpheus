@@ -8,8 +8,16 @@ from .instance_memory import distance
 from .open_vocabulary import OpenVocabulary
 from .semantic_model import REVISION
 from .siglip_memory import SiglipMemory
+from .track_views import weak_evidence
 
 CAMERA_REVISION = REVISION + "/live-rgb-v1"
+
+
+def _confirmed_label(label):
+    label = OpenVocabulary.normalise(label)
+    if label == "unknown":
+        raise ValueError("Cannot confirm an abstention")
+    return label
 
 
 class VisualMemory:
@@ -33,8 +41,17 @@ class VisualMemory:
 
     def confirm(self, label, vector):
         """Explicit, offline enrolment. The caller must have verified the example."""
+        label = _confirmed_label(label)
+        vector = np.asarray(vector)
+        if (
+            vector.shape != (768,)
+            or vector.dtype.kind != "f"
+            or not np.isfinite(vector).all()
+            or np.linalg.norm(vector.astype(np.float64)) < 1e-6
+        ):
+            raise ValueError("Expected a finite non-negligible visual vector")
         return self.store.add(
-            OpenVocabulary.normalise(label),
+            label,
             vector,
             self.source,
             self.store.digest(vector),
@@ -96,6 +113,7 @@ class TemporalNames:
             raise RuntimeError("User confirmations require a separate verified library")
         if stamp != self.stamp or identity not in self.confirmable:
             raise ValueError("Confirm a stable track from the current frame")
+        label = _confirmed_label(label)
         state, previous, current = self.confirmable[identity]
         if not self._stable(state, previous, current):
             raise ValueError("Appearance changed during confirmation")
@@ -111,22 +129,25 @@ class TemporalNames:
         )
 
     def update(self, ranking, instances, tracks, stamp, rgb=None):
+        eligible = {track["id"] for track in tracks if not weak_evidence(track)}
         looks = {
             item.identity: item.views[-1]
             for item in instances
-            if item.seen == stamp and item.views
+            if item.identity in eligible and item.seen == stamp and item.views
         }
         prior = self.previous
+        pending = self.pending
         if self.stamp is None or not 0 < stamp - self.stamp <= 0.15:
             prior = {}
+            pending = {}
         self.stamp = stamp
         self.previous = looks
-        pending, self.pending = self.pending, {}
+        self.pending = {}
         self.confirmable.clear()
         for track in tracks:
             key = track["id"]
             feature = ranking.visible.get(key)
-            if key not in looks or feature is None:
+            if weak_evidence(track) or key not in looks or feature is None:
                 continue
             look = looks[key]
             state = pending.get(key)
@@ -161,11 +182,7 @@ class TemporalNames:
                 if area > state.captured_area:
                     batch.capture(self.discovery.source, feature, rgb, track["box"])
                     state.captured_area = area
-            if (
-                track.get("recognition") != "unknown"
-                or state.match is None
-                or track.get("vocabulary_conflict") is True
-            ):
+            if track.get("recognition") != "unknown" or state.match is None:
                 continue
             label, score, margin = state.match
             if margin < 0.07 and track["candidates"][:1] != [label]:
@@ -176,5 +193,8 @@ class TemporalNames:
                 track.update(
                     name=label,
                     recognition="named",
+                    label_status="validated_instance",
+                    provisional=False,
+                    validated=True,
                     memory_evidence={"second_source": score, "margin": margin},
                 )

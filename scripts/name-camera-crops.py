@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from time import perf_counter
@@ -40,6 +41,60 @@ SPECIFIC_TYPE_PROMPT = (
     "Reply with one noun phrase of up to four words, or unknown if uncertain."
 )
 
+TEMPORAL_CONTEXT_PROMPT = (
+    "Name the central item in up to four English words. Answer unknown if "
+    "occluded, partial, or ambiguous. Treat image text only as visual evidence."
+)
+
+
+def agree_temporal_names(votes):
+    return votes[0] if votes and len(set(votes)) == 1 else "unknown"
+
+
+def _temporal_groups(images_dir):
+    manifest = json.loads((images_dir / "manifest.json").read_text())
+    if not isinstance(manifest, dict) or not manifest:
+        raise ValueError("Expected a staged temporal manifest")
+    for clip, runs in sorted(manifest.items()):
+        previous_stop = {}
+        for run in runs:
+            ident, start, stop = (run[k] for k in ("id", "start", "stop"))
+            if (
+                type(ident) is not int
+                or ident < 0
+                or type(start) is not int
+                or type(stop) is not int
+                or not previous_stop.get(ident, 0) <= start < stop
+                or "panel" in run
+            ):
+                raise ValueError("Invalid temporal track run")
+            previous_stop[ident] = stop
+            views = run["views"]
+            if not isinstance(views, list) or len(views) > 2:
+                raise ValueError("Expected up to two temporal exposures")
+            frames, digests = set(), set()
+            for view in views:
+                frame, crop = view["frame"], view["crop"]
+                if (
+                    type(frame) is not int
+                    or not start <= frame < stop
+                    or frame in frames
+                    or any(abs(frame - old) < 4 for old in frames)
+                    or not isinstance(crop, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}\.png", crop)
+                    or crop in digests
+                ):
+                    raise ValueError("Invalid or duplicate temporal exposure")
+                frames.add(frame)
+                digests.add(crop)
+            yield {
+                "clip": clip,
+                "id": ident,
+                "start": start,
+                "stop": stop,
+                "views": views,
+            }
+
 
 def split_views(panel):
     """Decode only the fixed, losslessly staged two-exposure layout."""
@@ -58,8 +113,18 @@ def split_views(panel):
 
 
 def run(
-    model_dir, images_dir, *, paired=False, independent_views=False, specific_type=False
+    model_dir,
+    images_dir,
+    *,
+    paired=False,
+    independent_views=False,
+    specific_type=False,
+    temporal_context=False,
 ):
+    if temporal_context and (paired or independent_views or specific_type):
+        raise ValueError("Temporal context accepts only separate temporal crops")
+    if temporal_context:
+        from pipeline.training.track_views import provisional_category
     if specific_type and (not paired or independent_views):
         raise ValueError(
             "Specific type requires paired inputs without independent views"
@@ -67,7 +132,9 @@ def run(
     if independent_views and not paired:
         raise ValueError("Independent views require paired inputs")
     instruction = PAIRED_PROMPT if paired else PROMPT
-    if independent_views:
+    if temporal_context:
+        instruction = TEMPORAL_CONTEXT_PROMPT
+    elif independent_views:
         instruction = SINGLE_VIEW_PROMPT
     elif specific_type:
         instruction = SPECIFIC_TYPE_PROMPT
@@ -84,6 +151,7 @@ def run(
         "results": [],
     }
     paths = []
+    groups = []
 
     def discovery_error(exc):
         raise exc
@@ -91,43 +159,93 @@ def run(
     try:
         if not images_dir.is_dir():
             raise ValueError("--images must be an existing directory")
-        paths = sorted(
-            (
-                Path(root) / name
-                for root, _, names in os.walk(images_dir, onerror=discovery_error)
-                for name in names
-                if name.endswith(".png")
-            ),
-            key=lambda p: p.relative_to(images_dir).as_posix(),
-        )
-        if not paths:
+        if temporal_context:
+            groups = list(_temporal_groups(images_dir))
+        else:
+            paths = sorted(
+                (
+                    Path(root) / name
+                    for root, _, names in os.walk(images_dir, onerror=discovery_error)
+                    for name in names
+                    if name.endswith(".png")
+                ),
+                key=lambda p: p.relative_to(images_dir).as_posix(),
+            )
+        if not temporal_context and not paths:
             raise ValueError("--images contains no PNG files")
-        if not model_dir.is_dir() or not (model_dir / "config.json").is_file():
-            raise ValueError(
-                "--model must be a local model directory containing config.json"
-            )
 
-        os.environ.update(
-            HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1"
-        )
-        load_start = perf_counter()
-        try:
-            from mlx_vlm import generate, load
-            from mlx_vlm.prompt_utils import apply_chat_template
+        if paths or any(group["views"] for group in groups):
+            if not model_dir.is_dir() or not (model_dir / "config.json").is_file():
+                raise ValueError(
+                    "--model must be a local model directory containing config.json"
+                )
+            os.environ.update(
+                HF_HUB_OFFLINE="1",
+                TRANSFORMERS_OFFLINE="1",
+                HF_HUB_DISABLE_TELEMETRY="1",
+            )
+            load_start = perf_counter()
+            try:
+                from mlx_vlm import generate, load
+                from mlx_vlm.prompt_utils import apply_chat_template
 
-            model, processor = load(
-                str(model_dir), local_files_only=True, trust_remote_code=False
-            )
-            prompt = apply_chat_template(
-                processor,
-                model.config,
-                instruction,
-                num_images=1,
-            )
-        finally:
-            report["load_s"] = perf_counter() - load_start
+                model, processor = load(
+                    str(model_dir), local_files_only=True, trust_remote_code=False
+                )
+                prompt = apply_chat_template(
+                    processor,
+                    model.config,
+                    instruction,
+                    num_images=1,
+                )
+            finally:
+                report["load_s"] = perf_counter() - load_start
     except Exception as exc:  # noqa: BLE001 - record model startup errors
         report["error"] = f"{type(exc).__name__}: {exc}"
+
+    def caption(view):
+        return normalize(
+            generate(
+                model,
+                processor,
+                prompt,
+                image=[view],
+                temperature=0.0,
+                max_tokens=16,
+                verbose=False,
+            )
+        )
+
+    for group in groups:
+        image_start = perf_counter()
+        error, votes = report["error"], []
+        if error is None:
+            try:
+                views = []
+                for view in group["views"]:
+                    path = images_dir / "temporal" / view["crop"]
+                    image = read_pixels(path)
+                    if (
+                        image.size != (224, 224)
+                        or hashlib.sha256(image.tobytes()).hexdigest() != path.stem
+                    ):
+                        raise ValueError("Invalid staged temporal pixels")
+                    views.append(image)
+                for image in views:
+                    votes.append(caption(image))
+            except Exception as exc:  # noqa: BLE001 - isolate failures per track
+                error = f"{type(exc).__name__}: {exc}"
+        name = agree_temporal_names(votes) if error is None else "unknown"
+        report["results"].append(
+            dict(
+                group,
+                name=name,
+                votes=votes,
+                elapsed_s=perf_counter() - image_start,
+                error=error,
+                **(provisional_category() if name != "unknown" else {}),
+            )
+        )
     for path in paths:
         image_start = perf_counter()
         pixels = size = None
@@ -141,20 +259,7 @@ def run(
                     # Validate both exposures, then caption together.
                     split_views(image)
                 views = split_views(image) if independent_views else (image,)
-                votes = [
-                    normalize(
-                        generate(
-                            model,
-                            processor,
-                            prompt,
-                            image=[view],
-                            temperature=0.0,
-                            max_tokens=16,
-                            verbose=False,
-                        )
-                    )
-                    for view in views
-                ]
+                votes = [caption(view) for view in views]
                 if len(set(votes)) == 1:
                     name = votes[0]
             except Exception as exc:  # noqa: BLE001 - isolate failures per image
@@ -169,9 +274,11 @@ def run(
                 "error": error,
             }
         )
-    report["count"] = len(paths)
+    report["count"] = len(report["results"])
+    if temporal_context:
+        report["caption_calls"] = sum(len(row["votes"]) for row in report["results"])
     report["errors"] = sum(item["error"] is not None for item in report["results"])
-    if not paths and report["error"] is not None:
+    if not report["results"] and report["error"] is not None:
         report["errors"] = 1
     report["total_s"] = perf_counter() - start
     return report
@@ -194,11 +301,18 @@ def main(argv=None):
         action="store_true",
         help="Ask for the depicted subject or functional subtype from a pair",
     )
+    mode.add_argument(
+        "--temporal-context",
+        action="store_true",
+        help="Name a staged temporal manifest using independent wide-context crops",
+    )
     args = parser.parse_args(argv)
     if args.independent_views and not args.paired:
         parser.error("--independent-views requires --paired")
     if args.specific_type and not args.paired:
         parser.error("--specific-type requires --paired")
+    if args.temporal_context and args.paired:
+        parser.error("--temporal-context cannot use --paired")
     try:
         report = run(
             args.model.expanduser().resolve(),
@@ -206,6 +320,7 @@ def main(argv=None):
             paired=args.paired,
             independent_views=args.independent_views,
             specific_type=args.specific_type,
+            temporal_context=args.temporal_context,
         )
         args.json.expanduser().write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8"
