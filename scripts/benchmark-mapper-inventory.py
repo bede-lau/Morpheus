@@ -158,6 +158,8 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
     distinct = set()
     unverified = []
     errors = []
+    center_errors = []
+    span_axis_errors = []
     movers = 0
     conflicts = []
     order = np.argsort(pts["preview_id"])
@@ -180,6 +182,11 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
             continue
         lo, hi = bounds[slot]
         errors.append(float(1000 * np.max(np.abs((hi - lo) - item["visible_span_m"]))))
+        span_axis_errors.append(
+            (1000 * np.abs((hi - lo) - item["visible_span_m"])).tolist()
+        )
+        center = 0.5 * (np.array(item["lower_m"]) + item["upper_m"])
+        center_errors.append(float(1000 * np.linalg.norm(center - 0.5 * (lo + hi))))
         movers += int(slot < 80)
     return {
         "points": len(pts),
@@ -191,6 +198,8 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
         "mixed_or_invalid": conflicts,
         "unverified_ids": unverified,
         "errors_mm": errors,
+        "center_errors_mm": center_errors,
+        "span_axis_errors_mm": span_axis_errors,
         "passed": bool(errors)
         and not wrong
         and not conflicts

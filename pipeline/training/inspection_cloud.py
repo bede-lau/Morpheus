@@ -226,18 +226,38 @@ def _owners(capture, rows, active, side):
         & (cv2.erode(grid, kernel)[y, x] == ids)
         & (cv2.dilate(grid, kernel)[y, x] == ids)
     )
-    return labels, np.flatnonzero(inside)
+    edge = np.flatnonzero((ids > 0) & ~inside)
+    if len(edge):
+        proposals = np.pad(capture.labels, 1, constant_values=-1)
+        ex, ey = x[edge] + 1, y[edge] + 1
+        owner = proposals[ey, ex]
+        support = np.ones(len(edge), np.uint8)
+        rival = np.zeros(len(edge), bool)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx == dy == 0:
+                    continue
+                neighbor = proposals[ey + dy, ex + dx]
+                same = neighbor == owner
+                support += same
+                rival |= ~same & (neighbor != -1)
+        boundary = inside.copy()
+        boundary[edge] = (support >= 4) & ~rival
+        src = np.flatnonzero(boundary)
+    else:
+        src = np.flatnonzero(inside)
+    return labels, src, inside[src]
 
 
 def _points(views, index):
-    a, labels, src = views[index]
+    a, labels, src, core = views[index]
     x, y = a.pixels[src].T
     ids = labels[y, x]
     xyz = a.world[src]
     colors = a.colors[src]
     confirmed = np.full(len(src), -1, np.int16)
     conflict = np.zeros(len(src), bool)
-    for j, (b, other, _) in enumerate(views):
+    for j, (b, other, _, _) in enumerate(views):
         if j == index or np.linalg.norm(a.view.origin - b.view.origin) < 0.001:
             continue
         take, u, v, z = _project(b.view, xyz)
@@ -257,7 +277,7 @@ def _points(views, index):
     p = np.empty(valid.sum(), dtype=_POINT)
     p["preview_id"], p["xyz"], p["rgb"] = ids[valid], xyz[valid], colors[valid]
     p["view"], p["pixel"], p["witness"] = index, a.pixels[src[valid]], confirmed[valid]
-    return p
+    return p, core[valid]
 
 
 def reconstruct(frames, reports, inventory, *, sides=()):
@@ -300,9 +320,14 @@ def reconstruct(frames, reports, inventory, *, sides=()):
         last = stamp
         capture = _Capture(f, geometry_only=True)
         views.append((capture, *_owners(capture, r["regions"], active, side)))
-    points = np.concatenate([_points(views, i) for i in range(len(views))])
+    points, core = zip(*(_points(views, i) for i in range(len(views))), strict=True)
     return InspectionCloud(
-        *scope, _connected_samples(points, views[primary - 1][0].view)
+        *scope,
+        _connected_samples(
+            np.concatenate(points),
+            views[primary - 1][0].view,
+            core=np.concatenate(core),
+        ),
     )
 
 
@@ -332,21 +357,24 @@ def _coherent(view, xyz):
     return np.count_nonzero(np.bincount(labels[y, x]) >= 24) <= 1
 
 
-def _connected_samples(points, view):
-    """Veto the entire preview when two surfaces survive in one mask.
-
-    The same split as a size estimate applies to the combined cloud. A small
-    lobe can be a neighbour even below the enrollment support threshold.
-    Never assign its points to the larger patch by majority vote.
-    """
+def _connected_samples(points, view, *, core=None):
+    """Require a coherent core before accepting any corroborated edges."""
     order = np.argsort(points["preview_id"], kind="stable")
-    ids, first, counts = np.unique(
+    first, counts = np.unique(
         points["preview_id"][order], return_index=True, return_counts=True
-    )
-    keep = [
-        key
-        for key, start, count in zip(ids, first, counts, strict=True)
-        if count >= 24
-        and _coherent(view, points["xyz"][order[start : start + count]].astype(float))
-    ]
-    return points[np.isin(points["preview_id"], keep)]
+    )[1:]
+    keep = np.zeros(len(points), bool)
+    for start, count in zip(first, counts, strict=True):
+        indices = order[start : start + count]
+        interior = indices if core is None else indices[core[indices]]
+        if len(interior) < 24 or not _coherent(
+            view, points["xyz"][interior].astype(float)
+        ):
+            continue
+        if len(indices) > len(interior) and _coherent(
+            view, points["xyz"][indices].astype(float)
+        ):
+            keep[indices] = True
+        else:
+            keep[interior] = True
+    return points[keep]
