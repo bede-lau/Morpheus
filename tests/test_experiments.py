@@ -28,7 +28,8 @@ class ScenarioTests(unittest.TestCase):
         a = e.sample(c, 7)
         self.assertEqual(a, e.sample(c, 7))
         self.assertNotEqual(a, e.sample(c, 8))
-        self.assertEqual(a["objects"][0]["id"], "target-bowl")
+        self.assertEqual(a["objects"][0]["id"], "generated.target-bowl")
+        self.assertEqual(a["objects"][0]["role"], "target-bowl")
         self.assertEqual(c, self.config())
 
     def test_impossible_support_exhausts(self):
@@ -435,6 +436,163 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(
             len([o for o in scenario["objects"] if o["role"] == "target-bowl"]), 1
         )
+        self.assertEqual(len({o["id"] for o in scenario["objects"]}), len(scenario["objects"]))
+
+    def test_generated_ids_stay_distinct_from_saved_ids(self):
+        """Synthetic targets/distractors must not reuse saved IDs like target-bowl or distractor-0."""
+        c = self.config()
+        c["distractors"] = 3
+        c["surfaces"] = [
+            {"id": "table", "kind": "table", "height": 0.7, "bounds": [0, 0, 3, 3]}
+        ]
+        c["source"] = {
+            "revision": "src",
+            "replacements": [
+                {
+                    "id": "target-bowl",
+                    "assetId": "bowl",
+                    "asset": {"category": "bowl", "dimensions": [0.1, 0.1, 0.1]},
+                    "scale": 2,
+                },
+                {
+                    "id": "distractor-0",
+                    "assetId": "bowl",
+                    "asset": {"category": "bowl", "dimensions": [0.1, 0.1, 0.1]},
+                    "scale": 3,
+                },
+            ],
+        }
+        c["targetIds"] = {"bowl": None}
+        scenario = None
+        for index in range(40):
+            candidate = e.sample(c, index)
+            if candidate["status"] != "valid":
+                continue
+            if any(o["role"].startswith("distractor-") for o in candidate["objects"]):
+                scenario = candidate
+                break
+        self.assertIsNotNone(scenario, "expected a sample that emits generated distractors")
+        ids = [o["id"] for o in scenario["objects"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn("target-bowl", ids)
+        self.assertIn("distractor-0", ids)
+        self.assertIn("generated.target-bowl", ids)
+        target = next(o for o in scenario["objects"] if o["role"] == "target-bowl")
+        self.assertEqual(target["id"], "generated.target-bowl")
+        self.assertEqual(target["scale"], 1)
+        saved_distractor = next(o for o in scenario["objects"] if o["id"] == "distractor-0")
+        self.assertEqual(saved_distractor["role"], "saved-distractor-0")
+        self.assertEqual(saved_distractor["scale"], 3)
+        generated = [o for o in scenario["objects"] if o["role"].startswith("distractor-")]
+        self.assertTrue(generated)
+        for o in generated:
+            self.assertTrue(o["id"].startswith("generated."))
+            self.assertEqual(o["scale"], 1)
+
+    def test_carried_proxy_release_uses_place_at_not_tip(self):
+        """When tip XY overshoots placeAt, the sweep must still hit an obstacle at placeAt."""
+        c = self.config()
+        obj = {"id": "target-bowl", "asset": {"dimensions": [0.08, 0.08, 0.08]}}
+        scenario = {"objects": [obj]}
+        # Obstacle covers placeAt but sits outside the tip footprint (~0.415, 0).
+        c["room"] = {
+            "objects": [
+                {
+                    "position": [0.30, 0.0, 0.95],
+                    "size": [0.12, 0.12, 0.12],
+                    "enabled": True,
+                }
+            ]
+        }
+        carry = {
+            "objectId": "target-bowl",
+            "pickTime": 0,
+            "placeTime": 1.0,
+            "pickAt": [0.30, 0, 0.95],
+            "placeAt": [0.30, 0.0, 0.95],
+            "carryOffset": [0, 0, 0.05],
+        }
+        replay = {
+            "robot": "stretch",
+            "carried": [carry],
+            "frames": [
+                # Tip at armExtension 0 is ~0.415 m along +X — clear of the obstacle.
+                {"time": 0.0, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+                {"time": 0.9, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+            ],
+        }
+        self.assertIsNotNone(e.carried_collision(c, scenario, replay))
+
+    def test_prepared_assets_have_serverless_hash_fallback(self):
+        """Every prepared asset must hash without model.glb for Vercel preview."""
+        from pathlib import Path
+        from pipeline.simready import prepared_assets
+
+        for asset in prepared_assets():
+            self.assertTrue(
+                asset.get("geometrySha256"),
+                f"{asset['id']} needs geometrySha256 for serverless freeze",
+            )
+            self.assertEqual(
+                e.asset_content_hash(asset, Path("/tmp/missing-prepared-cache")),
+                asset["geometrySha256"],
+            )
+        book = next(a for a in prepared_assets() if a["id"] == "morpheus_book")
+        self.assertTrue(book["geometrySha256"])
+
+    def test_freeze_records_asset_ids(self):
+        """Frozen configs must retain assetIds so re-freeze keeps the same pool."""
+        from unittest.mock import patch
+
+        asset = {"id": "bowl-only", "category": "bowl", "dimensions": [0.1, 0.1, 0.1]}
+        base = {
+            "environmentRevision": "rev",
+            "seed": 1,
+            "repetitions": 1,
+            "distractors": 0,
+            "tasks": ["bowl"],
+            "robots": ["stretch"],
+            "edgeMargin": 0.02,
+            "gap": 0.01,
+            "surfaces": [
+                {
+                    "id": "sink",
+                    "kind": "sink",
+                    "height": 0.7,
+                    "bounds": [0, 0, 1, 1],
+                    "reviewed": True,
+                }
+            ],
+            "destinationIds": {"bowl": "sink"},
+            "targetIds": {"bowl": None},
+            "assets": [asset, {"id": "cup-x", "category": "cup", "dimensions": [0.1, 0.1, 0.1]}],
+            "source": {"revision": "src", "replacements": []},
+        }
+        body = {**base, "assetIds": ["bowl-only"]}
+
+        class FakeWorld:
+            mesh = {
+                "plane": (0, 0, 0),
+                "xs": __import__("numpy").array([0.0, 1.0]),
+                "ys": __import__("numpy").array([0.0, 1.0]),
+                "surface": __import__("numpy").zeros((2, 2)),
+                "top": __import__("numpy").zeros((2, 2)),
+            }
+
+        with (
+            patch.object(e, "defaults", return_value=dict(base)),
+            patch.object(e, "digest", return_value="deadbeef"),
+            patch.object(e, "implementation_identity", return_value={"code": "x"}),
+            patch.object(e, "EnvironmentStore") as store,
+            patch.object(e, "World", return_value=FakeWorld()),
+            patch("pipeline.room_mesh.GLB") as glb,
+            patch.object(e, "asset_content_hash", return_value="hash"),
+        ):
+            store.return_value.snapshot.return_value = {"scene": {"objects": []}}
+            glb.read_bytes.return_value = b"collider"
+            frozen = e.freeze(body)
+        self.assertEqual(frozen["assetIds"], ["bowl-only"])
+        self.assertEqual([a["id"] for a in frozen["assets"]], ["bowl-only"])
 
     def test_asset_hashes_fall_back_to_geometry_sha(self):
         """When model.glb is absent, freeze must use the prepared metadata geometrySha256."""

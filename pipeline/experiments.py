@@ -249,6 +249,7 @@ def freeze(body, scene_path=None):
         environmentRevision=base["environmentRevision"],
         source=base["source"],
         assets=assets,
+        assetIds=[a["id"] for a in assets],
     )
     # Freeze the full room so a saved experiment never reads a later edited scene.
     out["room"] = EnvironmentStore().snapshot()["scene"]
@@ -363,10 +364,13 @@ def sample(config, index):
             a for a in config["assets"] if category is None or a["category"] == category
         ]
         asset = copy.deepcopy(candidates[int(rng.integers(len(candidates)))])
+        # Only task targets and saved-* roles may reuse a saved object's identity/scale.
         original = (
             originals.get(config.get("targetIds", {}).get(category))
             if is_task_target
             else originals.get(role.removeprefix("saved-"))
+            if role.startswith("saved-")
+            else None
         )
         scale = (
             original.get("scale", 1)
@@ -375,7 +379,8 @@ def sample(config, index):
         )
         dims = np.array(asset["dimensions"]) * scale
         asset["dimensions"] = dims.tolist()
-        ident = original["id"] if original else role
+        # Period is excluded from saved IDs, so generated.* cannot collide with them.
+        ident = original["id"] if original else "generated." + role
         for attempt in range(200):
             surface = surfaces[int(rng.choice(len(surfaces), p=weights))]
             x0, y0, x1, y1 = surface["bounds"]
@@ -460,13 +465,10 @@ def carried_collision(config, scenario, replay):
         dx, dy, dz = obj["asset"]["dimensions"]
         radius = math.hypot(dx, dy) / 2
         previous = None
-        release_frame = None
         for frame in replay["frames"]:
             t = frame["time"]
             if t < carry["pickTime"] or t > carry["placeTime"]:
                 continue
-            if abs(t - carry["placeTime"]) <= abs((release_frame or frame)["time"] - carry["placeTime"]):
-                release_frame = frame
             x, y, z = frame["position"]
             lift = 0.98
             for moment, height in [
@@ -500,22 +502,10 @@ def carried_collision(config, scenario, replay):
             if hit is not None:
                 return hit
             previous = center
-        # Always sweep through the actual release point so the final lowering interval is covered.
-        # placeAt is already the object centre — do not add carryOffset again.
+        # Sweep to the rendered release centre (placeAt), not the release-frame tip —
+        # arm_pose_for can clamp extension so tip XY overshoots the recorded placement.
         if previous is not None:
             place = np.array(carry["placeAt"], float)
-            if release_frame is not None:
-                # Keep tip XY from the release pose; use the recorded place height.
-                x, y, z = release_frame["position"]
-                c, s = math.cos(release_frame["yaw"]), math.sin(release_frame["yaw"])
-                arm = ARM_MOUNT[0] + ARM_LINK * (ARM_BASE + release_frame["armExtension"])
-                place = np.array(
-                    [
-                        x + arm * c - ARM_MOUNT[1] * s,
-                        y + arm * s + ARM_MOUNT[1] * c,
-                        carry["placeAt"][2],
-                    ]
-                )
             hit = _proxy_hits(
                 config, scenario, obj, radius, dz, previous, place, carry["placeTime"]
             )
