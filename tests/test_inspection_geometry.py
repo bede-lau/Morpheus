@@ -252,3 +252,98 @@ def test_grades_use_verified_owners_and_independent_world_center(monkeypatch):
         == empty["span_axis_errors_mm"]
         == []
     )
+
+
+def _pr55_points(views, index):
+    a, labels, src, core = views[index]
+    x, y = a.pixels[src].T
+    ids, xyz, colors = labels[y, x], a.world[src], a.colors[src]
+    confirmed = np.full(len(src), -1, np.int16)
+    conflict = np.zeros(len(src), bool)
+    for j, (b, other, _, _) in enumerate(views):
+        if j == index or np.linalg.norm(a.view.origin - b.view.origin) < 0.001:
+            continue
+        take, u, v, z = geometry._project(b.view, xyz)
+        seen = b.view.depth[v, u]
+        valid = np.isfinite(seen) & (seen > 0)
+        delta = seen - z
+        agrees = valid & (np.abs(delta) <= 0.002)
+        match = other[v, u] == ids[take]
+        similar = np.max(np.abs(b.rgb[v, u] - colors[take]), axis=1) <= 25
+        conflict[take] |= (valid & (delta > 0.003)) | (
+            agrees & ~match & (other[v, u] > 0)
+        )
+        confirmed[take[agrees & match & similar]] = j
+    valid = (confirmed >= 0) & ~conflict
+    p = np.empty(valid.sum(), dtype=geometry._POINT)
+    p["preview_id"], p["xyz"], p["rgb"] = ids[valid], xyz[valid], colors[valid]
+    p["view"], p["pixel"], p["witness"] = index, a.pixels[src[valid]], confirmed[valid]
+    return p, core[valid]
+
+
+def _pr55_connected_samples(points, view, *, core=None):
+    order = np.argsort(points["preview_id"], kind="stable")
+    _, first, counts = np.unique(
+        points["preview_id"][order], return_index=True, return_counts=True
+    )
+    keep = np.zeros(len(points), bool)
+    for start, count in zip(first, counts, strict=True):
+        indices = order[start : start + count]
+        interior = indices if core is None else indices[core[indices]]
+        if len(interior) < 24 or not geometry._coherent(
+            view, points["xyz"][interior].astype(float)
+        ):
+            continue
+        if len(indices) > len(interior) and geometry._coherent(
+            view, points["xyz"][indices].astype(float)
+        ):
+            keep[indices] = True
+        else:
+            keep[interior] = True
+    return points[keep]
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_reconstruction_and_grade_exact_pr55_parity(monkeypatch, active):
+    bounds = BOUNDS + [(np.array([0.062, 0.010, 1.0]), np.array([0.127, 0.054, 1.0]))]
+    samples, reports, inv = plates(
+        monkeypatch, bounds, offsets=(0.0, 0.002, -0.002, 0.0005)
+    )
+    f = samples[1][0]
+    for channel in range(3):
+        f["rgb"][3:5, 2 + channel, channel] += 25 + channel % 2
+    samples[2][0]["depth"][5, 5:9] = [np.nan, 0.9981, 1.0021, 1.004]
+    side = reports.pop()
+    side["stamp"] = inv["stamp"] = 3
+    for i, row in enumerate(side["regions"]):
+        if i == 0:
+            row.update(
+                relocated_side_box=row["box"],
+                relocated_surface={},
+                relocated_side_stamp=4,
+            )
+    for row in inv["records"]:
+        row.update(last_seen=3, current=active)
+
+    frames = [f for f, _, _ in samples]
+    with monkeypatch.context() as m:
+        m.setattr(geometry, "_points", _pr55_points)
+        m.setattr(geometry, "_connected_samples", _pr55_connected_samples)
+        expected = geometry.reconstruct(frames, reports, inv, sides=[side])
+    actual = geometry.reconstruct(frames, reports, inv, sides=[side])
+    assert actual.points.dtype == expected.points.dtype
+    assert actual.points.tobytes() == expected.points.tobytes()
+    assert bool(len(actual.points)) is active
+    if active:
+        assert set(actual.points["preview_id"]) == {7, 8}
+        assert 3 in actual.points["witness"]
+    grade_args = (
+        [samples[0]] * 3 + samples[:-1],
+        [reports[0]] * 3 + reports,
+        bounds,
+        samples[-1:],
+        (),
+    )
+    assert api["grade_cloud"](actual, *grade_args) == api["grade_cloud"](
+        expected, *grade_args
+    )

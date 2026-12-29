@@ -265,12 +265,15 @@ def _points(views, index):
         valid = np.isfinite(seen) & (seen > 0)
         delta = seen - z
         agrees = valid & (np.abs(delta) <= 0.002)
-        match = other[v, u] == ids[take]
-        similar = np.max(np.abs(b.rgb[v, u] - colors[take]), axis=1) <= 25
+        target_ids = other[v, u]
+        match = target_ids == ids[take]
+        difference = b.rgb[v, u] - colors[take]
+        red, green, blue = np.abs(difference).T
+        similar = (red <= 25) & (green <= 25) & (blue <= 25)
         # A nearer object may occlude this sample. Measured free space or a
         # conflicting ID at the same depth contradicts it.
         conflict[take] |= (valid & (delta > 0.003)) | (
-            agrees & ~match & (other[v, u] > 0)
+            agrees & ~match & (target_ids > 0)
         )
         confirmed[take[agrees & match & similar]] = j
     valid = (confirmed >= 0) & ~conflict
