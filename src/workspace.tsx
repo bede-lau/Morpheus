@@ -109,9 +109,11 @@ export default function App(){
  },[mode,environmentKey,retry]);
  useEffect(()=>{
    const controller=new AbortController();
+   // Clear a stale pending flag from an aborted normal rollout before the experiment guard returns.
+   setReplayPending(false);
    // Keep an active experiment trial/replay intact when robot sync changes mid-session.
    if(experimentOpen)return()=>controller.abort();
-   setReplay(null);simulation.current?.clearReplay();setPlaying(false);setTime(0);setReplayOrigin(null);setReplayPending(false);
+   setReplay(null);simulation.current?.clearReplay();setPlaying(false);setTime(0);setReplayOrigin(null);
    if(!ready){setReplayStatus('Waiting for environment');return()=>controller.abort()}
    if(mode==='demo'){setReplay(createPlacedDemoReplay(robot,viewer.current?.mesh));setReplayOrigin('demo');setReplayStatus('Illustrative motion');return()=>controller.abort()}
    if(!environment)return()=>controller.abort();
@@ -151,11 +153,15 @@ export default function App(){
  useEffect(()=>{try{localStorage.setItem(POV_LAYOUT_KEY,JSON.stringify({widthFraction:povLayout.widthFraction,right:povLayout.right,bottom:povLayout.bottom}))}catch{/* storage unavailable */}},[povLayout]);
  useEffect(()=>{
    if(mode!=='backend'||!ready||!environment||!viewer.current)return;
-   const controller=new AbortController(),objects=new SavedObjectLayer(viewer.current);savedObjects.current=objects;objects.root.visible=layer!=='collisions';
+   // Skip remount work while an experiment owns the scene; keep its layer and binding.
+   if(experimentActive.current)return;
+   const controller=new AbortController(),previous=savedObjects.current,objects=new SavedObjectLayer(viewer.current);
+   savedObjects.current=objects;objects.root.visible=layer!=='collisions';
+   if(previous&&previous!==objects)previous.dispose();
    let revision=-1,busy=false;
    const refresh=async()=>{if(busy||experimentActive.current)return;busy=true;try{const data=parseSavedObjects(await getJson('/api/objects/scene'+envQuery(environment.id),controller.signal),environment);if(controller.signal.aborted||experimentActive.current)return;if(data.revision!==revision){await objects.load(data);if(controller.signal.aborted||experimentActive.current)return;revision=data.revision;simulation.current?.setCarriedObjects(objects)}setObjectCount(data.replacements.length);setObjectStatus(data.replacements.length?`${data.replacements.length} SimReady objects · visual replacements · interactions unvalidated`:'No saved SimReady replacements');}catch(e){if(!controller.signal.aborted)setObjectStatus(`Saved objects unavailable: ${e instanceof Error?e.message:String(e)}`)}finally{busy=false}};
    setObjectStatus('Checking saved objects…');setObjectCount(0);void refresh();const interval=setInterval(()=>void refresh(),15000);
-   return()=>{controller.abort();clearInterval(interval);simulation.current?.setCarriedObjects(null);objects.dispose();savedObjects.current=null};
+   return()=>{controller.abort();clearInterval(interval);if(experimentActive.current&&savedObjects.current===objects){if(experimentLayer.current)simulation.current?.setCarriedObjects(experimentLayer.current);return}simulation.current?.setCarriedObjects(null);objects.dispose();if(savedObjects.current===objects)savedObjects.current=null};
  },[mode,ready,environmentKey,environment?.visual.sourceSha256,replayRetry]);
  useEffect(()=>{if(savedObjects.current)savedObjects.current.root.visible=layer!=='collisions'&&!experimentOpen},[layer,ready,environmentKey,experimentOpen]);
  useEffect(()=>{if(replay)simulation.current?.setReplay(replay);else simulation.current?.clearReplay()},[replay,ready]);
@@ -230,7 +236,7 @@ export default function App(){
       <p className="hint">{mode==='backend'?`${environment?.scene.objects.length??0} collision shapes${objectCount>0?` · ${objectCount} real object${objectCount>1?'s':''}`:''}${environment?` · revision ${environment.revision.slice(0,10)}`:''}`:'500k splats'}</p>
       {mode==='backend'&&<p className="hint">{objectStatus}. <a href="/?view=objects">Swap in objects</a></p>}
       <dl className="facts"><div><dt>MuJoCo compile</dt><dd>{mode==='demo'?'Not run':String(environment?.validation.compile??'Not run')}</dd></div><div><dt>Floor contact probe</dt><dd>{mode==='demo'?'Not run':String((environment?.validation.dropProbe as {status?:string})?.status??'Not run')}</dd></div><div><dt>Physical scale</dt><dd>{mode==='backend'&&environment?.scene.source.scaleConfirmed?'Verified':'Assumed'}</dd></div></dl>
-      <button onClick={()=>{backend.refresh();setReplayRetry(v=>v+1)}}><RotateCcw size={15}/>Refresh from service</button>
+      <button onClick={()=>{if(experimentOpen)closeExperiment();backend.refresh();setReplayRetry(v=>v+1)}}><RotateCcw size={15}/>Refresh from service</button>
       {mode==='backend'&&!SERVERLESS&&<button onClick={()=>{setPlaying(false);setExperimentOpen(true)}}>Robustness</button>}
       {mode==='backend'&&SERVERLESS&&<button disabled title={ROBUSTNESS_UNAVAILABLE_MESSAGE} style={{opacity:0.5,cursor:'not-allowed'}}>Robustness</button>}
       <button onClick={()=>changeMode(mode==='backend'?'demo':'backend')}>{mode==='backend'?'Open illustrative demo':'Connect to backend'}</button>

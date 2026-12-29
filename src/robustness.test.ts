@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultAssetIds, destinationsAfterRemove } from './robustness';
+import { defaultAssetIds, destinationsAfterRemove, restoreAssetSelection } from './robustness';
 
 test('removing a destination reassigns each task to a surviving surface of its kind', () => {
   const surfaces = [
@@ -38,4 +38,31 @@ test('default asset selection matches the backend bowl/cup/plate/mug/spoon pool'
   ]);
   assert.deepEqual(ids, ['bowl-a', 'spoon-a', 'mug-a']);
   assert.ok(!ids.includes('book'));
+});
+
+test('restoring config drops unavailable asset IDs and reports missing task coverage', () => {
+  const assets = [
+    { id: 'bowl-a', category: 'bowl' },
+    { id: 'cup-a', category: 'cup' },
+  ];
+  const restored = restoreAssetSelection(
+    ['bowl-a', 'gone-plate', 'cup-a'],
+    assets,
+    ['bowl', 'cup', 'plate'],
+  );
+  assert.deepEqual(restored.assetIds, ['bowl-a', 'cup-a']);
+  assert.deepEqual(restored.removed, ['gone-plate']);
+  assert.deepEqual(restored.missingTasks, ['plate']);
+});
+
+test('restoring config falls back to defaults when every saved ID is gone', () => {
+  const assets = [
+    { id: 'bowl-a', category: 'bowl' },
+    { id: 'book', category: 'book' },
+    { id: 'spoon-a', category: 'spoon' },
+  ];
+  const restored = restoreAssetSelection(['retired'], assets, ['bowl']);
+  assert.deepEqual(restored.assetIds, ['bowl-a', 'spoon-a']);
+  assert.deepEqual(restored.removed, ['retired']);
+  assert.deepEqual(restored.missingTasks, []);
 });

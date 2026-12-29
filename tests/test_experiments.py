@@ -263,12 +263,24 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(raster_path.exists(), "raster.py must exist in pipeline/")
         raster_content = raster_path.read_bytes()
         identity = e.implementation_identity()
-        all_content = b"".join(
-            (root / name).read_bytes()
-            for name in ("experiments.py", "task_planner.py", "landmarks.py", "room_mesh.py", "raster.py")
+        files = (
+            "experiments.py",
+            "task_planner.py",
+            "landmarks.py",
+            "room_mesh.py",
+            "raster.py",
+            "calibrated_room.py",
         )
+        for name in files:
+            self.assertTrue((root / name).exists(), f"{name} must exist in pipeline/")
+        all_content = b"".join((root / name).read_bytes() for name in files)
         expected_hash = hashlib.sha256(all_content).hexdigest()
         self.assertEqual(identity["code"], expected_hash)
+        # Rotation helper is hashed so changing it invalidates resume identity.
+        without_calibration = hashlib.sha256(
+            b"".join((root / name).read_bytes() for name in files if name != "calibrated_room.py")
+        ).hexdigest()
+        self.assertNotEqual(identity["code"], without_calibration)
 
     def test_carried_proxy_uses_rotated_room_box_extents(self):
         """A 90° Z-rotated thin box must collide at its long-axis tip, matching the pre-rotated size."""
@@ -357,6 +369,72 @@ class ScenarioTests(unittest.TestCase):
             ],
         }
         self.assertIsNotNone(e.carried_collision(c, scenario, replay))
+
+    def test_carried_proxy_release_ignores_carry_offset_height(self):
+        """placeAt is already the object centre; adding carryOffset would false-hit overhead boxes."""
+        c = self.config()
+        obj = {"id": "target-bowl", "asset": {"dimensions": [0.1, 0.1, 0.1]}}
+        scenario = {"objects": [obj]}
+        # 2 cm overhead box centred at z=1.10; a 10 cm object released at z=1.00 clears it.
+        c["room"] = {
+            "objects": [
+                {
+                    "position": [0.41516, 0.0, 1.10],
+                    "size": [0.3, 0.3, 0.02],
+                    "enabled": True,
+                }
+            ]
+        }
+        carry = {
+            "objectId": "target-bowl",
+            "pickTime": 0,
+            "placeTime": 1.0,
+            "pickAt": [0.415, 0, 1.00],
+            "placeAt": [0.41516, 0.0, 1.00],
+            "carryOffset": [0, 0, 0.05],
+        }
+        replay = {
+            "robot": "stretch",
+            "carried": [carry],
+            "frames": [
+                {"time": 0.0, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+                {"time": 0.9, "position": [0, 0.02, 0], "yaw": 0, "armExtension": 0},
+            ],
+        }
+        self.assertIsNone(e.carried_collision(c, scenario, replay))
+
+    def test_unselected_saved_objects_do_not_reuse_task_roles(self):
+        """A saved ID of target-bowl must not collide with the selected task role."""
+        c = self.config()
+        c["surfaces"] = [
+            {"id": "table", "kind": "table", "height": 0.7, "bounds": [0, 0, 2, 2]}
+        ]
+        c["source"] = {
+            "revision": "src",
+            "replacements": [
+                {
+                    "id": "target-bowl",
+                    "assetId": "bowl",
+                    "asset": {"category": "bowl", "dimensions": [0.1, 0.1, 0.1]},
+                    "scale": 1,
+                },
+                {
+                    "id": "other-bowl",
+                    "assetId": "bowl",
+                    "asset": {"category": "bowl", "dimensions": [0.1, 0.1, 0.1]},
+                    "scale": 1,
+                },
+            ],
+        }
+        c["targetIds"] = {"bowl": "other-bowl"}
+        scenario = e.sample(c, 0)
+        self.assertEqual(scenario["status"], "valid")
+        by_id = {o["id"]: o["role"] for o in scenario["objects"]}
+        self.assertEqual(by_id["other-bowl"], "target-bowl")
+        self.assertEqual(by_id["target-bowl"], "saved-target-bowl")
+        self.assertEqual(
+            len([o for o in scenario["objects"] if o["role"] == "target-bowl"]), 1
+        )
 
     def test_asset_hashes_fall_back_to_geometry_sha(self):
         """When model.glb is absent, freeze must use the prepared metadata geometrySha256."""

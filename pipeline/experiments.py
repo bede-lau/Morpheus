@@ -55,6 +55,7 @@ def implementation_identity():
                     "landmarks.py",
                     "room_mesh.py",
                     "raster.py",
+                    "calibrated_room.py",
                 )
             )
         ).hexdigest(),
@@ -342,8 +343,10 @@ def sample(config, index):
     # saved object IDs may legally start with that string.
     roles = [("target-" + t, t, True) for t in config["tasks"]]
     selected = {config.get("targetIds", {}).get(t) for t in config["tasks"]}
+    # Namespace unselected saved roles so an ID like "target-bowl" cannot collide
+    # with the task role that evaluate/world.by_id resolve.
     roles += [
-        (ident, o.get("asset", {}).get("category"), False)
+        ("saved-" + ident, o.get("asset", {}).get("category"), False)
         for ident, o in originals.items()
         if ident not in selected
         and any(
@@ -363,7 +366,7 @@ def sample(config, index):
         original = (
             originals.get(config.get("targetIds", {}).get(category))
             if is_task_target
-            else originals.get(role)
+            else originals.get(role.removeprefix("saved-"))
         )
         scale = (
             original.get("scale", 1)
@@ -498,22 +501,20 @@ def carried_collision(config, scenario, replay):
                 return hit
             previous = center
         # Always sweep through the actual release point so the final lowering interval is covered.
+        # placeAt is already the object centre — do not add carryOffset again.
         if previous is not None:
-            place = np.array(carry["placeAt"], float) + np.array(carry["carryOffset"], float)
+            place = np.array(carry["placeAt"], float)
             if release_frame is not None:
                 # Keep tip XY from the release pose; use the recorded place height.
                 x, y, z = release_frame["position"]
                 c, s = math.cos(release_frame["yaw"]), math.sin(release_frame["yaw"])
                 arm = ARM_MOUNT[0] + ARM_LINK * (ARM_BASE + release_frame["armExtension"])
-                place = (
-                    np.array(
-                        [
-                            x + arm * c - ARM_MOUNT[1] * s,
-                            y + arm * s + ARM_MOUNT[1] * c,
-                            carry["placeAt"][2],
-                        ]
-                    )
-                    + carry["carryOffset"]
+                place = np.array(
+                    [
+                        x + arm * c - ARM_MOUNT[1] * s,
+                        y + arm * s + ARM_MOUNT[1] * c,
+                        carry["placeAt"][2],
+                    ]
                 )
             hit = _proxy_hits(
                 config, scenario, obj, radius, dz, previous, place, carry["placeTime"]
