@@ -131,17 +131,68 @@ def _clip(vertices, distance):
     return [np.array((polygon[0], polygon[i], polygon[i+1])) for i in range(1, len(polygon)-1)]
 
 
-def _draw(triangles, color, depth, rgb, projection):
+def _surface_maps(model, visuals, maps):
+    """Bind per-corner UVs to the original visual, never to a collision hull."""
+    surfaces = {}
+    for name, (uv, image) in maps.items():
+        matches = [(body, triangles, color) for body, triangles, color in visuals
+                   if model.body(body).name == name]
+        if not name or len(matches) != 1:
+            raise ValueError("Expected one named visual for each surface map")
+        body, triangles, color = matches[0]
+        uv = np.array(uv, dtype=np.float64, copy=True)
+        image = np.asarray(image)
+        if uv.shape != (len(triangles), 3, 2) or not np.isfinite(uv).all():
+            raise ValueError("Expected a finite UV pair per triangle corner")
+        if image.ndim != 3 or image.shape[2] != 3 or not image.size or image.dtype != np.uint8:
+            raise ValueError("Expected a nonempty uint8 RGB texture")
+        image = image.copy()
+        uv.setflags(write=False)
+        image.setflags(write=False)
+        surfaces[body] = (color, (uv, image))
+    return surfaces
+
+
+def _shade(rgb, faces, x0, y0, x, y, den, inverse, uv, image):
+    """Sample only depth winners, with perspective-correct UVs and repeat wrap."""
+    row, col = np.nonzero(faces >= 0)
+    # Bound temporary gathers even if a close-up occupies the entire frame.
+    for start in range(0, len(row), 65536):
+        sl = slice(start, start + 65536)
+        i = faces[row[sl], col[sl]]
+        px, py = col[sl] + x0, row[sl] + y0
+        u, v = px - x[i, 2], py - y[i, 2]
+        a = ((y[i, 1] - y[i, 2]) * u + (x[i, 2] - x[i, 1]) * v) / den[i]
+        b = ((y[i, 2] - y[i, 0]) * u + (x[i, 0] - x[i, 2]) * v) / den[i]
+        weights = np.column_stack((a, b, 1 - a - b)) * inverse[i]
+        coords = np.einsum("ij,ijk->ik", weights, uv[i]) / weights.sum(1, keepdims=True)
+        # GLB v=0 is the top row. Wrap after interpolation to preserve seams.
+        size = np.array([image.shape[1], image.shape[0]])
+        tx, ty = np.floor((coords % 1) * size).astype(np.intp).T % size[:, None]
+        rgb[py, px] = image[ty, tx]
+
+
+def _draw(triangles, color, depth, rgb, projection, *, surface=None):
     if not len(triangles):
         return
     partial = triangles[:, :, 2].min(axis=1) < NEAR
-    clipped = [(t,i) for i in np.flatnonzero(partial) if triangles[i,:,2].max()>=NEAR
-               for t in _clip(triangles[i],NEAR)]
+    if surface is not None:
+        uv, image = surface
+    clipped = []
+    for i in np.flatnonzero(partial):
+        if triangles[i, :, 2].max() >= NEAR:
+            # A clipped edge introduces vertices with new texture coordinates.
+            verts = triangles[i] if surface is None else np.column_stack((triangles[i], uv[i]))
+            clipped.extend((t, i) for t in _clip(verts, NEAR))
     triangles = triangles[~partial]
     if color.ndim==2:
         color = color[[*np.flatnonzero(~partial),*(i for _,i in clipped)]]
     if clipped:
-        triangles = np.concatenate((triangles, np.array([t for t,_ in clipped])))
+        triangles = np.concatenate((triangles, np.array([t[:, :3] for t,_ in clipped])))
+    if surface is not None and partial.any():
+        uv = uv[~partial]
+        if clipped:
+            uv = np.concatenate((uv, np.array([t[:, 3:] for t, _ in clipped])))
     if not len(triangles):
         return
     inverse = 1/triangles[:, :, 2]
@@ -154,6 +205,12 @@ def _draw(triangles, color, depth, rgb, projection):
     ymax = np.floor(y.max(axis=1)).clip(-1, height-1).astype(int)
     den = (y[:, 1]-y[:, 2])*(x[:, 0]-x[:, 2]) + (x[:, 2]-x[:, 1])*(y[:, 0]-y[:, 2])
     visible = (xmin <= xmax) & (ymin <= ymax) & (np.abs(den) > 1e-8)
+    if surface is not None:
+        if not visible.any():
+            return
+        left, top = xmin[visible].min(), ymin[visible].min()
+        faces = np.full((ymax[visible].max() + 1 - top, xmax[visible].max() + 1 - left),
+                        -1, dtype=np.int32)
     for i in np.flatnonzero(visible):
         x0, x1, y0, y1 = xmin[i], xmax[i]+1, ymin[i], ymax[i]+1
         u, v = gx[:, x0:x1]-x[i, 2], gy[y0:y1, :]-y[i, 2]
@@ -165,7 +222,12 @@ def _draw(triangles, color, depth, rgb, projection):
         d = depth[y0:y1, x0:x1]
         take = inside & (inv > d)
         d[take] = inv[take]
-        rgb[y0:y1, x0:x1][take] = color[i] if color.ndim==2 else color
+        if surface is None:
+            rgb[y0:y1, x0:x1][take] = color[i] if color.ndim==2 else color
+        else:
+            faces[y0-top:y1-top, x0-left:x1-left][take] = i
+    if surface is not None:
+        _shade(rgb, faces, left, top, x, y, den, inverse, uv, image)
 
 
 _X = np.arange(WIDTH)[None, :]
@@ -173,9 +235,12 @@ _Y = np.arange(HEIGHT)[:, None]
 
 
 class HeadCamera:
-    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1, pose=None, scan=None, work_volume=None):
+    def __init__(self, model, *, kitchen=False, manipulating=False, visuals=(), scale=1,
+                 pose=None, scan=None, work_volume=None, surface_maps=None):
         self.scan = scan
-        self.scan_free = np.array(WORK_VOLUMES["manipulation"] if work_volume is None else work_volume)
+        if work_volume is None:
+            work_volume = WORK_VOLUMES.get("manipulation", WORK_VOLUMES["kitchen"])
+        self.scan_free = np.array(work_volume)
         self.pose = _MOUNT if pose is None else pose
         self.mount = model.body("pelvis").id
         # Box in the mount frame where the simulation replaces the scan.
@@ -192,6 +257,7 @@ class HeadCamera:
         self._shapes_key = self._drawn_shapes = None
         self._backdrop_info = None
         self.visuals = visuals
+        self._surfaces = _surface_maps(model, visuals, surface_maps) if surface_maps else {}
         self._closer = None
         self._optics(scale)
 
@@ -204,6 +270,30 @@ class HeadCamera:
         self.projection = fx,fy,cx,cy,gx,gy
         self.rays = _BASE_RAYS if scale==1 and self.pose is _MOUNT else np.stack(np.broadcast_arrays(
             (gx-cx)/fx,(gy-cy)/fy,np.ones((self.height,self.width))),axis=-1) @ self.pose[:3,:3].T
+
+    @property
+    def _mount_transform(self):
+        """The renderer and the measured-room camera share one calibration."""
+        return self.pose
+
+    @_mount_transform.setter
+    def _mount_transform(self, value):
+        pose = np.array(value, dtype=float, copy=True)
+        if pose.shape != (4, 4) or not np.isfinite(pose).all():
+            raise ValueError("Expected a finite 4x4 mount transform")
+        pose.setflags(write=False)
+        self.pose = pose
+        self._closer = self._scan_key = self._scan = self._backdrop_info = None
+        self._shapes_key = self._drawn_shapes = self.first_frame = None
+        self._optics(self.pixel_scale)
+
+    def offset_eye(self, right_m):
+        """Return a separate virtual eye translated along the camera's right axis."""
+        eye = copy(self)
+        pose = self.pose.copy()
+        pose[:3, 3] += right_m * pose[:3, 0]
+        eye._mount_transform = pose
+        return eye
 
     def closer(self):
         """The same camera with twice the detail, for a second look. Made once, when first needed."""
@@ -267,7 +357,11 @@ class HeadCamera:
         for body, triangles, color in self.visuals:
             rotation = data.xmat[body].reshape(3,3)
             vertices = triangles @ (to_camera.T @ rotation).T + (data.xpos[body]-origin) @ to_camera
-            _draw(vertices,color,inverse,rgb,self.projection)
+            # An explicit material override (e.g. a solid segmentation pass)
+            # replaces the texture too. The camera never publishes face IDs.
+            original, surface = self._surfaces.get(body, (None, None))
+            _draw(vertices, color, inverse, rgb, self.projection,
+                  surface=surface if color is original else None)
         active = inverse > np.float32(1/FAR)
         if self.scan is not None:
             room_rgb,room_inverse = self._shapes(data,origin,to_camera)

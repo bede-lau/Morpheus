@@ -1,0 +1,111 @@
+"""Stage anonymous single and paired images from displayed RGB tracks.
+
+No truth files, embeddings, candidate names or simulator state are consulted.
+The complete clip is used. Captions are offline proposals only.
+"""
+
+import argparse
+import hashlib
+import json
+import sys
+from math import ceil, floor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image, ImageOps
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pipeline.training.track_views import select_views
+
+
+def _tile(frame, box):
+    x, y, u, v = box
+    if not (0 <= x < u <= frame.width and 0 <= y < v <= frame.height):
+        raise ValueError("Track outside RGB frame")
+    pad = max(2, round(max(u - x, v - y) * 0.08))
+    patch = frame.crop(
+        (
+            max(0, floor(x) - pad),
+            max(0, floor(y) - pad),
+            min(frame.width, ceil(u) + pad),
+            min(frame.height, ceil(v) + pad),
+        )
+    )
+    return ImageOps.pad(
+        patch, (224, 224), method=Image.Resampling.BICUBIC, color=(127, 127, 127)
+    )
+
+
+def _write(folder, image):
+    # Rebuild the RGB image to discard camera tags and PNG text chunks.
+    data = image.tobytes()
+    name = hashlib.sha256(data).hexdigest() + ".png"
+    if folder is not None:
+        Image.frombytes("RGB", image.size, data).save(folder / name)
+    return name
+
+
+def prepare(clip, rows, output=None):
+    """Produce a manifest or recompute it from pixels for independent grading."""
+    runs = select_views(rows)
+    requests = {}
+    for run in runs:
+        for view in run["views"]:
+            requests.setdefault(view["frame"], []).append(view)
+    for t, views in requests.items():
+        with Image.open(clip / f"{t}.png", formats=("PNG",)) as source:
+            rgb = source.convert("RGB")
+        for view in views:
+            view["image"] = _tile(rgb, view["box"])
+    for run in runs:
+        pair = Image.new("RGB", (456, 224), (127, 127, 127))
+        seen = set()
+        for i, view in enumerate(run["views"]):
+            tile = view.pop("image")
+            pair.paste(tile, (232 * i, 0))
+            digest = _write(output / "single" if output else None, tile)
+            view["crop"] = digest
+            if tile.getextrema() != ((127, 127),) * 3:
+                seen.add(digest)
+        run["panel"] = (
+            _write(output / "paired" if output else None, pair)
+            if len(seen) == 2
+            else None
+        )
+    return runs
+
+
+def stage(root, reports, output):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        target = Path(tmp) / "crops"
+        for kind in ("single", "paired"):
+            (target / kind).mkdir(parents=True)
+        manifest = {}
+        for path in sorted(reports.glob("*.json")):
+            clip = path.stem
+            if clip in ("", ".", ".."):
+                raise ValueError("Invalid clip filename")
+            data = json.loads(path.read_text())
+            if data["clip"] != clip or data["start_frame"] != 0:
+                raise ValueError("Mismatched track report")
+            manifest[clip] = prepare(root / clip, data["rows"], target)
+        if not manifest:
+            raise ValueError("No display reports")
+        (target / "manifest.json").write_text(json.dumps(manifest, allow_nan=False))
+        target.rename(output)
+    return manifest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("root", "reports", "output"):
+        parser.add_argument("--" + key, type=Path, required=True)
+    result = stage(**vars(parser.parse_args()))
+    print(json.dumps({"clips": len(result), "runs": sum(map(len, result.values()))}))
+
+
+if __name__ == "__main__":
+    main()

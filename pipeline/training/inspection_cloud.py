@@ -1,0 +1,352 @@
+"""Historical RGB-D surface reconstructions for frozen simulated inspections.
+
+Every stored colour comes from a real ray corroborated by at least one other
+camera location. Unobserved areas remain empty. These are preview IDs only.
+"""
+
+import sqlite3
+from collections import Counter
+from contextlib import closing
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .angle_survey import _LIMIT, _POINTS, _Capture, _separated
+from .preview_detail import _frame
+from .preview_memory import _stamp
+from .room_inventory import _View
+
+_POINT = np.dtype(
+    [
+        ("preview_id", "<i4"),
+        ("xyz", "<f4", 3),
+        ("rgb", "u1", 3),
+        ("view", "u1"),
+        ("pixel", "<i4", 2),
+        ("witness", "u1"),
+    ]
+)
+_MAX = 8 * _LIMIT * _POINTS
+_TABLE = """CREATE TABLE IF NOT EXISTS inspection_cloud_v1 (
+ room TEXT NOT NULL, digest TEXT NOT NULL, stamp NUMERIC NOT NULL,
+ n INTEGER NOT NULL, checksum BLOB NOT NULL, data BLOB NOT NULL,
+ PRIMARY KEY(room,digest,stamp)) WITHOUT ROWID"""
+
+
+def _scope(room, digest, stamp):
+    if (
+        not isinstance(room, str)
+        or not room.strip()
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or bytes.fromhex(digest).hex() != digest
+    ):
+        raise ValueError("Invalid room or preview reference")
+    return room, digest, _stamp(stamp)
+
+
+def _checksum(scope, data):
+    # Accidentally moving a BLOB to another room or stamp must invalidate it.
+    # SQLite NUMERIC can read an integral floating timestamp back as int.
+    room, digest, stamp = scope
+    tag = f"{digest}/{stamp.as_integer_ratio()}/{room}".encode()
+    check = sha256(len(tag).to_bytes(8, "little") + tag)
+    check.update(data)
+    return check.digest()
+
+
+def _project(view, xyz):
+    cam = (xyz - view.origin) @ view.rotation
+    uv = cam @ view.k.T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xy = np.rint(uv[:, :2] / uv[:, 2:])
+    h, w = view.depth.shape
+    take = np.flatnonzero(
+        (cam[:, 2] > 0)
+        & (xy[:, 0] >= 0)
+        & (xy[:, 0] < w)
+        & (xy[:, 1] >= 0)
+        & (xy[:, 1] < h)
+    )
+    x, y = xy[take].astype(np.intp).T
+    return take, x, y, cam[take, 2]
+
+
+@dataclass(frozen=True)
+class InspectionCloud:
+    """Detached partial surfaces. A saved snapshot can never assert visibility."""
+
+    room_id: str
+    reference_digest: str
+    stamp: int | float
+    points: np.ndarray
+
+    def __post_init__(self):
+        scope = _scope(self.room_id, self.reference_digest, self.stamp)
+        object.__setattr__(self, "stamp", scope[2])
+        p = self.points
+        if (
+            not isinstance(p, np.ndarray)
+            or p.dtype != _POINT
+            or p.ndim != 1
+            or len(p) > _MAX
+            or not np.isfinite(p["xyz"]).all()
+            or np.any(p["preview_id"] <= 0)
+            or np.any(p["pixel"] < 0)
+            or np.any(p["view"] >= 8)
+            or np.any(p["witness"] >= 8)
+            or np.any(p["view"] == p["witness"])
+        ):
+            raise ValueError("Invalid inspection points")
+        # Immutable storage, including after a callback reuses its buffers.
+        object.__setattr__(self, "points", np.frombuffer(p.tobytes(), dtype=_POINT))
+
+    def surfaces(self):
+        """Visible world-axis bounds in metres. No extrapolation through occlusion."""
+        p = self.points
+        order = np.argsort(p["preview_id"], kind="stable")
+        keys, first, counts = np.unique(
+            p["preview_id"][order], return_index=True, return_counts=True
+        )
+        xyz = p["xyz"][order]
+        lo = np.minimum.reduceat(xyz, first, axis=0)
+        hi = np.maximum.reduceat(xyz, first, axis=0)
+        return [
+            {
+                "preview_id": int(k),
+                "samples": int(n),
+                "lower_m": a.tolist(),
+                "upper_m": b.tolist(),
+                "visible_span_m": (b - a).tolist(),
+            }
+            for k, n, a, b in zip(keys, counts, lo, hi, strict=True)
+        ]
+
+    def render(self, intrinsics, world_from_camera, shape):
+        """Project historical rays to a virtual view. Zero IDs mean no data."""
+        h, w = shape
+        if (
+            type(h) is not int
+            or type(w) is not int
+            or min(h, w) <= 0
+            or h * w > 12_000_000
+        ):
+            raise ValueError("Invalid image size")
+        rgb = np.zeros((h, w, 3), np.uint8)
+        depth = np.zeros((h, w), np.float32)
+        labels = np.zeros((h, w), np.int32)
+        view = _View(depth, intrinsics, world_from_camera)
+        take, x, y, z = _project(view, self.points["xyz"])
+        # A nearer sample owns the pixel regardless of input order.
+        order = np.lexsort((z, y * w + x))
+        flat = (y * w + x)[order]
+        front = order[np.flatnonzero(np.diff(flat, prepend=-1))]
+        dst = y[front], x[front]
+        p = self.points[take[front]]
+        rgb[dst], depth[dst], labels[dst] = p["rgb"], z[front], p["preview_id"]
+        return rgb, depth, labels
+
+    def save(self, path):
+        """Append one immutable observation to a separate local SQLite archive."""
+        data = self.points.tobytes()
+        with closing(sqlite3.connect(Path(path).absolute())) as db, db:
+            db.execute(_TABLE)
+            db.execute(
+                "INSERT INTO inspection_cloud_v1 VALUES (?,?,?,?,?,?)",
+                (
+                    self.room_id,
+                    self.reference_digest,
+                    self.stamp,
+                    len(self.points),
+                    _checksum(
+                        _scope(self.room_id, self.reference_digest, self.stamp), data
+                    ),
+                    data,
+                ),
+            )
+
+    @classmethod
+    def load(cls, path, *, room_id, reference_digest, stamp):
+        scope = _scope(room_id, reference_digest, stamp)
+        with closing(
+            sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX * _POINT.itemsize + 65536)
+            row = db.execute(
+                "SELECT n,checksum,data FROM inspection_cloud_v1 WHERE room=? AND digest=? AND stamp=?",
+                scope,
+            ).fetchone()
+        if row is None:
+            raise KeyError("No reconstruction for this inventory")
+        n, checksum, data = row
+        if (
+            type(n) is not int
+            or not 0 <= n <= _MAX
+            or not isinstance(data, bytes)
+            or len(data) != n * _POINT.itemsize
+            or _checksum(scope, data) != checksum
+        ):
+            raise ValueError("Damaged reconstruction")
+        return cls(*scope, np.frombuffer(data, dtype=_POINT))
+
+
+def _owners(capture, rows, active, side):
+    field = "relocated_side_box" if side else "box"
+    entries = [
+        (r["preview_id"], tuple(r[field]))
+        for r in rows
+        if r.get("preview_id") in active
+        and type(r["preview_id"]) is int
+        and r.get("partial") is False
+        and r.get("depth_proposal") is True
+        and not any(
+            r.get(k) for k in ("uncertain", "identity_disputed", "recently_moved")
+        )
+        and (not side or "relocated_surface" in r)
+    ]
+    keys = Counter(k for k, b in entries)
+    boxes = Counter(b for k, b in entries)
+    proposals = Counter(tuple(r["box"]) for r in capture.rows)
+    accepted = {b: k for k, b in entries if boxes[b] == proposals[b] == keys[k] == 1}
+    lookup = np.array(
+        [accepted.get(tuple(r["box"]), 0) for r in capture.rows] + [0, 0], np.int32
+    )
+    # Labels -2 and -1 denote overlaps and background. Keep boundary pixels
+    # out of the source cloud even if their measured depth looks plausible.
+    labels = lookup[capture.labels]
+    x, y = capture.pixels.T
+    ids = labels[y, x]
+    kernel = np.ones((3, 3), np.uint8)
+    grid = labels.astype(np.float32)
+    inside = (
+        (ids > 0)
+        & (cv2.erode(grid, kernel)[y, x] == ids)
+        & (cv2.dilate(grid, kernel)[y, x] == ids)
+    )
+    return labels, np.flatnonzero(inside)
+
+
+def _points(views, index):
+    a, labels, src = views[index]
+    x, y = a.pixels[src].T
+    ids = labels[y, x]
+    xyz = a.world[src]
+    colors = a.colors[src]
+    confirmed = np.full(len(src), -1, np.int16)
+    conflict = np.zeros(len(src), bool)
+    for j, (b, other, _) in enumerate(views):
+        if j == index or np.linalg.norm(a.view.origin - b.view.origin) < 0.001:
+            continue
+        take, u, v, z = _project(b.view, xyz)
+        seen = b.view.depth[v, u]
+        valid = np.isfinite(seen) & (seen > 0)
+        delta = seen - z
+        agrees = valid & (np.abs(delta) <= 0.002)
+        match = other[v, u] == ids[take]
+        similar = np.max(np.abs(b.rgb[v, u] - colors[take]), axis=1) <= 25
+        # A nearer object may occlude this sample. Measured free space or a
+        # conflicting ID at the same depth contradicts it.
+        conflict[take] |= (valid & (delta > 0.003)) | (
+            agrees & ~match & (other[v, u] > 0)
+        )
+        confirmed[take[agrees & match & similar]] = j
+    valid = (confirmed >= 0) & ~conflict
+    p = np.empty(valid.sum(), dtype=_POINT)
+    p["preview_id"], p["xyz"], p["rgb"] = ids[valid], xyz[valid], colors[valid]
+    p["view"], p["pixel"], p["witness"] = index, a.pixels[src[valid]], confirmed[valid]
+    return p
+
+
+def reconstruct(frames, reports, inventory, *, sides=()):
+    """Called with snapshots owned by one RoomMapper inspection only."""
+    primary = len(reports)
+    if (
+        not 1 <= primary <= 4
+        or len(sides) > 4
+        or len(frames) != primary + len(sides)
+        or not inventory["live"]
+    ):
+        raise ValueError("Expected one live inventory sweep")
+    scope = _scope(
+        inventory["room_id"], inventory["reference_digest"], inventory["stamp"]
+    )
+    active = {
+        r["preview_id"]
+        for r in inventory["records"]
+        if r["current"] and r["last_seen"] == scope[2]
+    }
+    views = []
+    last = None
+    for i, (frame, r) in enumerate(zip(frames, [*reports, *sides], strict=True)):
+        f = _frame(frame, snapshot=False)
+        stamp = _stamp(f["stamp"])
+        side = i >= primary
+        if (
+            (last is not None and stamp <= last)
+            or r["reference_stamp"] != reports[0]["reference_stamp"]
+            or r["stamp"] != (scope[2] if side else stamp)
+            or (i == primary - 1 and stamp != scope[2])
+        ):
+            raise ValueError("Inconsistent inspection stamps")
+        if side and any(
+            row.get("relocated_side_stamp") != stamp
+            for row in r["regions"]
+            if "relocated_surface" in row
+        ):
+            raise ValueError("Mismatched side observation")
+        last = stamp
+        capture = _Capture(f, geometry_only=True)
+        views.append((capture, *_owners(capture, r["regions"], active, side)))
+    points = np.concatenate([_points(views, i) for i in range(len(views))])
+    return InspectionCloud(
+        *scope, _connected_samples(points, views[primary - 1][0].view)
+    )
+
+
+def _coherent(view, xyz):
+    if _separated(view, xyz):
+        return False
+    # A diagonal split can leave overlapping X and Y ranges. Check the
+    # horizontal footprint too. Dilate at half the 12 mm split distance,
+    # or 1.5 pixels when sampling is coarse. Bounded row-major sampling
+    # can skip every second ray, leaving a diagonal stride of sqrt(8).
+    # This mask is only a veto. It cannot introduce interpolated points.
+    depth = (xyz - view.origin) @ view.rotation[:, 2]
+    pitch = depth.max() / min(view.k[0, 0], view.k[1, 1])
+    xy = xyz[:, :2]
+    cells = np.rint((xy - xy.min(axis=0)) / max(0.001, pitch / 4))
+    if cells.max() > 2048:
+        return False
+    x, y = cells.astype(np.int32).T
+    grid = np.zeros((y.max() + 1, x.max() + 1), np.uint8)
+    grid[y, x] = 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+    n, labels = cv2.connectedComponents(cv2.dilate(grid, kernel), connectivity=8)
+    if n <= 2:
+        return True
+    # A single disconnected speck must not cause a second object claim.
+    # Apply the same 24-ray evidence minimum to each competing group.
+    return np.count_nonzero(np.bincount(labels[y, x]) >= 24) <= 1
+
+
+def _connected_samples(points, view):
+    """Veto the entire preview when two surfaces survive in one mask.
+
+    The same split as a size estimate applies to the combined cloud. A small
+    lobe can be a neighbour even below the enrollment support threshold.
+    Never assign its points to the larger patch by majority vote.
+    """
+    order = np.argsort(points["preview_id"], kind="stable")
+    ids, first, counts = np.unique(
+        points["preview_id"][order], return_index=True, return_counts=True
+    )
+    keep = [
+        key
+        for key, start, count in zip(ids, first, counts, strict=True)
+        if count >= 24
+        and _coherent(view, points["xyz"][order[start : start + count]].astype(float))
+    ]
+    return points[np.isin(points["preview_id"], keep)]

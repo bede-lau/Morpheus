@@ -217,7 +217,8 @@ def _split(triangles, uv, finest, colour=None):
 
 
 def _read_mesh(doc,payload, *, finest=None, max_vertices=MAX_VERTICES, max_triangles=MAX_TRIANGLES,
-               max_textures=MAX_TEXTURES, max_texture_side=MAX_TEXTURE_SIDE, max_nodes=MAX_NODES):
+               max_textures=MAX_TEXTURES, max_texture_side=MAX_TEXTURE_SIDE, max_nodes=MAX_NODES,
+               surface_maps=None):
     def view(index):
         info = _index(doc["bufferViews"],index)
         if type(info["buffer"]) is not int or info["buffer"]!=0:
@@ -340,6 +341,16 @@ def _read_mesh(doc,payload, *, finest=None, max_vertices=MAX_VERTICES, max_trian
                         return image[xy[:,1],xy[:,0]]
                     if finest is not None:
                         tris[-1],corners = _split(tri,corners,finest,look)
+                    if surface_maps is not None:
+                        if surface_maps:
+                            _invalid("Detail rendering requires a single textured primitive.")
+                        # Keep unwrapped corner coordinates. Wrapping before
+                        # interpolation would draw seams through the image.
+                        mapped = corners.astype(float)*stretch
+                        mapped = mapped@np.array(((c,s),(-s,c)))+_vector(transform.get("offset",(0,0)),2)
+                        if not np.isfinite(mapped).all() or np.max(np.abs(mapped))>1e5:
+                            _invalid("Invalid detail texture coordinates.")
+                        surface_maps.append((mapped,(image*factor).astype(np.uint8)))
                     rgb = look(corners.mean(axis=1,dtype=float))
                 else:
                     rgb = 255
@@ -374,6 +385,21 @@ def _normalize(triangles):
     if len(vertices)<4 or spread[-1]<.025*spread[0]:
         _invalid("GLB must enclose a non-degenerate three-dimensional hull.")
     return scaled.astype(np.float32),vertices.astype(np.float32),float(np.clip(longest,.075,.11))
+
+
+def surface_map(name, revision):
+    """Render-only UVs for one validated, revision-pinned local mesh."""
+    _, filename = _asset(name)
+    with _directory(_root()) as root:
+        data = _read(root,filename)
+    if sha256(data).hexdigest()!=revision:
+        _invalid("Detail texture does not match the loaded mesh revision.")
+    _decode(data)
+    maps = []
+    triangles,_ = _read_mesh(*_chunks(data),surface_maps=maps)
+    if not maps or len(maps[0][0])!=len(triangles):
+        _invalid("Detail rendering requires a single textured primitive.")
+    return maps[0]
 
 
 @lru_cache(maxsize=12)
