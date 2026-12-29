@@ -11,6 +11,7 @@ _DENSE_STEP = 0.018
 _GRID = np.indices((5, 5)).reshape(2, 25).T - 2
 _NEIGHBORS = _GRID[(np.abs(_GRID).max(axis=1) == 1)]
 _REFINEMENTS = 12
+_RECALL = 96
 
 
 def _profiles(frame):
@@ -348,9 +349,10 @@ def _refine_motion(a, i, b, j, scale, fit):
 class TranslationSearch:
     """Bound fine alignment cost and let ambiguous alternatives block a link."""
 
-    def __init__(self, reference, allowed, *, use_footprints=True):
+    def __init__(self, reference, allowed, *, use_footprints=True, recall=False):
         self.base = reference
         self.use_footprints = use_footprints
+        self.recall = recall
         self.allowed = set(allowed)
         self.cleared = set()
         self.pending = {}
@@ -496,6 +498,73 @@ class TranslationSearch:
                 self.pending.pop(i, None)
                 self.confirming.pop(i, None)
 
+    def _recall(self, current, profiles, refs, used, vectors, fits):
+        """Nominate missed pairs from measured size, then let every rival compete.
+
+        The full fit decides, never how a pair was found. A reference or
+        destination is skipped if its whole rival set exceeds the budget.
+        """
+        from .surface_footprints import unambiguous
+        from .survey_overlap import _independent
+
+        if not refs:
+            return
+        centers, spans, levels, _ = self.profiles
+        new, sizes, supports, _ = profiles
+        heights = np.abs(centers[:, None, 2] - new[None, :, 2])
+        widths = np.abs(spans[:, None, :2] - sizes[None, :, :2]).max(axis=2)
+        eligible = (heights <= 0.0025) & (widths <= 0.008)
+        eligible &= _independent(current)[None, :]
+        eligible[:, list(used)] = False
+        rivals = (heights <= 0.004) & (widths <= 0.012)
+        refs = np.asarray(refs)
+        refs = refs[_independent(self.base)[refs] & eligible[refs].any(axis=1)]
+        refs = refs[unambiguous(self.footprints, self.profiles, refs)]
+        aligned, budget = {}, _RECALL
+
+        def align(pairs):
+            nonlocal budget
+            missing = [pair for pair in pairs if pair not in aligned]
+            if len(missing) > budget:
+                return False
+            budget -= len(missing)
+            for u, v in missing:
+                shift = new[v] - centers[u]
+                shift[2] = supports[v] - levels[u]
+                scale = max(spans[u].max(), sizes[v].max())
+                aligned[u, v] = _align_surface(
+                    self.base, u, current, v, shift, scale, fit=fits.get((u, v))
+                )
+            return True
+
+        for i in map(int, refs):
+            row = [(i, int(v)) for v in np.flatnonzero(rivals[i])]
+            if not align(row):
+                continue
+            passing = [
+                v
+                for _, v in row
+                if eligible[i, v]
+                and _surface_fit(aligned[i, v])
+                and max(spans[i].max(), sizes[v].max()) >= 0.018
+                and np.linalg.norm(new[v, :2] - centers[i, :2])
+                >= max(spans[i].max() * 0.5, sizes[v].max() * 0.5, 0.03)
+            ]
+            if len(passing) != 1:
+                continue
+            j = passing[0]
+            column = [(int(u), j) for u in np.flatnonzero(rivals[:, j])]
+            if not align(column):
+                continue
+            score = aligned[i, j][1]
+            if any(
+                _contested(score, aligned[pair][1], True)
+                for pair in {*row, *column} - {(i, j)}
+            ):
+                continue
+            if unambiguous(vectors, profiles, np.array([j]))[0]:
+                yield i, j, aligned[i, j]
+
     def _additional(self, current, profiles, stationary, result, vectors, fits):
         previous, self.confirming = self.confirming, {}
         free = (
@@ -508,7 +577,7 @@ class TranslationSearch:
         pairs = distinctive_pairs(self.footprints, vectors, self.profiles, profiles)
         occupied = set(stationary.values()) | {v[0] for v in result.values()}
         options = [(i, j) for i, j in pairs if i in free and j not in occupied]
-        if not options:
+        if not options and not self.recall:
             return
         from .survey_overlap import _independent
 
@@ -538,14 +607,28 @@ class TranslationSearch:
                 fit = _refine_motion(self.base, i, current, j, scale, fit)
                 if not _surface_fit(fit):
                     continue
-            shift, score, _, _ = fit
-            self.confirming[i] = (shift, pose)
-            if (
-                i in previous
-                and np.linalg.norm(previous[i][0] - shift) < 0.008
-                and np.linalg.norm(previous[i][1] - pose) > 1e-5
-            ):
-                result[i] = (j, shift, score)
+            self._propose(i, j, fit, pose, previous, result)
+        if not self.recall:
+            return
+        # Second exposures go first so a new candidate cannot starve them.
+        missed = sorted(
+            free - self.confirming.keys() - result.keys(),
+            key=lambda i: (i not in previous, i),
+        )
+        used = occupied | {v[0] for v in result.values()}
+        for i, j, fit in self._recall(current, profiles, missed, used, vectors, fits):
+            self._propose(i, j, fit, pose, previous, result)
+
+    def _propose(self, i, j, fit, pose, previous, result):
+        """Publish a surface fit only when a second pose repeats its displacement."""
+        shift, score, _, _ = fit
+        self.confirming[i] = (shift, pose)
+        if (
+            i in previous
+            and np.linalg.norm(previous[i][0] - shift) < 0.008
+            and np.linalg.norm(previous[i][1] - pose) > 1e-5
+        ):
+            result[i] = (j, shift, score)
 
     def contested_returns(self, prior, keys, rows):
         """A cleared slot does not identify which visual twin returned.

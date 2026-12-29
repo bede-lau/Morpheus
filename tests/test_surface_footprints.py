@@ -7,11 +7,12 @@ from hypothesis import strategies as st
 
 from pipeline.training import survey_translation, survey_votes
 from pipeline.training.angle_survey import AngleSurvey, _Capture
+from pipeline.training.preview_memory import PersistentPreview
 from pipeline.training.surface_footprints import distinctive_pairs, footprints
 from pipeline.training.survey_translation import _profiles, _votes
 
 
-def scene(stamp, *, shift=0, camera=0, mode="original"):
+def scene(stamp, *, shift=0, camera=0, mode="original", tall_neighbours=False):
     rgb = np.full((460, 640, 3), 100, np.uint8)
     depth = np.ones(rgb.shape[:2], np.float32)
     patches = []
@@ -23,7 +24,8 @@ def scene(stamp, *, shift=0, camera=0, mode="original"):
             if mode == "absent":
                 continue
         right, bottom = left + 24, top + 24
-        depth[top:bottom, left:right] = 0.98
+        tall = tall_neighbours and i and not (i == 1 and mode == "copy")
+        depth[top:bottom, left:right] = 0.96 if tall else 0.98
         target = rgb[top:bottom, left:right]
         target[:] = (18, 20, 240)
         if mode == "striped":
@@ -368,3 +370,139 @@ def test_frozen_recheck_expires_and_cannot_seed_another(case):
         assert read(survey, 6, shift=500, camera=5)[0]["id"] is None
     else:
         assert row["id"] is None
+
+
+def recall_only(monkeypatch):
+    monkeypatch.setattr(
+        "pipeline.training.surface_footprints.distinctive_pairs", lambda *args: []
+    )
+    monkeypatch.setattr(
+        survey_translation.TranslationSearch, "_search", lambda *args: {}
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["match", "same_pose", "replacement", "copy", "no_vacancy", "gap"]
+)
+def test_missed_nomination_needs_the_same_two_view_evidence(monkeypatch, case):
+    recall_only(monkeypatch)
+    mode = case if case in ("replacement", "copy") else "original"
+    frame, patches = scene(0, tall_neighbours=True)
+    detections = [
+        {**row, "id": i + 1, "depth_proposal": True}
+        for i, row in enumerate(_Capture(frame, patches=patches).rows)
+    ]
+    survey = AngleSurvey(
+        {"stamp": 0, "detections": detections},
+        frame,
+        follow_moves=True,
+        recall=True,
+        _patches=patches,
+    )
+    search = survey.translation
+
+    def view(stamp, camera):
+        return capture(stamp, shift=500, camera=camera, mode=mode, tall_neighbours=True)
+
+    cleared = set() if case == "no_vacancy" else {0}
+    assert 0 not in search.recover(view(1, 0), {}, cleared)
+    if case == "gap":
+        search.interrupt()
+    result = search.recover(view(2, 0 if case == "same_pose" else 3), {}, set())
+    assert (0 in result) == (case == "match")
+    if case == "match":
+        assert result[0][0] == 0
+        assert result[0][1] == pytest.approx([1, 0, 0], abs=2e-3)
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    rival=st.floats(0, 1),
+    side=st.sampled_from(["destination", "reference"]),
+    passes=st.booleans(),
+)
+def test_recall_lets_every_geometric_rival_compete(rival, side, passes):
+    survey = start()
+    search = survey.translation
+    search.cleared = {0}
+    current = capture(1, shift=500)
+    profiles = _profiles(current)
+    other = (0, 1) if side == "destination" else (1, 0)
+
+    def align(a, i, b, j, shift, scale, *, fit=None):
+        low, high = np.ones(6), np.zeros(6)
+        if (i, j) == (0, 0):
+            return shift, 0.8, low, high
+        if (i, j) == other:
+            if not passes:
+                low = np.zeros(6)
+            return shift, rival, low, high
+        return shift, 0.0, np.zeros(6), high
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(survey_translation, "_align_surface", align)
+        patch.setattr(survey_translation, "_RECALL", 1000)
+        patch.setattr(
+            "pipeline.training.surface_footprints.unambiguous",
+            lambda v, p, ids: np.ones(len(ids), bool),
+        )
+        search.footprints = footprints(search.base, search.profiles)
+        found = list(
+            search._recall(
+                current, profiles, [0], set(), footprints(current, profiles), {}
+            )
+        )
+    assert [(i, j) for i, j, _ in found] == ([] if rival >= 0.49 else [(0, 0)])
+
+
+def test_recall_abstains_rather_than_truncating_rivals(monkeypatch):
+    survey = start()
+    search = survey.translation
+    search.footprints = footprints(search.base, search.profiles)
+    current = capture(1, shift=500)
+    profiles = _profiles(current)
+    monkeypatch.setattr(
+        survey_translation,
+        "_align_surface",
+        lambda *args, **kwargs: pytest.fail("Rival set exceeds the budget"),
+    )
+    assert survey_translation._RECALL < len(current.rows)
+    vectors = footprints(current, profiles)
+    assert not list(search._recall(current, profiles, [0], set(), vectors, {}))
+
+
+@pytest.mark.parametrize("options", [{}, {"recall": False}, {"recall": True}])
+def test_recall_is_opt_in(monkeypatch, options):
+    recall_only(monkeypatch)
+    frame, patches = scene(0, tall_neighbours=True)
+    detections = [
+        {**row, "id": i + 1, "depth_proposal": True}
+        for i, row in enumerate(_Capture(frame, patches=patches).rows)
+    ]
+    survey = AngleSurvey(
+        {"stamp": 0, "detections": detections},
+        frame,
+        follow_moves=True,
+        _patches=patches,
+        **options,
+    )
+    if not options.get("recall"):
+        monkeypatch.setattr(
+            survey.translation,
+            "_recall",
+            lambda *args: pytest.fail("Recall ran without opting in"),
+        )
+    read(survey, 1, mode="absent", tall_neighbours=True)
+    read(survey, 2, shift=500, tall_neighbours=True)
+    row = read(survey, 3, shift=500, camera=3, tall_neighbours=True)[0]
+    assert row["id"] == (1 if options.get("recall") else None)
+
+
+@pytest.mark.parametrize("options", [{}, {"recall": True}])
+def test_recall_switch_survives_a_preview_restart(tmp_path, options):
+    path = tmp_path / "preview.sqlite"
+    preview = PersistentPreview(path, "room", **options)
+    preview(0, scene(0)[0])
+    assert preview._preview._survey.translation.recall is bool(options)
+    restored = PersistentPreview(path, "room", **options)
+    assert restored._preview._survey.translation.recall is bool(options)

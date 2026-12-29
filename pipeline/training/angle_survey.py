@@ -707,6 +707,7 @@ class AngleSurvey:
         *,
         follow_moves=False,
         use_footprints=True,
+        recall=False,
         _patches=None,
         _capture=None,
         _guard_spans=False,
@@ -771,6 +772,7 @@ class AngleSurvey:
                 self.base,
                 {i for i, k in self.keys.items() if k not in trusted},
                 use_footprints=use_footprints,
+                recall=recall,
             )
 
     def poses(self, *, azimuth=0, tilt=40):
@@ -1022,8 +1024,9 @@ def _fragmented_sizes(rows):
 class GeometryPreview:
     """Provisional surface tracks for a registered stream, independent of SQLite."""
 
-    def __init__(self, *, geometry_only=False):
+    def __init__(self, *, geometry_only=False, recall=False):
         self._geometry_only = geometry_only
+        self._recall = recall
         self._survey = None
         self._reference = None
         self._last = None
@@ -1097,6 +1100,7 @@ class GeometryPreview:
                 {"stamp": stamp, "detections": rows},
                 frame,
                 follow_moves=True,
+                recall=self._recall,
                 _capture=capture,
                 _guard_spans=True,
             )

@@ -231,7 +231,7 @@ class _Revisit:
 class PersistentPreview:
     """Single producer, concurrent readers. Publish durable observations only."""
 
-    def __init__(self, path, room_id, *, revisit=False, history=False):
+    def __init__(self, path, room_id, *, revisit=False, history=False, recall=False):
         if type(history) is not bool:
             raise ValueError("Expected boolean preview history flag")
         self._keep_history = history
@@ -243,7 +243,7 @@ class PersistentPreview:
         self._last_pose = None
         self._plan = None
         self._store = PreviewStore(path, room_id)
-        self._preview = GeometryPreview(geometry_only=True)
+        self._preview = GeometryPreview(geometry_only=True, recall=recall)
         self._stamp = None
         self._failed = False
         self._resuming = False
