@@ -120,7 +120,10 @@ def run(
     independent_views=False,
     specific_type=False,
     temporal_context=False,
+    neutral_prompt=False,
 ):
+    if neutral_prompt and not temporal_context:
+        raise ValueError("Neutral prompt override requires temporal context")
     if temporal_context and (paired or independent_views or specific_type):
         raise ValueError("Temporal context accepts only separate temporal crops")
     if temporal_context:
@@ -133,7 +136,7 @@ def run(
         raise ValueError("Independent views require paired inputs")
     instruction = PAIRED_PROMPT if paired else PROMPT
     if temporal_context:
-        instruction = TEMPORAL_CONTEXT_PROMPT
+        instruction = PROMPT if neutral_prompt else TEMPORAL_CONTEXT_PROMPT
     elif independent_views:
         instruction = SINGLE_VIEW_PROMPT
     elif specific_type:
@@ -306,6 +309,11 @@ def main(argv=None):
         action="store_true",
         help="Name a staged temporal manifest using independent wide-context crops",
     )
+    parser.add_argument(
+        "--neutral-prompt",
+        action="store_true",
+        help="Use the existing neutral noun prompt with temporal context",
+    )
     args = parser.parse_args(argv)
     if args.independent_views and not args.paired:
         parser.error("--independent-views requires --paired")
@@ -313,6 +321,8 @@ def main(argv=None):
         parser.error("--specific-type requires --paired")
     if args.temporal_context and args.paired:
         parser.error("--temporal-context cannot use --paired")
+    if args.neutral_prompt and not args.temporal_context:
+        parser.error("--neutral-prompt requires --temporal-context")
     try:
         report = run(
             args.model.expanduser().resolve(),
@@ -321,6 +331,7 @@ def main(argv=None):
             independent_views=args.independent_views,
             specific_type=args.specific_type,
             temporal_context=args.temporal_context,
+            neutral_prompt=args.neutral_prompt,
         )
         args.json.expanduser().write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8"

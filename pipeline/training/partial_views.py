@@ -160,6 +160,13 @@ class PartialViews:
                 and not geometric_match(view.patch, patch)
             ):
                 continue
+            if view and (
+                _edge_covered(view.patch, patch)
+                or (view.partial and not self.accepts(identity, gray, box))
+            ):
+                view.partial = True
+                result.append({**t, "partial": True})
+                continue
             result.append(t)
             if len(self.views) < limit or view is not None:
                 self.views[identity] = View(
@@ -168,11 +175,14 @@ class PartialViews:
         for v in hits:
             if len(result) >= limit:
                 break
-            result.append({"id": v.identity, "box": pixels(v.box, 1 / scale, shape)})
             observed = _crop(gray, v.box)
-            if _score(v.patch, observed) >= 0.8 and not _edge_covered(
-                v.patch, observed
-            ):
+            if _edge_covered(v.patch, observed):
+                v.partial = True
+            elif _score(v.patch, observed) >= 0.8:
                 v.partial = False
                 v.seen = stamp
+            track = {"id": v.identity, "box": pixels(v.box, 1 / scale, shape)}
+            if v.partial:
+                track["partial"] = True
+            result.append(track)
         return result

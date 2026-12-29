@@ -166,10 +166,12 @@ class CropRanking:
         pass overlaps the tracking of the next frame. Confirmed tracks, legacy
         labels and encoders without an internal lock are named on the spot.
         """
-        instances = {t["id"]: t["box"] for t in tracks}
+        partial = {t["id"] for t in tracks if t.get("partial")}
+        instances = {t["id"]: t["box"] for t in tracks if t["id"] not in partial}
         confirmed = set(instances)
         for item in tentative:
-            instances.setdefault(item.identity, item.box)
+            if item.identity not in partial:
+                instances.setdefault(item.identity, item.box)
         scorer = None
         if self.vocabulary is not None:
             revision = self.vocabulary.labels

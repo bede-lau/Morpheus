@@ -73,9 +73,9 @@ def _verify_pixels(directory, runs):
                 raise ValueError(f"Invalid staged temporal pixels: {crop}")
 
 
-def _verify_captions(data, runs):
+def _verify_captions(data, runs, *, instruction=prompt):
     rows = data["results"]
-    if data["instruction_sha256"] != sha256(prompt.encode()).hexdigest():
+    if data["instruction_sha256"] != sha256(instruction.encode()).hexdigest():
         raise ValueError("Unexpected temporal caption instruction")
     calls = sum(len(run["views"]) for run in runs.values())
     if (
@@ -124,7 +124,7 @@ def _verify_captions(data, runs):
     return names
 
 
-def _score(runs, rows, display, objects, names):
+def _score(runs, rows, display, objects, names, *, decisions=None):
     counts = Counter(dict.fromkeys(METRICS, 0))
     accepted = {}
     observed = set()
@@ -162,15 +162,58 @@ def _score(runs, rows, display, objects, names):
             observed.add((slot, phase))
         if not bound or weak:
             counts["unbound"] += corroborated
+            if decisions is not None:
+                decisions["unbound"][_key(run)] = corroborated
         elif corroborated:
             accepted.setdefault((slot, phase), name)
     counts["opportunities"] = 2 * len(phases)
     counts["missing"] = counts["opportunities"] - len(observed)
     counts["abstentions"] = len(observed) - len(accepted)
-    for (slot, _), name in accepted.items():
-        counts["strict_matches" if word(name) == word(objects[slot]) else "wrong"] += 1
+    scored = {}
+    for key, name in accepted.items():
+        outcome = "exact" if word(name) == word(objects[key[0]]) else "wrong"
+        scored[key] = outcome
+        counts["strict_matches" if outcome == "exact" else "wrong"] += 1
+    if decisions is not None:
+        decisions["bound"] = {
+            (slot, phase): scored.get(
+                (slot, phase),
+                "abstention" if (slot, phase) in observed else "missing",
+            )
+            for slot in range(2)
+            for phase in phases
+        }
     counts["false_acceptance"] = counts["wrong"] + counts["unbound"]
     return counts
+
+
+def _validate_report(report, clip):
+    if (
+        report["clip"] != clip
+        or type(report["start_frame"]) is not int
+        or report["start_frame"] != 0
+        or report.get("independent_trajectory") is not True
+        or report.get("mode") != "live"
+        or report.get("continuous") is not True
+        or report.get("realtime") is not True
+        or len(report["rows"]) != len(replay["ORDER"])
+    ):
+        raise ValueError("Expected a complete independent live report")
+
+
+def _ownership(folder, report):
+    replay["_check_exposures"](folder, independent=True)
+    truth = _read(folder / "truth.json")
+    if report["camera"] != truth["camera"]:
+        raise ValueError("Mismatched camera")
+    rows = report["rows"]
+    display = replay["audit"]["_assign"](rows, truth["frames"])
+    if any(
+        not _same(row.get("matched"), ids)
+        for row, ids in zip(rows, display, strict=True)
+    ):
+        raise ValueError("Displayed assignments disagree with boxes")
+    return truth, display
 
 
 def _grade(root, reports, manifest_path, captions, require_ten):
@@ -188,19 +231,8 @@ def _grade(root, reports, manifest_path, captions, require_ten):
     for clip in clips:
         folder = root / clip
         report = _read(reports / f"{clip}.json")
-        if (
-            report["clip"] != clip
-            or type(report["start_frame"]) is not int
-            or report["start_frame"] != 0
-            or report.get("independent_trajectory") is not True
-            or report.get("mode") != "live"
-            or report.get("continuous") is not True
-            or report.get("realtime") is not True
-            or len(report["rows"]) != len(replay["ORDER"])
-        ):
-            raise ValueError("Expected a complete independent live report")
-        rows = report["rows"]
-        recomputed = prepare(folder, rows, temporal_context=True)
+        _validate_report(report, clip)
+        recomputed = prepare(folder, report["rows"], temporal_context=True)
         if not _same(recomputed, manifest[clip]):
             raise ValueError(
                 f"Manifest disagrees with recomputed temporal views: {clip}"
@@ -214,19 +246,8 @@ def _grade(root, reports, manifest_path, captions, require_ten):
 
     totals = defaultdict(Counter)
     for clip, (report, runs) in cases.items():
-        folder = root / clip
-        replay["_check_exposures"](folder, independent=True)
-        truth = _read(folder / "truth.json")
-        if report["camera"] != truth["camera"]:
-            raise ValueError("Mismatched camera")
-        rows = report["rows"]
-        display = replay["audit"]["_assign"](rows, truth["frames"])
-        if any(
-            not _same(row.get("matched"), ids)
-            for row, ids in zip(rows, display, strict=True)
-        ):
-            raise ValueError("Displayed assignments disagree with boxes")
-        counts = _score(runs, rows, display, truth["objects"], names)
+        truth, display = _ownership(root / clip, report)
+        counts = _score(runs, report["rows"], display, truth["objects"], names)
         for key in ("all", truth["camera"]):
             totals[key].update(counts)
     return {
