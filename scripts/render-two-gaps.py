@@ -8,6 +8,7 @@ import argparse
 import json
 import runpy
 from functools import partial
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -19,6 +20,63 @@ HERE = Path(__file__).resolve().parent
 base = runpy.run_path(str(HERE / "render-continuous.py"))
 VIEWS, WRISTS = base["ALL_VIEWS"], base["WRISTS"]
 LEAVE, BACK, LEAVE_AGAIN, BACK_AGAIN, COUNT = base["LEAVE"], 29, 50, 56, 65
+DETAIL_REQUEST_CAP = 24
+
+
+def _detail_frames(frames):
+    if (
+        len(frames) > DETAIL_REQUEST_CAP
+        or any(type(t) is not int or not 0 <= t < COUNT for t in frames)
+        or len(set(frames)) != len(frames)
+    ):
+        raise ValueError("Invalid detail frame selection")
+    return tuple(sorted(frames))
+
+
+def _read_detail_plan(path, clips):
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Duplicate detail plan key")
+        return fields
+
+    plan = json.loads(path.read_text(), object_pairs_hook=unique)
+    if not isinstance(plan, dict) or plan.keys() != clips:
+        raise ValueError("Detail plan must match the selected camera clips")
+    result = {}
+    for clip, requests in plan.items():
+        if not isinstance(requests, list) or len(requests) > DETAIL_REQUEST_CAP:
+            raise ValueError(f"Invalid detail request count for {clip}")
+        pairs = set()
+        for request in requests:
+            if not isinstance(request, dict) or request.keys() != {
+                "id",
+                "start",
+                "frame",
+                "box",
+            }:
+                raise ValueError(f"Invalid detail request for {clip}")
+            ident, start, frame, box = (
+                request[k] for k in ("id", "start", "frame", "box")
+            )
+            if (
+                type(ident) is not int
+                or ident < 0
+                or type(start) is not int
+                or type(frame) is not int
+                or not 0 <= start < frame < COUNT
+                or not isinstance(box, list)
+                or len(box) != 4
+                or any(
+                    type(x) not in (int, float) or not isfinite(x) or x < 0 for x in box
+                )
+                or not (box[0] < box[2] and box[1] < box[3])
+                or (ident, frame) in pairs
+            ):
+                raise ValueError(f"Invalid or duplicate detail request for {clip}")
+            pairs.add((ident, frame))
+        result[clip] = _detail_frames({frame for _, frame in pairs})
+    return result
 
 
 def visible(t, i):
@@ -98,7 +156,9 @@ def render(
     robosuite=None,
     textures=False,
     route="default",
+    detail_frames=(),
 ):
+    detail_frames = _detail_frames(detail_frames)
     if objects is not None and (len(objects) != 6 or len(set(objects)) != 6):
         raise ValueError("Expected two disjoint triples of local prop names")
     props = (
@@ -131,15 +191,28 @@ def render(
     with TemporaryDirectory(dir=root.parent) as temporary:
         folder = Path(temporary) / dest.name
         folder.mkdir()
+        if detail_frames:
+            args.detail_frames = detail_frames
+            args.rgbd_folder = folder
         frames = []
         sensor = rig["kitchen" if view == "pantry" else "robot"]
         for t, (rgb, masks) in enumerate(sensor(args)):
             frames.append(_boxes(t, rgb, masks))
+            if t in detail_frames:
+                h, w = rgb.shape[:2]
+                with Image.open(folder / f"detail-{t}.png", formats=("PNG",)) as image:
+                    if image.mode != "RGB" or image.size != (3 * w, 3 * h):
+                        raise ValueError(f"Invalid detail readout at frame {t}")
+                    image.verify()
             Image.fromarray(rgb).save(folder / f"{t}.png", compress_level=1)
             if t % 20 == 0:
                 print(dest.name, t, flush=True)
         if len(frames) != COUNT:
             raise RuntimeError("Incomplete two-gap exposure sequence")
+        if detail_frames and {p.name for p in folder.glob("detail-*.png")} != {
+            f"detail-{t}.png" for t in detail_frames
+        }:
+            raise ValueError("Unexpected detail readouts")
         truth = {
             "camera": view,
             "textured": textures,
@@ -157,6 +230,8 @@ def render(
         if route != "default":
             truth["route"] = route
         (folder / "truth.json").write_text(json.dumps(truth, allow_nan=False))
+        if dest.exists() or dest.is_symlink():
+            raise FileExistsError(dest)
         folder.rename(dest)
 
 
@@ -176,6 +251,9 @@ def main(argv=None):
     parser.add_argument("--robosuite", type=Path)
     parser.add_argument("--panda", type=Path)
     parser.add_argument("--textures", action="store_true")
+    parser.add_argument(
+        "--detail-plan", type=Path, help="JSON from compare-active-detail.py plan"
+    )
     args = parser.parse_args(argv)
     if "so101" in args.views and not args.so101:
         parser.error("--so101 is required for the SO-101 view")
@@ -185,6 +263,17 @@ def main(argv=None):
         parser.error("--robosuite is required for wrist views")
     if len(set(args.views)) != len(args.views) or len(set(args.sets)) != len(args.sets):
         parser.error("Duplicate views or sets")
+    plan = {}
+    if args.detail_plan is not None:
+        clips = {f"{view}-{n}" for n in args.sets for view in args.views}
+        try:
+            plan = _read_detail_plan(args.detail_plan, clips)
+        except (OSError, ValueError, OverflowError) as exc:
+            parser.error(f"Invalid detail plan: {exc}")
+        for clip in sorted(clips):
+            dest = args.root / clip
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(dest)
     for n in args.sets:
         for view in args.views:
             render(
@@ -197,6 +286,7 @@ def main(argv=None):
                 robosuite=args.robosuite,
                 textures=args.textures,
                 route=args.route,
+                detail_frames=plan.get(f"{view}-{n}", ()),
             )
 
 
