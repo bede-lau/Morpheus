@@ -188,6 +188,42 @@ class InspectionCloud:
         return cls(*scope, np.frombuffer(data, dtype=_POINT))
 
 
+def _include_missing_sides(capture):
+    """Offer one measured pixel per lateral extreme skipped by the survey cap.
+
+    Row-major sampling always includes the first and last occupied scanlines.
+    A curved or protruding side, however, can fall entirely between samples.
+    Only extend the private archive capture, leaving its sampling offsets as
+    the boundary between the original rays and these optional candidates.
+    """
+    extra = []
+    for i in np.flatnonzero(np.diff(capture.offsets) == _POINTS):
+        start, end = capture.offsets[i : i + 2]
+        sampled = capture.pixels[start:end, 0]
+        left, top, right, bottom = capture.rows[i]["box"]
+        for x in (left, right - 1):
+            if np.any(sampled == x):
+                continue
+            rows = np.flatnonzero(capture.labels[top:bottom, x] == i)
+            if len(rows):
+                extra.append((x, top + rows[len(rows) // 2]))
+    if not extra or len(capture.pixels) + len(extra) > _LIMIT * _POINTS:
+        return False
+    pixels = np.asarray(extra, dtype=np.intp)
+    x, y = pixels.T
+    view = capture.view
+    depth = view.depth[y, x]
+    valid = np.isfinite(depth) & (depth > 0)
+    if not valid.any():
+        return False
+    rays = np.column_stack((x, y, np.ones(len(x)))) @ view.rays.T
+    world = view.origin + rays[valid] * depth[valid, None]
+    capture.pixels = np.concatenate((capture.pixels, pixels[valid]))
+    capture.world = np.concatenate((capture.world, world))
+    capture.colors = np.concatenate((capture.colors, capture.rgb[y, x][valid]))
+    return True
+
+
 def _owners(capture, rows, active, side):
     field = "relocated_side_box" if side else "box"
     entries = [
@@ -209,8 +245,8 @@ def _owners(capture, rows, active, side):
     lookup = np.array(
         [accepted.get(tuple(r["box"]), 0) for r in capture.rows] + [0, 0], np.int32
     )
-    # Labels -2 and -1 denote overlaps and background. Keep boundary pixels
-    # out of the source cloud even if their measured depth looks plausible.
+    # Labels -2 and -1 denote overlaps and background. Check the original
+    # proposal labels for rivals, including those without a live preview ID.
     labels = lookup[capture.labels]
     x, y = capture.pixels.T
     ids = labels[y, x]
@@ -244,7 +280,33 @@ def _owners(capture, rows, active, side):
     return labels, src, inside[src]
 
 
-def _points(views, index):
+def _attached_tips(capture, sources, points, split):
+    """Require local 3-D continuity to an original corroborated source ray."""
+    body, tips = points[:split], points[split:]
+    keep = np.zeros(len(tips), bool)
+    depth = capture.view.depth
+    for i, tip in enumerate(tips):
+        x, y = tip["pixel"]
+        proposal = capture.labels[y, x]
+        # Only the original samples in this proposal and camera can anchor
+        # a tip. Other supplements must never support one another.
+        start, end = np.searchsorted(
+            sources[:split], capture.offsets[proposal : proposal + 2]
+        )
+        patch = body[start:end]
+        adjacent = np.all(np.abs(patch["pixel"] - tip["pixel"]) <= 1, axis=1)
+        near = patch[adjacent & (patch["preview_id"] == tip["preview_id"])]
+        u, v = near["pixel"].T
+        # A matching silhouette can hide a second surface. Require the
+        # witness depth tolerance locally and the physical gap limit in 3-D.
+        keep[i] = np.any(
+            (np.abs(depth[v, u] - depth[y, x]) <= 0.002)
+            & (np.linalg.norm(near["xyz"] - tip["xyz"], axis=1) < 0.012)
+        )
+    return tips[keep]
+
+
+def _points(views, index, *, supplements=None):
     a, labels, src, core = views[index]
     x, y = a.pixels[src].T
     ids = labels[y, x]
@@ -278,6 +340,15 @@ def _points(views, index):
     p = np.empty(valid.sum(), dtype=_POINT)
     p["preview_id"], p["xyz"], p["rgb"] = ids[valid], xyz[valid], colors[valid]
     p["view"], p["pixel"], p["witness"] = index, a.pixels[src[valid]], confirmed[valid]
+    if supplements is not None and len(a.pixels) > a.offsets[-1]:
+        # Appended rays stay last through the two stable source filters.
+        sources = src[valid]
+        split = np.searchsorted(sources, a.offsets[-1])
+        if split < len(p):
+            tips = _attached_tips(a, sources, p, split)
+            if len(tips):
+                supplements.append(tips)
+            return p[:split], core[valid][:split]
     return p, core[valid]
 
 
@@ -300,6 +371,7 @@ def reconstruct(frames, reports, inventory, *, sides=()):
         if r["current"] and r["last_seen"] == scope[2]
     }
     views = []
+    extended = False
     last = None
     for i, (frame, r) in enumerate(zip(frames, [*reports, *sides], strict=True)):
         f = _frame(frame, snapshot=False)
@@ -320,16 +392,19 @@ def reconstruct(frames, reports, inventory, *, sides=()):
             raise ValueError("Mismatched side observation")
         last = stamp
         capture = _Capture(f, geometry_only=True)
+        extended |= _include_missing_sides(capture)
         views.append((capture, *_owners(capture, r["regions"], active, side)))
-    points, core = zip(*(_points(views, i) for i in range(len(views))), strict=True)
-    return InspectionCloud(
-        *scope,
-        _connected_samples(
-            np.concatenate(points),
-            views[primary - 1][0].view,
-            core=np.concatenate(core),
-        ),
+    options = {"supplements": []} if extended else {}
+    points, core = zip(
+        *(_points(views, i, **options) for i in range(len(views))), strict=True
     )
+    kept = _connected_samples(
+        np.concatenate(points),
+        views[primary - 1][0].view,
+        core=np.concatenate(core),
+        **options,
+    )
+    return InspectionCloud(*scope, kept)
 
 
 def _coherent(view, xyz):
@@ -359,8 +434,12 @@ def _coherent(view, xyz):
     return np.count_nonzero(np.bincount(labels[y, x]) >= 24) <= 1
 
 
-def _connected_samples(points, view, *, core=None):
+def _connected_samples(points, view, *, core=None, supplements=()):
     """Require a coherent core before accepting any corroborated edges."""
+    original = len(points)
+    if supplements:
+        # Stable grouping leaves optional extrema last within each ID.
+        points = np.concatenate((points, *supplements))
     order = np.argsort(points["preview_id"], kind="stable")
     first, counts = np.unique(
         points["preview_id"][order], return_index=True, return_counts=True
@@ -368,15 +447,25 @@ def _connected_samples(points, view, *, core=None):
     keep = np.zeros(len(points), bool)
     for start, count in zip(first, counts, strict=True):
         indices = order[start : start + count]
-        interior = indices if core is None else indices[core[indices]]
+        sampled = indices
+        if supplements and indices[-1] >= original:
+            sampled = indices[: np.searchsorted(indices, original)]
+        interior = sampled if core is None else sampled[core[sampled]]
         if len(interior) < 24 or not _coherent(
             view, points["xyz"][interior].astype(float)
         ):
             continue
-        if len(indices) > len(interior) and _coherent(
+        if len(sampled) > len(interior) and not _coherent(
+            view, points["xyz"][sampled].astype(float)
+        ):
+            keep[interior] = True
+            continue
+        # An optional tip can neither rescue a vetoed surface nor displace
+        # a previously accepted edge. Only affected IDs need a third check.
+        if len(indices) > len(sampled) and not _coherent(
             view, points["xyz"][indices].astype(float)
         ):
-            keep[indices] = True
+            keep[sampled] = True
         else:
-            keep[interior] = True
+            keep[indices] = True
     return points[keep]
