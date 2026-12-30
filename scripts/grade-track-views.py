@@ -10,6 +10,8 @@ from math import isfinite
 from pathlib import Path
 from statistics import median
 
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.training.caption_backends import PAIRED_PROMPT, PROMPT, normalize
 
@@ -27,7 +29,7 @@ def _word(text):
     return replay["pair"]["words"]([text]).pop()
 
 
-def _captions(data, expected):
+def _captions(data, expected, *, withheld_panels=None):
     rows = data["results"]
     if (
         not expected
@@ -40,7 +42,21 @@ def _captions(data, expected):
         or data["error"] is not None
     ):
         raise ValueError("Incomplete caption run")
+    if withheld_panels is None:
+        if "withheld_panels" in data:
+            raise ValueError("Guarded captions require explicit panel verification")
+    else:
+        recorded = data.get("withheld_panels")
+        if (
+            not withheld_panels <= expected
+            or not isinstance(recorded, list)
+            or not all(isinstance(key, str) for key in recorded)
+            or len(recorded) != len(withheld_panels)
+            or {key + ".png" for key in recorded} != withheld_panels
+        ):
+            raise ValueError("Panel vetoes disagree with recomputed evidence")
     names = {}
+    timings = []
     for row in rows:
         name = row["name"]
         elapsed = row["elapsed_s"]
@@ -54,11 +70,36 @@ def _captions(data, expected):
             or row.get("pixels_sha256") != row["path"].removesuffix(".png")
         ):
             raise ValueError("Invalid caption result")
+        if withheld_panels is not None and row["path"] in withheld_panels:
+            if name != "unknown":
+                raise ValueError("Withheld panel cannot have a name")
+        else:
+            timings.append(elapsed)
         names[row["path"]] = None if name == "unknown" else _word(name)
-    return names, {
-        "calls": len(rows),
-        "median_ms": 1000 * median(r["elapsed_s"] for r in rows),
+    stats = {
+        "calls": len(timings),
+        "median_ms": 1000 * median(timings) if timings else None,
     }
+    if withheld_panels is not None:
+        stats["processed"] = len(rows)
+    return names, stats
+
+
+def _panel_vetoes(directory, expected):
+    """Bind the staged panels to digests independently rebuilt from source frames."""
+    namer = runpy.run_path(str(Path(__file__).with_name("name-camera-crops.py")))
+    withheld = set()
+    for name in sorted(expected):
+        with Image.open(directory / name, formats=("PNG",)) as panel:
+            if (
+                panel.mode != "RGB"
+                or panel.size != (456, 224)
+                or hashlib.sha256(panel.tobytes()).hexdigest() + ".png" != name
+            ):
+                raise ValueError("Invalid staged panel pixels")
+            if namer["panel_conflict"](*namer["split_views"](panel)):
+                withheld.add(name)
+    return withheld
 
 
 def propose(run, singles, panels):
@@ -125,7 +166,11 @@ def score(runs, display, objects, singles, panels):
     return totals
 
 
-def grade(root, reports, manifest, single, paired):
+def grade(
+    root, reports, manifest, single, paired, *, guard_panel=False, panel_dir=None
+):
+    if guard_panel and panel_dir is None:
+        raise ValueError("Guarded grading requires a staged panel directory")
     clips = replay["_population"](root, True)
     if (
         sorted(manifest) != clips
@@ -158,7 +203,9 @@ def grade(root, reports, manifest, single, paired):
         cases[clip] = runs, display, truth["objects"]
     all_runs = [r for runs, _, _ in cases.values() for r in runs]
     singles, one = _captions(single, {v["crop"] for r in all_runs for v in r["views"]})
-    panels, two = _captions(paired, {r["panel"] for r in all_runs if r["panel"]})
+    expected = {r["panel"] for r in all_runs if r["panel"]}
+    withheld = _panel_vetoes(panel_dir, expected) if guard_panel else None
+    panels, two = _captions(paired, expected, withheld_panels=withheld)
     totals = defaultdict(lambda: defaultdict(Counter))
     for clip, args in cases.items():
         for kind, counts in score(*args, singles, panels).items():
@@ -177,6 +224,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("root", "reports", "manifest", "single", "paired"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument(
+        "--guard-panel",
+        action="store_true",
+        help="Verify guarded nominations against the staged paired/ directory",
+    )
     args = parser.parse_args()
     print(
         json.dumps(
@@ -187,6 +239,8 @@ if __name__ == "__main__":
                     replay["_read"](path)
                     for path in (args.manifest, args.single, args.paired)
                 ],
+                guard_panel=args.guard_panel,
+                panel_dir=args.manifest.parent / "paired",
             ),
             allow_nan=False,
             indent=2,

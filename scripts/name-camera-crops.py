@@ -68,8 +68,10 @@ def agree_temporal_names(votes):
     return votes[0] if votes and len(set(votes)) == 1 else "unknown"
 
 
-def _temporal_groups(images_dir):
-    manifest = json.loads((images_dir / "manifest.json").read_text())
+def _temporal_groups(images_dir, *, payload=None):
+    if payload is None:
+        payload = (images_dir / "manifest.json").read_bytes()
+    manifest = json.loads(payload)
     if not isinstance(manifest, dict) or not manifest:
         raise ValueError("Expected a staged temporal manifest")
     for clip, runs in sorted(manifest.items()):
@@ -113,6 +115,33 @@ def _temporal_groups(images_dir):
             }
 
 
+def _fragment_key(group):
+    return group["clip"], group["id"], group["start"], group["stop"]
+
+
+def _fragment_vetoes(policy, payload, groups):
+    digest = hashlib.sha256(payload).hexdigest()
+    if policy["manifest_sha256"] != digest:
+        raise ValueError("Stale fragment decisions for this manifest")
+    pairs = {_fragment_key(group) for group in groups if len(group["views"]) == 2}
+    withheld = policy["withhold"]
+    if not isinstance(withheld, list):
+        raise TypeError("Expected a list of withheld fragments")
+    vetoes = set()
+    for key in withheld:
+        if (
+            not isinstance(key, list)
+            or len(key) != 4
+            or not isinstance(key[0], str)
+            or any(type(v) is not int for v in key[1:])
+            or tuple(key) not in pairs
+            or tuple(key) in vetoes
+        ):
+            raise ValueError("Unknown or duplicate fragment decision")
+        vetoes.add(tuple(key))
+    return vetoes
+
+
 def split_views(panel):
     """Decode only the fixed, losslessly staged two-exposure layout."""
     if (
@@ -129,6 +158,42 @@ def split_views(panel):
     return left, right
 
 
+def panel_conflict(left, right):
+    """Veto visibly incompatible exposures before the joint same-item prompt."""
+    import cv2
+    import numpy as np
+
+    from pipeline.training.instance_memory import MATCH_COST, appearance, distance
+    from pipeline.training.track_views import _broken_run, _core
+
+    a, b = np.asarray(left), np.asarray(right)
+    if _broken_run([_core(view, (0, 0, 224, 224)) for view in (a, b)]):
+        return True
+
+    # The surroundings can match even when the object changes. Require
+    # disagreement in both central chromaticity and spatial appearance.
+    def palette(view):
+        center = view[56:168, 56:168].astype(np.float32)
+        center *= 255 / np.maximum(center.sum(axis=2, keepdims=True), 1)
+        rgb = center.astype(np.uint8)
+        return cv2.calcHist([rgb], [0, 1, 2], None, [4, 4, 4], [0, 256] * 3)
+
+    if np.minimum(palette(a), palette(b)).sum() >= 112 * 112 / 2:
+        return False
+    center = (56, 56, 168, 168)
+    # The descriptor bins oriented edges. Check turns in both directions so
+    # swapping the two exposures cannot change the decision.
+    for fixed, moving in ((a, b), (b, a)):
+        reference = appearance(fixed, center)
+        for k in range(4):
+            if (
+                distance(reference, appearance(np.rot90(moving, k), center))
+                <= MATCH_COST
+            ):
+                return False
+    return True
+
+
 def run(
     model_dir,
     images_dir,
@@ -138,7 +203,13 @@ def run(
     specific_type=False,
     temporal_context=False,
     neutral_prompt=False,
+    guard_panel=False,
+    guard_fragments=False,
 ):
+    if guard_fragments and not temporal_context:
+        raise ValueError("Fragment guard requires temporal context")
+    if guard_panel and (not paired or independent_views or specific_type):
+        raise ValueError("Panel guard requires the joint paired prompt")
     if neutral_prompt and not temporal_context:
         raise ValueError("Neutral prompt override requires temporal context")
     if temporal_context and (paired or independent_views or specific_type):
@@ -172,6 +243,8 @@ def run(
     }
     paths = []
     groups = []
+    if guard_panel:
+        report["withheld_panels"] = []
 
     def discovery_error(exc):
         raise exc
@@ -180,7 +253,13 @@ def run(
         if not images_dir.is_dir():
             raise ValueError("--images must be an existing directory")
         if temporal_context:
-            groups = list(_temporal_groups(images_dir))
+            payload = (images_dir / "manifest.json").read_bytes()
+            groups = list(_temporal_groups(images_dir, payload=payload))
+            if guard_fragments:
+                policy = (images_dir / "fragment-guard.json").read_bytes()
+                vetoes = _fragment_vetoes(json.loads(policy), payload, groups)
+                report["fragment_guard_sha256"] = hashlib.sha256(policy).hexdigest()
+                report["fragment_review"] = []
         else:
             paths = sorted(
                 (
@@ -253,6 +332,14 @@ def run(
                     views.append(image)
                 for image in views:
                     votes.append(caption(image))
+                if guard_fragments and _fragment_key(group) in vetoes:
+                    # Keep every inference and its normalized reply auditable.
+                    # Neither exposure may vote through a broken track boundary.
+                    report["fragment_review"].append(
+                        {k: group[k] for k in ("clip", "id", "start", "stop")}
+                        | {"raw_votes": votes}
+                    )
+                    votes = ["unknown"] * len(votes)
             except Exception as exc:  # noqa: BLE001 - isolate failures per track
                 error = f"{type(exc).__name__}: {exc}"
         name = agree_temporal_names(votes) if error is None else "unknown"
@@ -278,10 +365,13 @@ def run(
                 if specific_type:
                     # Validate both exposures, then caption together.
                     split_views(image)
-                views = split_views(image) if independent_views else (image,)
-                votes = [caption(view) for view in views]
-                if len(set(votes)) == 1:
-                    name = votes[0]
+                if guard_panel and panel_conflict(*split_views(image)):
+                    report["withheld_panels"].append(pixels)
+                else:
+                    views = split_views(image) if independent_views else (image,)
+                    votes = [caption(view) for view in views]
+                    if len(set(votes)) == 1:
+                        name = votes[0]
             except Exception as exc:  # noqa: BLE001 - isolate failures per image
                 error = f"{type(exc).__name__}: {exc}"
         report["results"].append(
@@ -297,6 +387,13 @@ def run(
     report["count"] = len(report["results"])
     if temporal_context:
         report["caption_calls"] = sum(len(row["votes"]) for row in report["results"])
+        if "fragment_review" in report:
+            review = json.dumps(
+                report["fragment_review"], sort_keys=True, allow_nan=False
+            )
+            report["fragment_review_sha256"] = hashlib.sha256(
+                review.encode()
+            ).hexdigest()
     report["errors"] = sum(item["error"] is not None for item in report["results"])
     if not report["results"] and report["error"] is not None:
         report["errors"] = 1
@@ -311,6 +408,11 @@ def main(argv=None):
     parser.add_argument("--json", required=True, type=Path, metavar="PATH")
     parser.add_argument("--paired", action="store_true", help="Expect two-view panels")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--guard-panel",
+        action="store_true",
+        help="Withhold conflicting exposures before joint --paired captioning",
+    )
     mode.add_argument(
         "--independent-views",
         action="store_true",
@@ -327,11 +429,20 @@ def main(argv=None):
         help="Name a staged temporal manifest using independent wide-context crops",
     )
     parser.add_argument(
+        "--guard-fragments",
+        action="store_true",
+        help="Abstain on temporal continuations flagged by guarded staging",
+    )
+    parser.add_argument(
         "--neutral-prompt",
         action="store_true",
         help="Use the existing neutral noun prompt with temporal context",
     )
     args = parser.parse_args(argv)
+    if args.guard_fragments and not args.temporal_context:
+        parser.error("--guard-fragments requires --temporal-context")
+    if args.guard_panel and not args.paired:
+        parser.error("--guard-panel requires --paired")
     if args.independent_views and not args.paired:
         parser.error("--independent-views requires --paired")
     if args.specific_type and not args.paired:
@@ -349,6 +460,8 @@ def main(argv=None):
             specific_type=args.specific_type,
             temporal_context=args.temporal_context,
             neutral_prompt=args.neutral_prompt,
+            guard_panel=args.guard_panel,
+            guard_fragments=args.guard_fragments,
         )
         args.json.expanduser().write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8"

@@ -18,6 +18,7 @@ from PIL import Image, ImageOps
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.training.track_views import (
     extract_context_crop,
+    fragment_vetoes,
     select_quality_views,
     select_views,
 )
@@ -104,7 +105,17 @@ def prepare(clip, rows, output=None, *, temporal_context=False, consistent_pairs
     return runs
 
 
-def stage(root, reports, output, *, temporal_context=False, consistent_pairs=False):
+def stage(
+    root,
+    reports,
+    output,
+    *,
+    temporal_context=False,
+    consistent_pairs=False,
+    guard_fragments=False,
+):
+    if guard_fragments and not (temporal_context and consistent_pairs):
+        raise ValueError("Fragment guard requires consistent temporal pairs")
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +124,7 @@ def stage(root, reports, output, *, temporal_context=False, consistent_pairs=Fal
         for kind in ("temporal",) if temporal_context else ("single", "paired"):
             (target / kind).mkdir(parents=True)
         manifest = {}
+        withheld = []
         for path in sorted(reports.glob("*.json")):
             clip = path.stem
             if clip in ("", ".", ".."):
@@ -127,9 +139,24 @@ def stage(root, reports, output, *, temporal_context=False, consistent_pairs=Fal
                 temporal_context=temporal_context,
                 consistent_pairs=consistent_pairs,
             )
+            if guard_fragments:
+                # Reproduce the pre-veto selection, including duplicate suppression.
+                # Only the consistent manifest and its pixels reach the captioner.
+                original = prepare(root / clip, data["rows"], temporal_context=True)
+                runs = manifest[clip]
+                for index in sorted(fragment_vetoes(data["rows"], original, runs)):
+                    run = runs[index]
+                    withheld.append([clip, run["id"], run["start"], run["stop"]])
         if not manifest:
             raise ValueError("No display reports")
-        (target / "manifest.json").write_text(json.dumps(manifest, allow_nan=False))
+        payload = json.dumps(manifest, allow_nan=False).encode()
+        (target / "manifest.json").write_bytes(payload)
+        if guard_fragments:
+            review = {
+                "manifest_sha256": hashlib.sha256(payload).hexdigest(),
+                "withhold": withheld,
+            }
+            (target / "fragment-guard.json").write_text(json.dumps(review))
         target.rename(output)
     return manifest
 
@@ -148,7 +175,14 @@ def main():
         action="store_true",
         help="Withhold interrupted temporal pairs. Use the same flag when grading.",
     )
+    parser.add_argument(
+        "--guard-fragments",
+        action="store_true",
+        help="Record immediate continuations of vetoed pairs for guarded captioning",
+    )
     args = parser.parse_args()
+    if args.guard_fragments and not args.consistent_pairs:
+        parser.error("--guard-fragments requires --consistent-pairs")
     if args.consistent_pairs and not args.temporal_context:
         parser.error("--consistent-pairs requires --temporal-context")
     result = stage(**vars(args))

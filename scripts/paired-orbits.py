@@ -115,7 +115,17 @@ def negative_metrics(rows):
 
 
 def grade(
-    scripts, first, other, root, reports, first_names, other_names, names, negatives
+    scripts,
+    first,
+    other,
+    root,
+    reports,
+    first_names,
+    other_names,
+    names,
+    negatives,
+    *,
+    guard_panel=False,
 ):
     reference = runpy.run_path(str(scripts / "compare-orbits.py"))["compare"](
         scripts, root, reports, first, first_names, other, other_names
@@ -135,28 +145,38 @@ def grade(
         all(item["pixel_size"] == [456, 224] for item in data["results"]),
         "Wrong dimensions",
     )
-    index = {
-        key: (clip, kind)
-        for clip, kind, key, _ in batches(first, other)
-        if negatives or kind == "paired"
-    }
+    index = {}
+    withheld = set()
+    if guard_panel:
+        namer = runpy.run_path(str(scripts / "name-camera-crops.py"))
+    for clip, kind, key, image in batches(first, other):
+        if kind == "negative" and not negatives:
+            continue
+        index[key] = (clip, kind)
+        if guard_panel and namer["panel_conflict"](*namer["split_views"](image)):
+            withheld.add(key)
     require(len(index) == (40 if negatives else 20), "Wrong count")
-    answers, _ = grader["_captions"](data, set(index))
+    answers, _ = grader["_captions"](
+        data, set(index), withheld_panels=withheld if guard_panel else None
+    )
     rows = {r["clip"]: r for r in reference["rows"]}
     for key, name in answers.items():
         clip, kind = index[key]
         rows[clip][kind] = name
     reference["metrics"]["paired"] = score(reference["rows"], "paired")
-    ms = [
-        item["elapsed_s"] * 1000
-        for item in data["results"]
-        if index[item["path"]][1] == "paired"
-    ]
-    reference["metrics"]["paired"]["model_p50_p95_ms"] = (
-        np.percentile(ms, [50, 95]).round(2).tolist()
-    )
     if negatives:
         reference["negatives"] = negative_metrics(reference["rows"])
+    timings = {"paired": reference["metrics"]["paired"]}
+    if guard_panel and negatives:
+        timings["negative"] = reference["negatives"]
+    for kind, metrics in timings.items():
+        items = [row for row in data["results"] if index[row["path"]][1] == kind]
+        ms = [row["elapsed_s"] * 1000 for row in items if row["path"] not in withheld]
+        metrics["model_p50_p95_ms"] = (
+            np.percentile(ms, [50, 95]).round(2).tolist() if ms else None
+        )
+        if guard_panel:
+            metrics.update(processed=len(items), calls=len(ms))
     return reference
 
 
@@ -173,6 +193,12 @@ if __name__ == "__main__":
         ):
             p.add_argument("--" + key, type=Path, required=True)
         p.add_argument("--negatives", action="store_true")
+        if fn == grade:
+            p.add_argument(
+                "--guard-panel",
+                action="store_true",
+                help="Verify withheld panels from the original orbit pixels",
+            )
     args = vars(parser.parse_args())
     result = args.pop("fn")(**args)
     if result is not None:

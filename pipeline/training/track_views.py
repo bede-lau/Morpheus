@@ -282,6 +282,50 @@ def select_quality_views(
     return runs
 
 
+def fragment_vetoes(rows, original, consistent) -> set[int]:
+    """Return indices of immediate continuations of withheld temporal pairs.
+
+    Both manifests must describe the same clip after duplicate suppression.
+    IDs locate the boundary boxes only. Never join runs or change their views.
+    """
+
+    def neighbor(track, tracks):
+        # Require strong overlap in both directions with no plausible rival,
+        # including tracks that did not qualify for their own caption.
+        matches = [t for t in tracks if _iou(track["box"], t["box"]) >= 0.50]
+        if len(matches) == 1 and _iou(track["box"], matches[0]["box"]) >= 0.75:
+            return matches[0]
+        return None
+
+    withheld = {}
+    vetoes = set()
+    for index, (old, run) in enumerate(zip(original, consistent, strict=True)):
+        if any(old[k] != run[k] for k in ("id", "start", "stop")) or (
+            run["views"] and old["views"] != run["views"]
+        ):
+            raise ValueError("Expected matching temporal runs and retained views")
+        if len(old["views"]) < 2:
+            continue
+        start = run["start"]
+        if run["views"]:
+            # Runs are ordered by start, with exclusive stops. A single missed
+            # frame breaks the chain, even if the same box returns later.
+            if start not in withheld:
+                continue
+            before, after = rows[start - 1]["tracks"], rows[start]["tracks"]
+            first = next(t for t in after if t["id"] == run["id"])
+            last = neighbor(first, before)
+            if (
+                last is None
+                or last["id"] not in withheld[start]
+                or neighbor(last, after) is not first
+            ):
+                continue
+            vetoes.add(index)
+        withheld.setdefault(run["stop"], set()).add(run["id"])
+    return vetoes
+
+
 def _select_runs(rows, limit, min_gap, max_iou, *, frames=None, score=None):
     if any(type(n) is not int or n < 1 for n in (limit, min_gap)):
         raise ValueError("limit and min_gap must be positive integers")

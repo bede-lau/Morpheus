@@ -17,7 +17,8 @@ prepare = locked["prepare"]
 word = locked["_word"]
 normalize = locked["normalize"]
 phases = locked["transitions"]["phases"]
-prompt = runpy.run_path(str(HERE / "name-camera-crops.py"))["TEMPORAL_CONTEXT_PROMPT"]
+namer = runpy.run_path(str(HERE / "name-camera-crops.py"))
+prompt = namer["TEMPORAL_CONTEXT_PROMPT"]
 
 PROVISIONAL = {
     "label_status": "provisional_category",
@@ -41,12 +42,16 @@ def _invalid_constant(value):
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
-def _read(path):
+def _parse(payload):
     return json.loads(
-        path.read_text(),
+        payload,
         object_pairs_hook=replay["audit"]["_unique"],
         parse_constant=_invalid_constant,
     )
+
+
+def _read(path):
+    return _parse(path.read_text())
 
 
 def _same(a, b):
@@ -73,7 +78,54 @@ def _verify_pixels(directory, runs):
                 raise ValueError(f"Invalid staged temporal pixels: {crop}")
 
 
-def _verify_captions(data, runs, *, instruction=prompt):
+def _verify_fragment_review(data, sidecar, manifest_bytes, expected):
+    # Recreate the staged bytes from the source evidence, independently of
+    # the reported decisions. The digests bind artifacts, not model execution.
+    policy = {
+        "manifest_sha256": sha256(manifest_bytes).hexdigest(),
+        "withhold": expected,
+    }
+    payload = sidecar.read_bytes()
+    if (
+        payload != json.dumps(policy).encode()
+        or data.get("fragment_guard_sha256") != sha256(payload).hexdigest()
+    ):
+        raise ValueError("Fragment guard disagrees with recomputed evidence")
+    review = data.get("fragment_review")
+    if (
+        not isinstance(review, list)
+        or len(review) != len(expected)
+        or data.get("fragment_review_sha256")
+        != sha256(
+            json.dumps(review, sort_keys=True, allow_nan=False).encode()
+        ).hexdigest()
+    ):
+        raise ValueError("Incomplete or altered fragment review")
+    for entry, key in zip(review, expected, strict=True):
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"clip", "id", "start", "stop", "raw_votes"}
+            or _key(entry) != key
+            or not isinstance(entry["raw_votes"], list)
+            or len(entry["raw_votes"]) != 2
+            or any(
+                not isinstance(v, str) or namer["normalize_offline"](v) != v
+                for v in entry["raw_votes"]
+            )
+        ):
+            raise ValueError("Invalid fragment review evidence")
+
+
+def _verify_captions(data, runs, *, instruction=prompt, fragment_keys=None):
+    if fragment_keys is None and any(
+        field in data
+        for field in (
+            "fragment_guard_sha256",
+            "fragment_review",
+            "fragment_review_sha256",
+        )
+    ):
+        raise ValueError("Guarded captions require fragment guard verification")
     rows = data["results"]
     if data["instruction_sha256"] != sha256(instruction.encode()).hexdigest():
         raise ValueError("Unexpected temporal caption instruction")
@@ -111,6 +163,8 @@ def _verify_captions(data, runs, *, instruction=prompt):
             or not 0 <= elapsed <= 1e6
         ):
             raise ValueError("Invalid temporal caption result")
+        if fragment_keys and key in fragment_keys and votes != ["unknown", "unknown"]:
+            raise ValueError("A guarded fragment must abstain on both views")
         agreed = votes[0] if votes and all(v == votes[0] for v in votes) else "unknown"
         fields = {*run, "name", "votes", "elapsed_s", "error"}
         status = PROVISIONAL if agreed != "unknown" else {}
@@ -224,11 +278,20 @@ def _grade(
     require_ten,
     *,
     consistent_pairs,
+    guard_fragments,
     instruction,
 ):
+    from pipeline.training.track_views import fragment_vetoes
+
+    sidecar = manifest_path.parent / "fragment-guard.json"
+    if guard_fragments and not consistent_pairs:
+        raise ValueError("Fragment guard requires --consistent-pairs")
+    if not guard_fragments and (sidecar.exists() or sidecar.is_symlink()):
+        raise ValueError("Guarded manifest requires fragment guard verification")
     clips = replay["_population"](root, require_ten)
     captures = {path.parent.name for path in root.glob("*/[0-9]*.png")}
-    manifest = _read(manifest_path)
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = _parse(manifest_bytes.decode())
     if (
         not isinstance(manifest, dict)
         or captures != set(clips)
@@ -237,6 +300,7 @@ def _grade(
     ):
         raise ValueError("Clip population mismatch")
     cases, all_runs = {}, {}
+    expected = []
     for clip in clips:
         folder = root / clip
         report = _read(reports / f"{clip}.json")
@@ -252,11 +316,25 @@ def _grade(
                 f"Manifest disagrees with recomputed temporal views: {clip}"
             )
         runs = [{"clip": clip, **run} for run in recomputed]
+        if guard_fragments:
+            original = prepare(folder, report["rows"], temporal_context=True)
+            vetoes = fragment_vetoes(report["rows"], original, recomputed)
+            expected.extend(_key(runs[i]) for i in sorted(vetoes))
         all_runs.update((_key(run), run) for run in runs)
         cases[clip] = report, runs
 
     _verify_pixels(manifest_path.parent / "temporal", all_runs)
-    names = _verify_captions(_read(captions), all_runs, instruction=instruction)
+    data = _read(captions)
+    if not isinstance(data, dict):
+        raise TypeError("Expected a temporal caption report")
+    if guard_fragments:
+        _verify_fragment_review(data, sidecar, manifest_bytes, expected)
+    names = _verify_captions(
+        data,
+        all_runs,
+        instruction=instruction,
+        fragment_keys=set(expected) if guard_fragments else None,
+    )
 
     totals = defaultdict(Counter)
     for clip, (report, runs) in cases.items():
@@ -280,6 +358,7 @@ def grade(
     *,
     require_ten=False,
     consistent_pairs=False,
+    guard_fragments=False,
     neutral_prompt=False,
 ):
     try:
@@ -290,6 +369,7 @@ def grade(
             captions,
             require_ten,
             consistent_pairs=consistent_pairs,
+            guard_fragments=guard_fragments,
             instruction=locked["PROMPT"] if neutral_prompt else prompt,
         )
     except (OSError, KeyError, IndexError, TypeError, OverflowError) as exc:
@@ -310,6 +390,11 @@ def main(argv=None):
         "--consistent-pairs",
         action="store_true",
         help="Recompute the opt-in consistency checks used at staging.",
+    )
+    parser.add_argument(
+        "--guard-fragments",
+        action="store_true",
+        help="Verify fragment vetoes and original votes. Requires --consistent-pairs.",
     )
     args = parser.parse_args(argv)
     try:
