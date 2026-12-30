@@ -84,6 +84,20 @@ class ScenarioTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "object scene changed"):
                 e.freeze({"environmentRevision": "same", "source": {"revision": 1}})
 
+    def test_browser_scene_round_trip_preserves_revision_check(self):
+        scene = {"revision": 2, "replacements": [{"quaternion": [1.0, -0.0, 0.0, 0.0]}]}
+        base = {**self.config(), "environmentRevision": "abc", "source": scene,
+                "repetitions": 1, "robots": ["stretch"]}
+        with patch.object(e, "defaults", return_value=base):
+            for rotation, expected in (
+                ([1, 0, 0, 0], "review"),  # unchanged, proceeds to surface review
+                ([0.999, 0, 0, 0], "object scene changed"),
+                ([True, 0, 0, 0], "object scene changed"),
+            ):
+                source = {"revision": 2, "replacements": [{"quaternion": rotation}]}
+                with self.subTest(rotation=rotation), self.assertRaisesRegex(ValueError, expected):
+                    e.freeze({"environmentRevision": "abc", "source": source})
+
     def test_unreviewed_surfaces_rejected(self):
         with (
             patch.object(
