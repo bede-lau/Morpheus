@@ -55,9 +55,9 @@ def _read(clip, frame):
         return source.convert("RGB")
 
 
-def _prepare_temporal(clip, rows, output):
+def _prepare_temporal(clip, rows, output, *, consistent_pairs):
     frames = (np.asarray(_read(clip, t)) for t in range(len(rows)))
-    runs = select_quality_views(rows, frames)
+    runs = select_quality_views(rows, frames, consistent_pairs=consistent_pairs)
     for run in runs:
         seen = set()
         for view in run["views"]:
@@ -69,10 +69,14 @@ def _prepare_temporal(clip, rows, output):
     return runs
 
 
-def prepare(clip, rows, output=None, *, temporal_context=False):
+def prepare(clip, rows, output=None, *, temporal_context=False, consistent_pairs=False):
     """Produce a manifest or recompute it from pixels for independent grading."""
     if temporal_context:
-        return _prepare_temporal(clip, list(rows), output)
+        return _prepare_temporal(
+            clip, list(rows), output, consistent_pairs=consistent_pairs
+        )
+    if consistent_pairs:
+        raise ValueError("Pair consistency requires temporal context")
     runs = select_views(rows)
     requests = {}
     for run in runs:
@@ -100,7 +104,7 @@ def prepare(clip, rows, output=None, *, temporal_context=False):
     return runs
 
 
-def stage(root, reports, output, *, temporal_context=False):
+def stage(root, reports, output, *, temporal_context=False, consistent_pairs=False):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +125,7 @@ def stage(root, reports, output, *, temporal_context=False):
                 data["rows"],
                 target / "temporal" if temporal_context else target,
                 temporal_context=temporal_context,
+                consistent_pairs=consistent_pairs,
             )
         if not manifest:
             raise ValueError("No display reports")
@@ -138,7 +143,15 @@ def main():
         action="store_true",
         help="Stage quality-selected wide-context crops and a temporal grouping manifest",
     )
-    result = stage(**vars(parser.parse_args()))
+    parser.add_argument(
+        "--consistent-pairs",
+        action="store_true",
+        help="Withhold interrupted temporal pairs. Use the same flag when grading.",
+    )
+    args = parser.parse_args()
+    if args.consistent_pairs and not args.temporal_context:
+        parser.error("--consistent-pairs requires --temporal-context")
+    result = stage(**vars(args))
     print(json.dumps({"clips": len(result), "runs": sum(map(len, result.values()))}))
 
 

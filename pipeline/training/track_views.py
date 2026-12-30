@@ -1,8 +1,11 @@
 """Offline crop proposals from contiguous display tracks, before naming or grading."""
 
-from math import ceil, floor, inf, isfinite
+from itertools import pairwise
+from math import ceil, floor, hypot, inf, isfinite
+from typing import NamedTuple
 
 import cv2
+import numpy as np
 from PIL import Image, ImageOps
 
 from .temporal_rgb import _iou
@@ -168,6 +171,65 @@ def extract_context_crop(rgb, box, *, pad_ratio=0.35, min_pad=8, size=224):
     )
 
 
+class _Core(NamedTuple):
+    mean: np.ndarray
+    contrast: float
+    directionality: float | None
+
+
+def _directionality(patch):
+    """Rotation-invariant edge alignment, only where gradients are reliable."""
+    if min(patch.shape[:2]) < 12:
+        return None
+    gx, gy = cv2.spatialGradient(cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY))
+    gx, gy = gx[1:-1, 1:-1], gy[1:-1, 1:-1]
+    xx, yy = cv2.norm(gx, cv2.NORM_L2SQR), cv2.norm(gy, cv2.NORM_L2SQR)
+    if xx + yy < gx.size * 64**2:
+        return None
+    xy = cv2.sumElems(cv2.multiply(gx, gy, dtype=cv2.CV_32F))[0]
+    return hypot(xx - yy, 2 * xy) / (xx + yy)
+
+
+def _core(rgb, box):
+    """Measure the middle half of each axis without including crop padding."""
+    x, y, u, v = box
+    dx, dy = (u - x) / 4, (v - y) / 4
+    patch = rgb[
+        max(0, floor(y + dy)) : max(0, ceil(v - dy)),
+        max(0, floor(x + dx)) : max(0, ceil(u - dx)),
+    ]
+    if min(patch.shape[:2]) < 3:
+        return None
+    mean, spread = cv2.meanStdDev(patch)
+    return _Core(mean.ravel(), float(spread.mean()), _directionality(patch))
+
+
+def _broken_run(cores):
+    # A contested or unusable observation cannot bridge two naming exposures.
+    if any(core is None for core in cores):
+        return True
+    # Compare adjacent frames even when the original appearance returns.
+    # Require a single step to explain most of the variation so a gradual
+    # turn onto another face does not look like a replacement.
+    means = np.stack([core.mean for core in cores])
+    chroma = means - np.roll(means, 1, axis=1)
+    color_range = np.ptp(chroma, axis=0).max()
+    contrast_range = np.ptp([core.contrast for core in cores])
+    for a, b in pairwise(cores):
+        shift = np.ptp(a.mean - b.mean)
+        if shift > 96 and shift >= 0.8 * color_range:
+            return True
+        # A sharp outline can surround a completely covered center.
+        low, high = sorted((a.contrast, b.contrast))
+        if low < 6 and high > 24 and high - low >= 0.8 * contrast_range:
+            return True
+        if a.directionality is not None and b.directionality is not None:
+            low, high = sorted((a.directionality, b.directionality))
+            if low <= 0.10 and high >= 0.95:
+                return True
+    return False
+
+
 def select_quality_views(
     rows,
     frames,
@@ -178,11 +240,14 @@ def select_quality_views(
     min_sharpness=12.0,
     min_contrast=6.0,
     max_border_clip=0.5,
+    consistent_pairs=False,
 ):
     """Return the same contiguous runs as select_views, with gated views.
 
     Frames must be aligned RGB uint8 arrays from one camera, including empty
     track frames. Weak observations do not end an ID run, but cannot vote.
+    Opt in to checking the entire run for interruptions before accepting a
+    pair. This never substitutes another frame or changes run boundaries.
     """
     if (
         not all(isfinite(n) and n > 0 for n in (min_sharpness, min_contrast))
@@ -190,7 +255,9 @@ def select_quality_views(
     ):
         raise ValueError("Expected positive quality floors and a clip limit in [0, 1)")
 
-    def score(rgb, track, box):
+    cores = {}
+
+    def score(rgb, track, box, frame):
         if weak_evidence(track):
             return None
         quality = score_crop_quality(rgb, box)
@@ -200,10 +267,19 @@ def select_quality_views(
             min_contrast=min_contrast,
             max_border_clip=max_border_clip,
         ):
+            if consistent_pairs:
+                cores[track["id"], frame] = _core(rgb, box)
             return quality["quality"]
         return None
 
-    return _select_runs(rows, limit, min_gap, max_iou, frames=frames, score=score)
+    runs = _select_runs(rows, limit, min_gap, max_iou, frames=frames, score=score)
+    if consistent_pairs:
+        for run in runs:
+            if len(run["views"]) >= 2 and _broken_run(
+                [cores.get((run["id"], t)) for t in range(run["start"], run["stop"])]
+            ):
+                run["views"] = []
+    return runs
 
 
 def _select_runs(rows, limit, min_gap, max_iou, *, frames=None, score=None):
@@ -233,7 +309,7 @@ def _select_runs(rows, limit, min_gap, max_iou, *, frames=None, score=None):
                 runs.append((frame, ident, current[ident]))
             else:
                 current[ident] = previous[ident]
-            detail = _area(box) if score is None else score(rgb, track, box)
+            detail = _area(box) if score is None else score(rgb, track, box, frame)
             current[ident].append((frame, box, 0.0, detail))
         previous = current
     return [

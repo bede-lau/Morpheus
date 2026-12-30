@@ -216,7 +216,16 @@ def _ownership(folder, report):
     return truth, display
 
 
-def _grade(root, reports, manifest_path, captions, require_ten):
+def _grade(
+    root,
+    reports,
+    manifest_path,
+    captions,
+    require_ten,
+    *,
+    consistent_pairs,
+    instruction,
+):
     clips = replay["_population"](root, require_ten)
     captures = {path.parent.name for path in root.glob("*/[0-9]*.png")}
     manifest = _read(manifest_path)
@@ -232,7 +241,12 @@ def _grade(root, reports, manifest_path, captions, require_ten):
         folder = root / clip
         report = _read(reports / f"{clip}.json")
         _validate_report(report, clip)
-        recomputed = prepare(folder, report["rows"], temporal_context=True)
+        recomputed = prepare(
+            folder,
+            report["rows"],
+            temporal_context=True,
+            consistent_pairs=consistent_pairs,
+        )
         if not _same(recomputed, manifest[clip]):
             raise ValueError(
                 f"Manifest disagrees with recomputed temporal views: {clip}"
@@ -242,7 +256,7 @@ def _grade(root, reports, manifest_path, captions, require_ten):
         cases[clip] = report, runs
 
     _verify_pixels(manifest_path.parent / "temporal", all_runs)
-    names = _verify_captions(_read(captions), all_runs)
+    names = _verify_captions(_read(captions), all_runs, instruction=instruction)
 
     totals = defaultdict(Counter)
     for clip, (report, runs) in cases.items():
@@ -258,9 +272,26 @@ def _grade(root, reports, manifest_path, captions, require_ten):
     }
 
 
-def grade(root, reports, manifest, captions, *, require_ten=False):
+def grade(
+    root,
+    reports,
+    manifest,
+    captions,
+    *,
+    require_ten=False,
+    consistent_pairs=False,
+    neutral_prompt=False,
+):
     try:
-        return _grade(root, reports, manifest, captions, require_ten)
+        return _grade(
+            root,
+            reports,
+            manifest,
+            captions,
+            require_ten,
+            consistent_pairs=consistent_pairs,
+            instruction=locked["PROMPT"] if neutral_prompt else prompt,
+        )
     except (OSError, KeyError, IndexError, TypeError, OverflowError) as exc:
         raise ValueError(f"Invalid temporal grading evidence: {exc}") from exc
 
@@ -270,6 +301,16 @@ def main(argv=None):
     for field in ("root", "reports", "manifest", "captions"):
         parser.add_argument("--" + field, type=Path, required=True)
     parser.add_argument("--require-ten", action="store_true")
+    parser.add_argument(
+        "--neutral-prompt",
+        action="store_true",
+        help="Require the neutral instruction hash from name-camera-crops --neutral-prompt.",
+    )
+    parser.add_argument(
+        "--consistent-pairs",
+        action="store_true",
+        help="Recompute the opt-in consistency checks used at staging.",
+    )
     args = parser.parse_args(argv)
     try:
         result = grade(**vars(args))
