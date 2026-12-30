@@ -157,7 +157,7 @@ class Place:
 
     @property
     def primitive_sequence(self):
-        return bool(self.record.get("environment", {}).get("reviewed") and self.items
+        return bool(self.record.get("source", {}).get("synthetic") and self.record.get("environment", {}).get("reviewed") and self.items
                     and all(o["asset"] is None for o in self.items))
 
     @cached_property
@@ -166,17 +166,17 @@ class Place:
             return {}
         statics = {s["id"]: s for s in self.record["statics"]}
         fixed = {o["id"]: o for o in self.record["objects"] if not o["movable"] and o["reviewed"]}
-        rows = [(f"env_{ident}", at, quat, size, statics[ident]) for ident, at, quat, size, _, _ in self.area.statics]
-        rows += [(f"env_object_{o.ident}", (*o.xy, o.half_height), o.quaternion, o.dimensions, fixed[o.ident])
+        rows = [(f"env_{ident}", quat, statics[ident]) for ident, _, quat, *_ in self.area.statics]
+        rows += [(f"env_object_{o.ident}", o.quaternion, fixed[o.ident])
                  for o in self.area.fixed if o.ident in fixed and o.shape == "box" and not o.asset]
         names = {}
-        for geom, at, quat, size, data in rows:
+        for geom, quat, data in rows:
             if _yaw(quat) is None:
                 continue
             labels = {re.sub(r"[-_\s]+", " ", value.strip().lower())
                       for key in ("label", "name", "id", "role") if isinstance(value := data.get(key), str)}
             for label in labels - {"", "floor", "wall", "surface", "obstacle", "fixture"}:
-                names.setdefault(label, []).append((geom, np.add(at, self.shift), quat, size))
+                names.setdefault(label, []).append(geom)
         return names
 
     @property

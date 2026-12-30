@@ -1,32 +1,10 @@
 """Synthetic metric work cell for sequence development, not a qualification room."""
 
-import numpy as np
-
 from .room_manipulation import workplace
 from .scan_room import ScanRoom, SizedObject
 
 NAME = "sequence-demo"
 PROMPT = "Pick up the blue mug, place it beside the sink, then bring the sponge to the table."
-
-
-def landmark(name, candidates):
-    """In the demo, look for a broad neutral sink or a warm brown tabletop."""
-    matches = []
-    for candidate in candidates:
-        if candidate.surface_rgb is None or candidate.grasp_cloud is None:
-            continue
-        points, support = candidate.grasp_cloud
-        short = min(np.ptp(points[:, :2], axis=0))
-        if short < 0.10 or np.median(points[:, 2]) - support > short:
-            continue
-        r, g, b = np.median(candidate.surface_rgb, axis=0)
-        neutral = min(r, g, b) >= 0.72 * max(r, g, b)
-        brown = 1.45 * g < r and g > 1.2 * b
-        if (name == "sink" and neutral) or (name == "table" and brown):
-            matches.append(candidate.grasp_cloud)
-    if len(matches) == 1:
-        return matches[0], "seen"
-    return None, "ambiguous" if matches else "absent"
 
 
 def _object(label, xy, shape, dimensions, mass, rgba):

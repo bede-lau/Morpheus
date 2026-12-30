@@ -130,8 +130,7 @@ class SimulatedWorld:
         self.camera = dict(self.sensor.calibration,work_volume=measured.work_volume if measured else WORK_VOLUMES["manipulation"],pixel_scale=self.sensor.pixel_scale)
         self.model = grasp_model.load()
         self.primitives = self.room.get("id") == task_demo_room.NAME or getattr(measured,"primitive_sequence",False)
-        self.landmarks = measured.landmarks if self.primitives else {}
-        self.grader = TaskGrader(self.bench,items,landmarks=self.landmarks)
+        self.grader = TaskGrader(self.bench,items,landmarks=measured.landmarks if self.primitives else None)
         self.commands = self.step = 0
         self.last = None            # time of the last detailed frame
         self.mine = {}              # surfaces that this process has watched without a break
@@ -143,7 +142,7 @@ class SimulatedWorld:
         self.holding = None         # the step whose object is meant to stay in the hand
 
     provenance = property(lambda self:dict(task=TASK_POLICY,policy=VERSION,grasp_model=self.model.digest,rig=G1.name,
-                                           recognition="rgbd-primitives-1" if self.primitives else semantic_model.REVISION,selector=semantic_ranking.digest()))
+                                           recognition="rgbd-primitives-2" if self.primitives else semantic_model.REVISION,selector=semantic_ranking.digest()))
 
     # The room across processes ---------------------------------------------------------------------------------------
     def snapshot(self, path):
@@ -257,8 +256,8 @@ class SimulatedWorld:
             spec = task_primitives.description(name)
             if spec is not None:
                 cloud,status = task_primitives.select(spec,found)
-            elif self.room.get("id") == task_demo_room.NAME:
-                cloud,status = task_demo_room.landmark(name,found)
+            elif name in ("sink","table"):
+                cloud,status = task_primitives.landmark(name,found)
             else:
                 return None,"absent",f'No visual description for "{name}" in this room.'
             if cloud is not None:
@@ -297,17 +296,12 @@ class SimulatedWorld:
         image = places.point_image(frame.depth,self.camera)[frame.depth>0]
         objects = {}
         again = {name:self._again(name,known.get(name),frame,found,image) for name in names
-                 if name not in self.landmarks and (not self.primitives or name in self.expected or name in self.learned)}
-        self.pending,self.located = [n for n in names if n not in self.landmarks and again.get(n) is None],{}
+                 if not self.primitives or name in self.expected or name in self.learned}
+        self.pending,self.located = [n for n in names if again.get(n) is None],{}
         for name in names:
             cloud = again.get(name)
             status,reason = "seen",None
-            if name in self.landmarks:
-                goals = self.landmarks[name]
-                cloud = task_primitives.surface(goals[0],image,self.info.counter-.848) if len(goals)==1 else None
-                status = "seen" if cloud is not None else "ambiguous" if len(goals)>1 else "absent"
-                self.matched[name] = "calibrated_landmark"
-            elif cloud is None:
+            if cloud is None:
                 cloud,status,reason = self._name(name,frame,found)
             if cloud is None:
                 self.mine.pop(name,None)
@@ -379,7 +373,7 @@ class SimulatedWorld:
         for step in plan.steps:
             if step.id in done:
                 continue
-            if step.target in self.landmarks:
+            if self.primitives and step.target in ("sink","table"):
                 return "no_grasp",f'The "{step.target}" is a fixed landmark.'
             points,support = surfaces[step.target]
             whole = [c for c in found if np.mean(_close_to(points,c.grasp_cloud[0],.012))>=.5]

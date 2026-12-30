@@ -70,7 +70,7 @@ class TaskGrader:
         for x in self.bench.parts[self.bench.props[a]]:
             for y in geoms:
                 ends = np.zeros(6)
-                if mj.mj_geomDistance(self.bench.model,data,int(x),int(y),1.,ends)<9.:
+                if mj.mj_geomDistance(self.bench.model,data,int(x),int(y),1.,ends)<1.:
                     best = min(best,float(np.linalg.norm(ends[:2]-ends[3:5])))
         return best
 
@@ -87,11 +87,13 @@ class TaskGrader:
             rows = self.landmarks[step.to.reference]
             if len(rows)!=1:
                 return False
-            geom = self.bench.model.geom(rows[0][0]).id
+            geom = self.bench.model.geom(rows[0]).id
             own = self.bench.parts[self.bench.props[i]]
             touches = any((a in own and b==geom) or (b in own and a==geom) for a,b in data.contact.geom)
             if step.to.relation=="on":
-                return bool(touches and not self._contacts(data,i,-1) and at[2]>data.geom_xpos[geom,2])
+                other = set(self.bench.supports) - {geom}
+                elsewhere = any((a in own and b in other) or (b in own and a in other) for a,b in data.contact.geom)
+                return bool(touches and not elsewhere and at[2]>data.geom_xpos[geom,2])
             across = (at-data.geom_xpos[geom])[:2]
             side = step.to.side
             facing = side is None or float(across@_world(SIDES[side]))>=.6*np.linalg.norm(across)

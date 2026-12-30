@@ -70,6 +70,7 @@ def grade(trace):
 
     ``trace`` holds ``areas`` (name -> centre xy, half xy) and ``samples``, each with ``t`` and ``objects``
     (name -> pos, tilt in degrees, hand: touches the robot, rest: touches the world or another object).
+    A sponge touching the table also records on_table, table_top and its vertical half_height.
     """
     samples, areas = trace.get("samples") or [], trace.get("areas") or {}
     if len(samples) < 2:
@@ -90,7 +91,9 @@ def grade(trace):
             fail.append(f"{name}:not_grasped_and_lifted")
             continue
         first, last = np.flatnonzero(carried)[[0, -1]]
-        legs.append((name, first, last))
+        pickup = int(np.flatnonzero(hand)[0])
+        released = next((k for k in range(last + 1, len(rows)) if rest[k] and not hand[k]), len(rows))
+        legs.append((name, pickup, released))
         # Through to the landing, so that a drop after the last touch counts too.
         end = next((k for k in range(last + 1, len(rows)) if rest[k]), len(rows) - 1)
         span = slice(first, end + 1)
@@ -106,7 +109,10 @@ def grade(trace):
         gap = _gap(pos[-1, :2], centre, half)
         if relation == "beside" and not 0. < gap <= BESIDE:
             fail.append(f"{name}:not_beside_{area}")
-        if relation == "on" and gap > 0.:
+        if relation == "on" and (gap > 0. or any(
+                not r.get("on_table") or "table_top" not in r or "half_height" not in r
+                or not abs(r["pos"][2] - r["table_top"] - r["half_height"]) <= STILL
+                for r, at_end in zip(rows, tail) if at_end)):
             fail.append(f"{name}:not_on_{area}")
     if len(legs) == 2 and not legs[0][2] < legs[1][1]:
         fail.append("wrong_order")
@@ -119,8 +125,8 @@ def grade(trace):
                 fail.append(f"{name}:disturbed")
             continue
         # Once set down, an object of the chore is preserved like any other.
-        after = next((k for k in range(own[2] + 1, len(rows)) if not rows[k]["hand"] and rows[k]["rest"]), None)
-        if after is not None and np.linalg.norm(pos[after:] - pos[after], axis=1).max() > DISTURBED:
+        after = own[2]
+        if after < len(rows) and np.linalg.norm(pos[after:] - pos[after], axis=1).max() > DISTURBED:
             fail.append(f"{name}:disturbed_after_release")
     return fail
 
@@ -175,16 +181,25 @@ class Probe:
     def sample(self, model, data):
         mj, props = self.mj, self._names(model)
         objects = {}
+        def extent(g):
+            """Vertical half-extent for a box in world coordinates."""
+            return float(np.abs(data.geom_xmat[g].reshape(3, 3)[2]) @ model.geom_size[g])
+
         for body, name in props.items():
             up = float(data.xmat[body][8])
             objects[name] = dict(pos=[round(float(v), 5) for v in data.xpos[body]],
                                  tilt=round(float(np.degrees(np.arccos(np.clip(up, -1, 1)))), 2), hand=False, rest=False)
+        table = mj.mj_name2id(model, mj.mjtObj.mjOBJ_GEOM, "env_table")
         for geoms in data.contact.geom:
             bodies = [int(model.geom_bodyid[g]) for g in geoms]
-            for mine, other in (bodies, bodies[::-1]):
+            for i, (mine, other) in enumerate((bodies, bodies[::-1])):
                 if mine in props:
                     # Body 0 is the world; anything that is neither the world nor an object belongs to the robot.
                     objects[props[mine]]["rest" if other == 0 or other in props else "hand"] = True
+                    if geoms[1-i] == table and props[mine] == "sponge":
+                        # Both the sponge and the table in these fixtures are boxes.
+                        objects["sponge"].update(on_table=True, table_top=float(data.geom_xpos[table, 2])+extent(table),
+                                                 half_height=extent(geoms[i]))
         for area in {a for _, _, a in CHORE}:
             geom = mj.mj_name2id(model, mj.mjtObj.mjOBJ_GEOM, "env_" + area)
             if geom >= 0:

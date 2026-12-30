@@ -63,8 +63,14 @@ def prepare():
         for node in root.findall(".//asset/*[@file]"):
             rel = str(Path(compiler.get("meshdir", compiler.get("assetdir", ""))) / node.get("file"))
             jobs.append((source + rel, folder / rel))
-    # Restore the original credit files used by the existing SimReady exporter.
-    cache = ASSETS.parents[1] / "output/simready"
+    jobs.extend(_credit_jobs(ASSETS.parents[1] / "output/simready"))
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(fetch, jobs))
+    print("Training assets ready in", ASSETS)
+
+
+def _credit_jobs(cache):
+    """Restore original credit files for upstream SimReady assets."""
     for meta in (cache / "prepared").glob("*/metadata.json"):
         item = json.loads(meta.read_text())
         revision, name = item["revision"], meta.parent.name
@@ -73,11 +79,8 @@ def prepare():
             continue
         if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
             raise ValueError("Invalid SimReady revision")
-        jobs.append((f"https://huggingface.co/datasets/nvidia/simready-assets/resolve/{revision}/{name}/.metadata/LICENSE.txt",
-                     cache / "source" / name / ".metadata/LICENSE.txt"))
-    with ThreadPoolExecutor(6) as pool:
-        list(pool.map(fetch, jobs))
-    print("Training assets ready in", ASSETS)
+        yield (f"https://huggingface.co/datasets/nvidia/simready-assets/resolve/{revision}/{name}/.metadata/LICENSE.txt",
+               cache / "source" / name / ".metadata/LICENSE.txt")
 
 
 if __name__ == "__main__":

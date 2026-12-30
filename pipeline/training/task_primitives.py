@@ -3,7 +3,6 @@
 import numpy as np
 
 from .carry_monitor import colors_of, palette
-from .policy_rig import to_base
 from .room_manipulation import GRIP
 
 
@@ -95,17 +94,21 @@ def view(points, rgb, depth, camera):
     return (hist / max(np.linalg.norm(hist), 1e-9)).tolist()
 
 
-def surface(landmark, image, support):
-    """Use the visible top of the calibrated box, not a simulated object's pose."""
-    _, at, quat, size = landmark
-    w, _, _, z = quat
-    c, s = 1 - 2 * z * z, 2 * w * z
-    local = (image[:, :2] - to_base(at)[:2]) @ np.array(((c, -s), (s, c)))
-    high = to_base(at)[2] + size[2] / 2
-    visible = image[
-        (np.abs(image[:, 2] - high) < 0.006)
-        & (np.abs(local) <= np.array(size[:2]) / 2 + 0.004).all(axis=1)
-    ]
-    if len(visible) < 24:
-        return None
-    return visible, support
+def landmark(name, candidates):
+    """Match broad, shallow surfaces from live RGB-D proposals alone."""
+    matches = []
+    for candidate in candidates:
+        if candidate.surface_rgb is None or candidate.grasp_cloud is None:
+            continue
+        points, support = candidate.grasp_cloud
+        short = min(np.ptp(points[:, :2], axis=0))
+        if short <= GRIP or np.median(points[:, 2]) - support > short:
+            continue
+        r, g, b = np.median(candidate.surface_rgb, axis=0)
+        neutral = min(r, g, b) >= 0.72 * max(r, g, b)
+        brown = r > 1.2 * g and g > 1.2 * b
+        if (name == "sink" and neutral) or (name == "table" and brown):
+            matches.append(candidate.grasp_cloud)
+    if len(matches) == 1:
+        return matches[0], "seen"
+    return None, "ambiguous" if matches else "absent"

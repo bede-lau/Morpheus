@@ -23,6 +23,8 @@ def chore(order=("blue mug", "sponge")):
         for _ in range(n):
             objects = {k: dict(pos=list(v), tilt=0., hand=k == moving and hand, rest=k != moving or rest)
                        for k, v in at.items()}
+            if objects["sponge"]["rest"] and at["sponge"][0] == -.5:
+                objects["sponge"].update(on_table=True, table_top=.88, half_height=.02)
             samples.append(dict(t=len(samples) * .1, objects=objects))
 
     keep(n=3)
@@ -95,6 +97,21 @@ def test_the_goal_places_are_checked(name, x, failure):
 
 def test_the_order_is_checked():
     assert H["grade"](chore(("sponge", "blue mug"))) == ["wrong_order"]
+
+
+def test_lowered_mug_must_be_released_before_the_sponge_pickup():
+    def overlap(samples):
+        for sample in samples[6:12]:
+            sample["objects"]["blue mug"].update(pos=[.34, 0., .93], hand=True, rest=False)
+    assert "wrong_order" in spoil(overlap)
+
+
+@pytest.mark.parametrize("change", [dict(on_table=False), dict(pos=[-.5, 0., .03])])
+def test_sponge_needs_table_contact_at_the_correct_height(change):
+    def misplaced(samples):
+        for sample in samples[-12:]:
+            sample["objects"]["sponge"].update(change)
+    assert "sponge:not_on_table" in spoil(misplaced)
 
 
 def test_every_start_has_to_pass():
@@ -189,6 +206,8 @@ def test_refusals_are_classified(status, message, steps, robot, verdict):
 
 @pytest.fixture(scope="module")
 def measured_places(tmp_path_factory):
+    if not (ROOT / ".morpheus/assets/g1/robot/g1_12dof.xml").is_file():
+        pytest.skip("needs the G1 simulation model")
     from pipeline.training.room_service import RoomStore
     from pipeline.training.room_manipulation import workplace
 
@@ -216,8 +235,6 @@ def test_chore_stops_before_motion_with_bad_camera(tmp_path, measured_places, ro
     from pipeline.training.task_world import SimulatedWorld
     from pipeline.training.vision_hooks import FAULTS
 
-    if not (ROOT / ".morpheus/assets/g1/robot/g1_12dof.xml").is_file():
-        pytest.skip("needs the G1 simulation model")
     place = measured_places[room]
     frames = []
 

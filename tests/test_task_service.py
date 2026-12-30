@@ -141,6 +141,18 @@ def test_replay_can_be_cached_while_checking_other_starts(tmp_path):
     talk(tmp_path, story)
 
 
+@pytest.mark.parametrize("options", [{}, {"controller": "steps"}])
+def test_composed_custom_props_route_consistently(tmp_path, options):
+    async def story(client, jobs):
+        response = await client.post(PATH, json=dict(room="kitchen",
+            task="Put the cup beside the water bottle, then move the sponge to the left",
+            props=["cup", "water bottle", "sponge", "apple"], **options))
+        assert response.status == 202, await response.text()
+        await jobs.task
+        assert jobs.read((await response.json())["id"])["kind"] == "steps"
+    talk(tmp_path, story)
+
+
 def test_the_plan_is_shown_without_looking_or_moving(tmp_path):
     async def story(client, jobs):
         return [await (await client.post(PATH+"/steps",json=dict(task=t))).json() for t in (TASK,"put it on the book","dance")]

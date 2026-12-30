@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -15,7 +16,9 @@ from pipeline.training.discovery_service import DiscoveryJobs, register_discover
 from pipeline.training.task_demo_room import PROMPT
 
 
-def import_room(folder):
+def import_room(folder, *, visible_table=True, mug="blue mug", color=(0.18, 0.39, 0.83)):
+    if not (Path(__file__).resolve().parents[1] / ".morpheus/assets/g1/robot/g1_12dof.xml").is_file():
+        pytest.skip("needs the G1 simulation model")
     jobs = DiscoveryJobs(folder)
     scan_folder = jobs.rooms.folder / "scans"
     scan_folder.mkdir(parents=True)
@@ -37,6 +40,11 @@ def import_room(folder):
         [160, 162, 166, 255],
         [255, 128, 128, 128],
     )
+    # The scan must visually distinguish the tabletop from the otherwise identical grey fixtures.
+    if visible_table:
+        table = (np.abs(points[:, 0] + 0.05) < 0.07) & (np.abs(points[:, 1] - 0.08) < 0.07)
+        pixels["p"][table, 2] = 0.785
+        pixels["c"][table] = [120, 76, 39, 255]
     source = scan_folder / "cell.splat"
     source.write_bytes(pixels.tobytes())
     source = jobs.rooms.add_scan(source, source.name)
@@ -93,12 +101,12 @@ def import_room(folder):
             },
             "objects": [
                 prop(
-                    "blue mug",
+                    mug,
                     (0.05, -0.31),
                     "cylinder",
                     (0.058, 0.058, 0.061),
                     0.10,
-                    (0.18, 0.39, 0.83),
+                    color,
                 ),
                 prop(
                     "sponge",
@@ -152,7 +160,7 @@ async def execute(folder, room, digest, seed):
     assert result["matched_by"] == dict(
         zip(
             ("blue mug", "sink", "sponge", "table"),
-            ("rgbd_description", "calibrated_landmark") * 2,
+            ("rgbd_description",) * 4,
         )
     )
     assert result["commanded_control_steps"] > 0 and result["frames"]
@@ -189,6 +197,53 @@ def test_imported_primitives_persist_and_replay(tmp_path):
     (tmp_path / "evidence.json").write_text(
         json.dumps({"initial": first, "replay": second})
     )
+
+
+@pytest.mark.parametrize("label, color, suggested", [
+    ("mug", (.8, .2, .2), False),
+    ("blue mug", (.8, .2, .2), False),
+    ("blue mug", (.18, .39, .83), True),
+])
+def test_example_needs_a_compatible_blue_mug(tmp_path, label, color, suggested):
+    from pipeline.training.discovery_service import public_room
+
+    record = import_room(tmp_path, mug=label, color=color)
+    examples = public_room(record["id"], DiscoveryJobs(tmp_path).rooms)["step_examples"]
+    assert (PROMPT in examples) == suggested
+
+
+def test_landmark_names_alone_cannot_select_indistinguishable_objects(tmp_path):
+    from pipeline.training import room_manipulation, task_sequence
+    from pipeline.training.task_world import SimulatedWorld
+
+    record = import_room(tmp_path, visible_table=False)
+    record, area = DiscoveryJobs(tmp_path).rooms.ready_cell(record["id"], record["digest"])
+    place = room_manipulation.workplace(record, area=area)
+    assert {"sink", "table"} <= place.landmarks.keys()
+    world = SimulatedWorld(place.items, station=place)
+    run = task_sequence.start(PROMPT, world, tmp_path / "indistinguishable.json")
+    assert run.status == "refused" and run.record["stop"]["code"] in ("absent", "ambiguous")
+    assert not world.commands
+
+
+def test_support_contact_and_distance_cutoff_in_the_simulator():
+    import mujoco as mj
+    from pipeline.training.task_grader import TaskGrader
+    from pipeline.training.task_plan import parse
+
+    model = mj.MjModel.from_xml_string("""
+    <mujoco><worldbody>
+      <geom name="table" type="box" size=".2 .2 .02"/>
+      <geom name="sink" type="box" size=".1 .1 .02" pos="2 0 0"/>
+      <body pos="0 0 .0399"><freejoint/><geom name="item" type="box" size=".04 .03 .02"/></body>
+    </worldbody></mujoco>""")
+    data = mj.MjData(model)
+    mj.mj_forward(model, data)
+    bench = SimpleNamespace(model=model, parts={1: [model.geom("item").id]}, props=[1],
+                            supports={model.geom("table").id})
+    grader = TaskGrader(bench, [{"category": "sponge"}], landmarks={"table": ["table"], "sink": ["sink"]})
+    assert grader.true(parse("Put the sponge on the table").steps[0], data)
+    assert not grader.true(parse("Put the sponge beside the sink").steps[0], data)
 
 
 def test_tabletop_cannot_be_a_handheld_sponge():

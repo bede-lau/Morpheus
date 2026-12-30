@@ -12,6 +12,8 @@
 
 ## Results for the exact request
 
+The measurements below describe development runs before PR review. The review revision restricts primitive recognition to reviewed synthetic imports. The controller selects the sink and table from visible RGB-D surfaces. Scene geometry and simulator contacts are used for grading. Two indistinguishable grey surfaces now cause a refusal. The independent grader also requires release before the next pickup and checks both table contact and resting height. Recreate traces with the current harness to include these fields.
+
 | Simulation | G1 with supported gripper | SO-101 | Go2 |
 | --- | --- | --- | --- |
 | Imported galley | Passed the original layout and 3/3 new starts, independently graded | Unsupported | Refused before motion |

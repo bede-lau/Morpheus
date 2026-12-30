@@ -38,6 +38,10 @@ PUSH_SECONDS = 240.             # learning and three unseen starts, each with it
 RETRY_WITHOUT_SKILL = {"missed","loose","grasp_miss","no_grasp"}
 
 
+def _uses_steps(room, text, controller):
+    return controller == "steps" or (room == "kitchen" and controller == "search" and task_service.composed(text))
+
+
 def _read_lift_evidence(record):
     evidence = record.get("evidence") or {}
     if record.get("failure_code")!="unverified_target" and not evidence.get("association_unverified"):
@@ -170,9 +174,7 @@ class DiscoveryJobs:
         if not is_room(room):
             if room_digest is not None:
                 raise ValueError("Only your own rooms have versions.")
-            if controller=="steps" or (
-                controller=="search" and room=="kitchen" and task_service.composed(text)
-            ):
+            if _uses_steps(room,text,controller):
                 return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
                                           prop_revision=prop_revision,station=station,robot=robot)
         if is_room(room):
@@ -685,8 +687,12 @@ def public_room(room, rooms=None, digest=None):
         if scene and report["ready"]:
             place = room_manipulation.workplace(record,area=scene)
             if place.primitive_sequence and {"sink","table"} <= place.landmarks.keys():
-                labels = {o["category"] for o in place.items}
-                if "sponge" in labels and labels.intersection({"mug","blue mug"}):
+                from .task_primitives import color_matches
+                def compatible(label, shape, color):
+                    return sum(o["category"] == label and o["shape"] == shape and
+                               color_matches([[v * 255 for v in o["rgba"][:3]]], color)
+                               for o in place.items) == 1
+                if compatible("sponge","box","yellow") and compatible("blue mug","cylinder","blue"):
                     steps.append(task_demo_room.PROMPT)
         return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene),solids=scan_room.solids(scene)) if area else None,"check":report,
                 "step_examples":steps,
@@ -757,7 +763,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
             if busy():
                 raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
             if props and (len(props)>3 or any(name.startswith("local-") for name in props)):
-                if data["room"]!="kitchen" or data.get("controller")!="steps" and not (
+                if data["room"]!="kitchen" or not _uses_steps(data["room"],data["task"],data.get("controller","search")) and not (
                         vision_manipulation.parse if data.get("controller")=="vision" else semantic_lift.parse)(data["task"]):
                     raise ValueError("Custom props require a language-selected kitchen lift.")
                 await asyncio.to_thread(semantic_scene.scene,manipulation._seed(data.get("seed",0)),
