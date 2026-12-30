@@ -1,5 +1,5 @@
 """Multi-step requests in Discover: show the plan, run it, repeat it from three unseen starts, and only then save it."""
-from . import semantic_scene, task_plan, task_sequence
+from . import semantic_scene, task_demo_room, task_plan, task_sequence
 from .kitchen_manipulation_physics import STATIONS
 from .task_world import SimulatedWorld
 
@@ -8,6 +8,14 @@ SECONDS = 420.              # a first run and three unseen starts, on a busy com
 EXAMPLES = ("Put the cup beside the water bottle, then move the water bottle back",)
 STARTS = 3
 FIRST_START = 907           # the same unseen starts that single moves are checked from
+
+
+def composed(text):
+    """Recognize valid sequences before routing them through a single-action parser."""
+    try:
+        return len(task_plan.parse(text).steps) > 1
+    except task_plan.Unresolved:
+        return False
 
 
 def preview(text):
@@ -48,7 +56,8 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
     library = library or storage/LIBRARY_NAME
     seed,layout,station = run["seed"],run["layout"],run["station"]
     revision = {k:run[k] for k in ("prop_revision",) if k in run}
-    items = semantic_scene.scene(seed,categories=run.get("props"),layout=layout,**revision) if place is None else place.variation()["semantic_objects"]
+    items = (semantic_scene.scene(seed,categories=run.get("props"),layout=layout,**revision) if place is None
+             else place.variation(seed if (run["room"] == task_demo_room.NAME or getattr(place,"primitive_sequence",False)) and seed else None)["semantic_objects"])
     revisions = semantic_scene.revisions(items)
     names = tuple(o["asset"] if "local_mesh" in o else o["category"] for o in items)
     if revisions:
@@ -59,9 +68,14 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
             if shown:
                 publish(progress=dict(run["progress"],stage="policy",phase=phase,trial=now.id))
         room = world(objects,station=place or station,check=check,progress=step,record=shown)
+        if shown and place is not None and hasattr(room, "on_frame"):
+            from .room_manipulation import replay
+            # Keep only the latest pose in polling responses. Archive the whole nominal run at the end.
+            room.on_frame = lambda frame: publish(frames=replay([frame], place, place.area))
         saved = task_sequence.load_skill(library,run["task"],room) if saved is None else saved
         room.memory = {} if saved is None else saved["memory"]
-        task = task_sequence.start(run["task"],room,storage/"tasks"/f'{run["id"]}-{label}.json')
+        task = task_sequence.start(run["task"],room,storage/"tasks"/f'{run["id"]}-{label}.json',
+                                   plan=saved.get("plan") if saved else None)
         if shown:
             task.listen = lambda record:publish(steps=_public(record))
             publish(steps=_public(task.record))
@@ -83,13 +97,18 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
     if station=="kitchen" and not backdrop["registered_kitchen"]:
         result.update(failure_code="camera_backdrop_"+backdrop["status"],error=backdrop["reason"])
         return
-    publish(progress=dict(run["progress"],stage="revalidate"))
+    # The nominal motion is complete. Let the user watch it while new starts run.
+    replay = room.frames
+    if place is not None:
+        from .room_manipulation import replay as in_room
+        replay = in_room(replay, place, place.area)
+    publish(progress=dict(run["progress"],stage="revalidate"),frames=replay)
     cases,held = [],[]
     memory = saved["memory"] if saved is not None else room.learned
     for pose in [p for p in range(FIRST_START,FIRST_START+STARTS+1) if p!=seed][:STARTS]:
         objects = (semantic_scene.scene(pose,categories=names,layout=layout,**({"prop_revision":revisions} if revisions else {}))
                    if place is None else place.variation(pose)["semantic_objects"])
-        _,_,final,ok = attempt(objects,f"start-{pose}",dict(memory=memory),shown=False)
+        _,_,final,ok = attempt(objects,f"start-{pose}",dict(memory=memory,plan=first["plan"]),shown=False)
         stop = final["stop"] or {}
         held.append(final)
         cases.append(dict(pose_seed=pose,success=ok,mode="frozen" if ok else None,failure_code=stop.get("code"),

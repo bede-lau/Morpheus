@@ -324,6 +324,19 @@ def test_a_second_look_that_misses_part_of_the_way_is_a_no(tmp_path, station):
     stops_before_touching(room,task)
 
 
+def test_placement_scores_once_per_look_even_when_the_first_grasp_does_not_fit():
+    points = np.stack(np.meshgrid(*[np.arange(-.02,.021,.004)]*2,np.arange(.01,.06,.004)),axis=-1).reshape(-1,3)+(.6,0.,0.)
+    policy = places.PlacePolicy(Centered(),places.Destination("beside"))
+    policy.reset(world_module.Target(points,0.,(.6,0.,.03),np.empty((0,3)),np.empty((0,3))),
+                 replace(world_module.G1,low=(.14,-.41,-.1)))
+    with mock.patch.object(policy.model,"score",wraps=policy.model.score) as score, \
+            mock.patch.object(policy,"_spot",side_effect=[None,True,True]) as spot:
+        assert policy._replan() is None
+        assert spot.call_count==2 and score.call_count==1
+        assert policy._replan() is None
+        assert score.call_count==2 and not policy.failed
+
+
 def test_every_unseen_spot_on_the_way_counts():
     grid = np.stack(np.meshgrid(np.arange(.2,.95,.006),np.arange(-.4,.4,.006)),axis=-1).reshape(-1,2)
     surface = np.column_stack((grid,np.zeros(len(grid))))

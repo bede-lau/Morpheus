@@ -12,6 +12,57 @@ from test_task_sequence import Room
 
 PATH = "/api/training/discovery"
 TASK = "put the cup on the book, then move the sponge to the left"
+COMPOSED = "Pick up the blue mug, place it beside the sink, then bring the sponge to the table."
+
+
+def test_composed_text_routes_before_single_lift_parser(tmp_path):
+    async def story(client, jobs):
+        preview = await client.post(PATH+"/steps", json={"task": COMPOSED})
+        refusal = await client.post(PATH, json={"room": "kitchen", "task": COMPOSED, "robot": "so101"})
+        unsupported = await client.post(PATH, json={"room": "kitchen", "task": COMPOSED, "robot": "unknown"})
+        return await preview.json(), refusal.status, await refusal.json(), unsupported.status
+
+    plan, status, body, unsupported_status = talk(tmp_path, story)
+    assert [step["text"] for step in plan["steps"]]==[
+        "Put the blue mug beside the sink","Put the sponge on the table",
+    ]
+    assert status == unsupported_status == 400 and "Unitree G1" in body["error"] and not World.made
+
+
+@pytest.mark.parametrize("robot", ["so101", "go2"])
+def test_sequence_demo_exposes_the_prompt_but_refuses_unsupported_robots(tmp_path, robot):
+    async def story(client, jobs):
+        demo = await (await client.get(PATH + "/examples?room=sequence-demo")).json()
+        assert demo["scene"]["name"] == "sequence-demo"
+        assert demo["step_examples"] == [COMPOSED]
+        response = await client.post(
+            PATH, json={"room": "sequence-demo", "task": COMPOSED, "robot": robot}
+        )
+        assert response.status == 400
+        assert "Unitree G1" in (await response.json())["error"]
+        assert jobs.task is None
+
+    talk(tmp_path, story)
+
+
+def test_missing_asset_keeps_the_composed_plan_pending(tmp_path, monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("Missing local tabletop asset: Avocado.glb")
+
+    monkeypatch.setattr(task_service.semantic_scene, "scene", missing)
+
+    async def story(client, jobs):
+        response = await client.post(PATH, json={"room": "kitchen", "task": COMPOSED})
+        assert response.status == 202
+        run_id = (await response.json())["id"]
+        await jobs.task
+        return await (await client.get(f"{PATH}/{run_id}")).json()
+
+    done = talk(tmp_path, story)
+    assert done["status"] == "failed" and done["failure_code"] == "missing_simulation_asset"
+    assert "Avocado.glb" in done["error"] and not done["frames"]
+    assert [step["state"] for step in done["steps"]] == ["pending", "pending"]
+    assert not World.made and not (tmp_path / task_service.LIBRARY_NAME).exists()
 
 
 class World(Room):
@@ -75,6 +126,31 @@ def run(tmp_path, task=TASK, **more):
         await jobs.task
         return 202,await (await client.get(PATH+"/"+body["id"])).json()
     return talk(tmp_path,story)
+
+
+def test_replay_can_be_cached_while_checking_other_starts(tmp_path):
+    async def story(client, jobs):
+        ident = "a"*24
+        jobs.current = dict(id=ident, kind="steps", status="refine", progress=dict(stage="revalidate"),
+                            frames=[dict(time=0.),dict(time=1.)])
+        path = PATH+"/"+ident
+        assert len((await (await client.get(path)).json())["frames"]) == 2
+        assert (await (await client.get(path+"?have_replay=1")).json())["frames"] == []
+        jobs.current["status"] = "passed"
+        assert len((await (await client.get(path+"?have_replay=1")).json())["frames"]) == 2
+    talk(tmp_path, story)
+
+
+@pytest.mark.parametrize("options", [{}, {"controller": "steps"}])
+def test_composed_custom_props_route_consistently(tmp_path, options):
+    async def story(client, jobs):
+        response = await client.post(PATH, json=dict(room="kitchen",
+            task="Put the cup beside the water bottle, then move the sponge to the left",
+            props=["cup", "water bottle", "sponge", "apple"], **options))
+        assert response.status == 202, await response.text()
+        await jobs.task
+        assert jobs.read((await response.json())["id"])["kind"] == "steps"
+    talk(tmp_path, story)
 
 
 def test_the_plan_is_shown_without_looking_or_moving(tmp_path):
@@ -153,6 +229,25 @@ def test_a_measured_room_that_is_not_there_starts_nothing(tmp_path):
         return response.status,await response.json()
     status,body = talk(tmp_path,story)
     assert status==400 and body["error"] and not World.made
+
+
+def test_measured_steps_require_the_current_room_digest(tmp_path, monkeypatch):
+    from pipeline.training.room_service import StaleRoom
+
+    def ready(ident, digest):
+        assert digest == "b" * 64
+        raise StaleRoom()
+
+    async def story(client, jobs):
+        monkeypatch.setattr(jobs.rooms, "ready_cell", ready)
+        request = {"room": "room-" + "a" * 12, "task": COMPOSED, "controller": "steps"}
+        missing = await client.post(PATH, json=request)
+        stale = await client.post(PATH, json={**request, "room_digest": "b" * 64})
+        return missing.status, stale.status, await stale.json()
+
+    missing, stale, body = talk(tmp_path, story)
+    assert (missing, stale) == (400, 409)
+    assert body["code"] == "stale_revision" and not World.made
 
 
 def test_a_changed_room_version_ends_a_saved_task(tmp_path):

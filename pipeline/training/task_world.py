@@ -11,7 +11,7 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 
-from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_placement as places
+from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_demo_room, task_placement as places, task_primitives
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import VERSION, _close_to
 from .kitchen_manipulation_physics import BASE, ROOT_Z, ManipulationBench, station as place_of
@@ -117,6 +117,7 @@ class SimulatedWorld:
         self.measured = dict(room=measured) if measured else {}
         self.room = room or (measured.room if measured else dict(id=station,revision="built-in-1"))
         self.frames,self.recording,self.backdrops = [],record,[]       # for a replay, and where the pictures came from
+        self.on_frame = None
         self.hook,self.disturb,self.stop_check,self.progress = hook,disturb,check,progress
         self.memory = memory or {}          # name -> grasp and picture from a saved task, and pictures that a person pointed out
         self.pending,self.located = [],{}   # names to find in this look, and what was found for them together
@@ -128,7 +129,8 @@ class SimulatedWorld:
             self.bench.model,kitchen=self.info.kitchen,manipulating=True,visuals=self.bench.visuals,scale=4,pose=self.pose)
         self.camera = dict(self.sensor.calibration,work_volume=measured.work_volume if measured else WORK_VOLUMES["manipulation"],pixel_scale=self.sensor.pixel_scale)
         self.model = grasp_model.load()
-        self.grader = TaskGrader(self.bench,items)
+        self.primitives = self.room.get("id") == task_demo_room.NAME or getattr(measured,"primitive_sequence",False)
+        self.grader = TaskGrader(self.bench,items,landmarks=measured.landmarks if self.primitives else None)
         self.commands = self.step = 0
         self.last = None            # time of the last detailed frame
         self.mine = {}              # surfaces that this process has watched without a break
@@ -140,7 +142,7 @@ class SimulatedWorld:
         self.holding = None         # the step whose object is meant to stay in the hand
 
     provenance = property(lambda self:dict(task=TASK_POLICY,policy=VERSION,grasp_model=self.model.digest,rig=G1.name,
-                                           recognition=semantic_model.REVISION,selector=semantic_ranking.digest()))
+                                           recognition="rgbd-primitives-2" if self.primitives else semantic_model.REVISION,selector=semantic_ranking.digest()))
 
     # The room across processes ---------------------------------------------------------------------------------------
     def snapshot(self, path):
@@ -175,6 +177,8 @@ class SimulatedWorld:
         now = float(self.data.time)
         if self.recording and (not self.frames or now-self.frames[-1]["time"]>=REPLAY_GAP):
             self.frames.append(self.bench.frame(self.data,self.step,max(self.step,1),phase,now))
+            if self.on_frame is not None:
+                self.on_frame(self.frames[-1])
 
     def backdrop(self):
         """What stood behind the objects in every picture that the robot used."""
@@ -247,14 +251,25 @@ class SimulatedWorld:
         return semantic_model.load().embed([crop])[0].tolist()
 
     def _name(self, name, frame, found):
-        """Match a name to one visible object. The calibrated selector of issue 29 decides for all names at once, or refuses."""
+        """Match a name to a single visible RGB-D proposal, or refuse."""
+        if self.primitives:
+            spec = task_primitives.description(name)
+            if spec is not None:
+                cloud,status = task_primitives.select(spec,found)
+            elif name in ("sink","table"):
+                cloud,status = task_primitives.landmark(name,found)
+            else:
+                return None,"absent",f'No visual description for "{name}" in this room.'
+            if cloud is not None:
+                self.matched[name] = "rgbd_description"
+            return cloud,status,None
         model = semantic_model.load()
         supports = lambda views,query,bare: semantic_lift._supports_description(
             views,query,bare,model=model,confirmer=semantic_owl.load())
         if name not in self.located:
             shown = {n:m["shown"] for n,m in self.memory.items() if m.get("shown")}
             find = partial(semantic_ranking.locate,found,[*self.pending,name],frame.rgb,frame.depth,self.camera,model,examples=shown,
-                           albums={n:self.measured["room"].album(n) for n in (*self.pending,name)} if self.measured else None)
+                           albums={n:self.measured["room"].album(n) for n in (*self.pending,name)} if self.measured and not self.primitives else None)
             self.located = find()
             closer = self._closer(frame) if any(e.get("look_again") for _,e in self.located.values()) else None
             if closer is not None:
@@ -280,10 +295,11 @@ class SimulatedWorld:
         found = calibrated_candidates(frame.rgb,frame.depth,self.camera)
         image = places.point_image(frame.depth,self.camera)[frame.depth>0]
         objects = {}
-        again = {name:self._again(name,known.get(name),frame,found,image) for name in names}
-        self.pending,self.located = [n for n in names if again[n] is None],{}
+        again = {name:self._again(name,known.get(name),frame,found,image) for name in names
+                 if not self.primitives or name in self.expected or name in self.learned}
+        self.pending,self.located = [n for n in names if again.get(n) is None],{}
         for name in names:
-            cloud = again[name]
+            cloud = again.get(name)
             status,reason = "seen",None
             if cloud is None:
                 cloud,status,reason = self._name(name,frame,found)
@@ -295,9 +311,14 @@ class SimulatedWorld:
             self.mine[name] = points,support
             objects[name] = dict(status="seen",position=[float(v) for v in np.median(points,axis=0)],support=support,
                                  size=len(points),points=np.round(points[::max(1,len(points)//KEEP_POINTS)],4).tolist(),
-                                 view=self._view(points,frame.rgb),matched_by=self.matched.get(name))
+                                 view=self._identity_view(points,frame),matched_by=self.matched.get(name))
         self.expected.clear()
         return Seen(float(frame.t),objects,(frame,found))
+
+    def _identity_view(self, points, frame):
+        if self.primitives:
+            return task_primitives.view(points,frame.rgb,frame.depth,self.camera)
+        return self._view(points,frame.rgb)
 
     def _again(self, name, known, frame, found, image):
         """The same object as before, without asking for its name again. None if there is any doubt."""
@@ -321,7 +342,7 @@ class SimulatedWorld:
                     and min(np.mean(_close_to(points,own,.012)),np.mean(_close_to(own,points,.012)))>=SAME_SURFACE):
                 cloud = own,float(c.grasp_cloud[1])
         if not watched:             # nobody watched during a restart, so it must also look the same
-            if float(np.dot(self._view(cloud[0],frame.rgb),known["view"]))<SAME_VIEW:
+            if float(np.dot(self._identity_view(cloud[0],frame),known["view"]))<SAME_VIEW:
                 return None
         return cloud
 
@@ -352,6 +373,8 @@ class SimulatedWorld:
         for step in plan.steps:
             if step.id in done:
                 continue
+            if self.primitives and step.target in ("sink","table"):
+                return "no_grasp",f'The "{step.target}" is a fixed landmark.'
             points,support = surfaces[step.target]
             whole = [c for c in found if np.mean(_close_to(points,c.grasp_cloud[0],.012))>=.5]
             if step.target in {s.target for s in plan.steps if s.id<step.id and s.id not in done}:

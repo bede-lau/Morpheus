@@ -1,6 +1,6 @@
 import { isRoomId } from './rooms';
 import type { Step, StepStop } from './discovery-steps';
-export const rooms=['kitchen','workshop','studio'] as const;
+export const rooms=['kitchen','workshop','studio','sequence-demo'] as const;
 export type OwnRoom=`room-${string}`;
 export type Room=typeof rooms[number]|OwnRoom;
 export const isOwnRoom=(room:string):room is OwnRoom=>isRoomId(room);
@@ -10,7 +10,7 @@ export type Prop=Pose&{name:string;type:string;shape?:string;size:number[];rgba:
 export type AssetProp=Pose&{name:string;asset:string;asset_origin:number[];asset_scale:number;asset_revision?:string};
 type CompositeProp=Pose&{name:string;rendered_in_geoms:true};
 export type Link=Pose&{type:'mesh';mesh:string};
-export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop|Link)[];objects:(Prop|AssetProp|CompositeProp)[];
+export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop|Link)[];objects:(Prop|AssetProp|CompositeProp|MeasuredProp)[];
   door?:Pose&{angle:number};tool_yaw?:number};
 export function discoveryPose(p:Pose):[number,number,number,number]{
   return [p.quat[1],p.quat[2],p.quat[3],p.quat[0]];
@@ -42,7 +42,7 @@ export type OwnRoomScene=Omit<Scene,'name'|'objects'>&{name:OwnRoom;title:string
 export const ownScene=(scene?:unknown):OwnRoomScene|null=>{const s=scene as Partial<OwnRoomScene>|undefined;return s?.name&&isOwnRoom(s.name)&&s.scan?s as OwnRoomScene:null;};
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
   obstacles:[Rect,number][];regions:[string,Rect][];
-  objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[]}[]};
+  objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[];dimensions?:number[]}[]};
 export type Goal={kind?:string;type?:'open'|'lift'|'place';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
   xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number;description?:string;direction?:string;min_distance?:number};
 export type Evidence={placed?:boolean;place_distance_m?:number;place_height_error_m?:number;released?:boolean;
@@ -88,6 +88,11 @@ export function stoppedBeforeMotion(run:Run){
 
 export function graspSourceSummary(run:Run){
   if(stoppedBeforeMotion(run))return undefined;
+  if(run.kind==='steps'){
+    if(run.source==='saved_policy')return run.status==='passed'?'Reused the saved sequence':'Tried the saved sequence';
+    if(run.source==='vision_policy'&&run.status==='passed')return 'Sequence saved for this room';
+    return undefined;
+  }
   switch(run.source){
     case 'frozen_replay':
       return run.status==='passed'||run.failure_code==='held_starts_failed'
@@ -223,7 +228,7 @@ export function replayFrames(run:Run|null,attempt:number){
 }
 
 export function canReplay(run:Run|null,attempt:number){
-  return !!run&&run.status!=='refine'&&replayFrames(run,attempt).length>1
+  return !!run&&(run.status!=='refine'||run.kind==='steps'&&run.progress.stage==='revalidate')&&replayFrames(run,attempt).length>1
     &&(run.status==='passed'||run.kind==='steps'||run.kind==='semantic-lift'&&!!run.props?.length
       ||run.kind==='manipulation'&&run.failure_code==='blind'&&run.evidence?.partial===true);
 }
@@ -309,8 +314,10 @@ export function stepsSummary(run:Run){
   if(run.kind!=='steps'||!run.steps)return null;
   const done=run.steps.filter(s=>s.state==='verified').length,total=run.steps.length;
   if(run.status==='refine'){
-    if(run.progress.stage==='revalidate')return `Repeating all ${total} steps from unseen starts`;
+    if(run.progress.stage==='revalidate')return `Checking new starts · ${run.revalidation.passed} of ${run.revalidation.total} passed`;
     if(run.progress.stage==='look')return 'Looking for the objects. Nothing moves until every step has been checked';
+    const running=run.steps.findIndex(s=>s.state==='running');
+    if(running>=0&&running+1!==run.progress.trial)return `Step ${running+1} of ${total} · checking the grasp`;
     const phase=run.progress.phase&&phases[run.progress.phase];
     return `Step ${run.progress.trial} of ${total}${phase?` · ${phase.toLowerCase()}`:''}`;
   }
