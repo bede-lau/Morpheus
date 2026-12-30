@@ -187,6 +187,52 @@ def test_refusals_are_classified(status, message, steps, robot, verdict):
     assert H["classify"](status, message, steps, robot=robot)[0] == verdict
 
 
+@pytest.fixture(scope="module")
+def measured_places(tmp_path_factory):
+    from pipeline.training.room_service import RoomStore
+    from pipeline.training.room_manipulation import workplace
+
+    folder = tmp_path_factory.mktemp("chore")
+    runpy.run_path(str(H["FIXTURES"] / "make.py"))["build"](folder)
+    store = RoomStore(folder / "rooms")
+    (store.folder / "scans").mkdir(parents=True, exist_ok=True)
+    places = {}
+    for name in H["ROOMS"]:
+        scan = folder / f"{name}.spz"
+        store.add_scan(scan, scan.name)
+        saved = store.create(json.loads((folder / f"{name}.json").read_text()))
+        record, area = store.ready_cell(saved["id"], saved["digest"])
+        places[name] = workplace(record, area=area)
+    return places
+
+
+@pytest.mark.parametrize("room", H["ROOMS"])
+@pytest.mark.parametrize("fault,code", [
+    ("black_rgb", "blind"), ("no_depth", "blind"), ("half_nan_depth", "invalid_observation"),
+    ("future_time", "stale_observation"), ("stale", "stale_observation"),
+])
+def test_chore_stops_before_motion_with_bad_camera(tmp_path, measured_places, room, fault, code):
+    from pipeline.training import task_sequence
+    from pipeline.training.task_world import SimulatedWorld
+    from pipeline.training.vision_hooks import FAULTS
+
+    if not (ROOT / ".morpheus/assets/g1/robot/g1_12dof.xml").is_file():
+        pytest.skip("needs the G1 simulation model")
+    place = measured_places[room]
+    frames = []
+
+    def corrupt(frame):
+        if fault == "stale":
+            frames.append(frame)
+            return frames[0]
+        return FAULTS[fault](frame, frame)
+
+    world = SimulatedWorld(place.items, station=place, hook=corrupt)
+    result = task_sequence.start(H["PROMPT"], world, tmp_path / "run.json").go()
+    assert result["status"] == "refused" and result["stop"]["code"] == code
+    assert result["commands"] == world.commands == 0
+
+
 def test_smoke_run_through_the_api_and_a_fresh_process(tmp_path):
     if not all((ROOT / ".morpheus/assets" / name).exists() for name in ("g1/robot", "siglip2", "manipulation")):
         pytest.skip("needs the G1 model and vision assets: pipeline.training.prepare and prepare_vision.py")
