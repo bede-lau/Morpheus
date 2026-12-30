@@ -62,17 +62,12 @@ def _project(view, xyz):
     cam = (xyz - view.origin) @ view.rotation
     uv = cam @ view.k.T
     with np.errstate(divide="ignore", invalid="ignore"):
-        xy = np.rint(uv[:, :2] / uv[:, 2:])
+        # Keep each axis contiguous for the visibility mask and indexed reads.
+        x = np.rint(uv[:, 0] / uv[:, 2])
+        y = np.rint(uv[:, 1] / uv[:, 2])
     h, w = view.depth.shape
-    take = np.flatnonzero(
-        (cam[:, 2] > 0)
-        & (xy[:, 0] >= 0)
-        & (xy[:, 0] < w)
-        & (xy[:, 1] >= 0)
-        & (xy[:, 1] < h)
-    )
-    x, y = xy[take].astype(np.intp).T
-    return take, x, y, cam[take, 2]
+    take = np.flatnonzero((cam[:, 2] > 0) & (x >= 0) & (x < w) & (y >= 0) & (y < h))
+    return take, x[take].astype(np.intp), y[take].astype(np.intp), cam[take, 2]
 
 
 @dataclass(frozen=True)
@@ -267,7 +262,10 @@ def _points(views, index):
         agrees = valid & (np.abs(delta) <= 0.002)
         target_ids = other[v, u]
         match = target_ids == ids[take]
-        difference = b.rgb[v, u] - colors[take]
+        # Gather contiguous RGB triples, keeping the signed source colours.
+        pixels = v * b.rgb.shape[1] + u
+        observed = b.rgb.reshape(-1, 3).take(pixels, axis=0)
+        difference = observed - colors.take(take, axis=0)
         red, green, blue = np.abs(difference).T
         similar = (red <= 25) & (green <= 25) & (blue <= 25)
         # A nearer object may occlude this sample. Measured free space or a
@@ -344,11 +342,12 @@ def _coherent(view, xyz):
     # This mask is only a veto. It cannot introduce interpolated points.
     depth = (xyz - view.origin) @ view.rotation[:, 2]
     pitch = depth.max() / min(view.k[0, 0], view.k[1, 1])
-    xy = xyz[:, :2]
-    cells = np.rint((xy - xy.min(axis=0)) / max(0.001, pitch / 4))
+    # Reduce over contiguous coordinate rows in both core and edge checks.
+    xy = xyz[:, :2].T.copy()
+    cells = np.rint((xy - xy.min(axis=1, keepdims=True)) / max(0.001, pitch / 4))
     if cells.max() > 2048:
         return False
-    x, y = cells.astype(np.int32).T
+    x, y = cells.astype(np.int32)
     grid = np.zeros((y.max() + 1, x.max() + 1), np.uint8)
     grid[y, x] = 1
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))

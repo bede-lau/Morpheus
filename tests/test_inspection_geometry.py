@@ -254,6 +254,34 @@ def test_grades_use_verified_owners_and_independent_world_center(monkeypatch):
     )
 
 
+def _pr55_project(view, xyz):
+    cam = (xyz - view.origin) @ view.rotation
+    uv = cam @ view.k.T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xy = np.rint(uv[:, :2] / uv[:, 2:])
+    h, w = view.depth.shape
+    take = np.flatnonzero(
+        (cam[:, 2] > 0)
+        & (xy[:, 0] >= 0)
+        & (xy[:, 0] < w)
+        & (xy[:, 1] >= 0)
+        & (xy[:, 1] < h)
+    )
+    x, y = xy[take].astype(np.intp).T
+    return take, x, y, cam[take, 2]
+
+
+@given(st.lists(st.lists(st.integers(-16, 16), min_size=3, max_size=3), max_size=128))
+def test_project_matches_original_rounding_and_visibility(rays):
+    # Include half-pixel ties, empty inputs, negative depth and the camera plane.
+    k = np.array([[2, 0.5, 6], [0, 3, 4], [0, 0, 1]])
+    view = _View(np.ones((9, 13)), k, np.eye(4))
+    xyz = np.asarray(rays, dtype=float).reshape(-1, 3)
+    actual, expected = geometry._project(view, xyz), _pr55_project(view, xyz)
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(result, reference, strict=True)
+
+
 def _pr55_points(views, index):
     a, labels, src, core = views[index]
     x, y = a.pixels[src].T
@@ -263,7 +291,7 @@ def _pr55_points(views, index):
     for j, (b, other, _, _) in enumerate(views):
         if j == index or np.linalg.norm(a.view.origin - b.view.origin) < 0.001:
             continue
-        take, u, v, z = geometry._project(b.view, xyz)
+        take, u, v, z = _pr55_project(b.view, xyz)
         seen = b.view.depth[v, u]
         valid = np.isfinite(seen) & (seen > 0)
         delta = seen - z
@@ -347,3 +375,54 @@ def test_reconstruction_and_grade_exact_pr55_parity(monkeypatch, active):
     assert api["grade_cloud"](actual, *grade_args) == api["grade_cloud"](
         expected, *grade_args
     )
+
+
+def dense_sweep():
+    """Four translated 640×480 cameras looking down on 320 separate plates."""
+    frames, reports = [], []
+    for stamp, shift in enumerate((0, 1, -2, 3), 1):
+        pose = np.diag([1.0, -1.0, -1.0, 1.0])
+        pose[:3, 3] = [shift / 500, 0, 1.1]
+        k = np.array([[500, 0, 320], [0, 500, 240], [0, 0, 1]])
+        depth = np.full((480, 640), 1.1, np.float32)
+        rgb = np.zeros((480, 640, 3), np.uint8)
+        for row in range(16):
+            for col in range(20):
+                x, y = col * 32 + 8 - shift, row * 30 + 7
+                depth[y : y + 16, x : x + 16] = 1.0
+                rgb[y : y + 16, x : x + 16] = [col + 80, row + 65, 125]
+        frame = {
+            "rgb": rgb,
+            "depth": depth,
+            "intrinsics": k,
+            "world_from_camera": pose,
+            "stamp": stamp,
+        }
+        frames.append(frame)
+        rows = angle_survey._Capture(frame, geometry_only=True).rows
+        assert len(rows) == 320
+        regions = [
+            dict(r, partial=False, depth_proposal=True, preview_id=i + 1)
+            for i, r in enumerate(sorted(rows, key=lambda r: r["box"]))
+        ]
+        reports.append({"stamp": stamp, "reference_stamp": 0, "regions": regions})
+    records = [
+        {"current": True, "last_seen": 4, "preview_id": i + 1} for i in range(320)
+    ]
+    return frames, reports, dict(SCOPE, live=True, records=records, stamp=4)
+
+
+def test_dense_archived_points_match_original_views_and_witnesses(
+    monkeypatch, tmp_path
+):
+    sweep = dense_sweep()
+    with monkeypatch.context() as m:
+        m.setattr(geometry, "_points", _pr55_points)
+        m.setattr(geometry, "_connected_samples", _pr55_connected_samples)
+        expected = geometry.reconstruct(*sweep)
+    archive = tmp_path / "plates.sqlite"
+    geometry.reconstruct(*sweep).save(archive)
+    actual = geometry.InspectionCloud.load(archive, **dict(SCOPE, stamp=4))
+    assert len(actual.surfaces()) == 320
+    assert len(actual.points) == 320 * 4 * 16 * 16
+    assert actual.points.tobytes() == expected.points.tobytes()
