@@ -56,7 +56,7 @@ export default function Discovery(){
   const host=useRef<HTMLDivElement>(null), stage=useRef<ReturnType<typeof discoveryScene>>(null);
   const live=submitting||!!id&&(!run||run.status==='refine')&&!error&&!(offline&&!run);
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift'||run?.kind==='steps';
-  const stepsTask=stepExamples.length>0&&room==='kitchen'&&(run?run.kind==='steps':isStepsTask(task));
+  const stepsTask=run?run.kind==='steps':(isOwnRoom(room)||room==='kitchen'&&stepExamples.length>0)&&isStepsTask(task);
   const {plan,error:planError}=usePlan(task,stepsTask&&!run&&!live&&!offline,readPlan);
   const hingeSide=run?.evidence?.hinge?.side??run?.variation?.hinge?.side;
   const placementTask=room==='kitchen'&&!stepsTask&&isPlacementTask(task);
@@ -161,7 +161,7 @@ export default function Discovery(){
   function switchRoom(next:Room){
     if(next===room||sceneControlsLocked)return;
     editTask('',next);
-    setStarter(false);setCustom(false);setProps(['','','']);setSeed('0');setPreview(null);setLanguageLayout('tabletop');
+    setStarter(false);setCustom(false);setProps(['','','']);setSeed('0');setPreview(null);setLanguageLayout('tabletop');setStation('kitchen');
     setSceneError('');setError('');setPauseError('');setExamples([]);setActions([]);setExperimental([]);setLayout(undefined);setRoom(next);
   }
 
@@ -182,7 +182,8 @@ export default function Discovery(){
       const started=await request<{id:string;status:'refine'}>('',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           room,task,...(ownRoom&&own?{room_digest:own.room.digest}:{}),...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
-          ...(languageTask&&(vision||stepsTask)?{controller:stepsTask?'steps':'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
+          ...(stepsTask?{controller:'steps',robot:'g1',...(!ownRoom&&station!=="kitchen"&&!customEnabled?{station}:{})}
+            :languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
         }),
       });
       activeRun.current=started.id;setId(started.id);
@@ -312,7 +313,7 @@ export default function Discovery(){
             </div>
             {stepsTask&&!run&&!live&&<div className="discover-plan">
               {plan?.steps.length?<><h3>The plan</h3><StepsList steps={plan.steps} plan/></>:plan?.message&&<Notice tone="warn" role="status">{plan.message}</Notice>}
-              <p id="discovery-task-help" className="hint">{plan?.steps.length?'Nothing has moved yet. The robot first looks for every object, and refuses if it is not sure. ':'Say one step at a time, joined with “then”. '}Several steps are experimental: the camera often does not recognise an object, and then nothing moves.</p>
+              <p id="discovery-task-help" className="hint">{plan?.steps.length?'The simulated G1 checks every object and destination before moving. SO-101 and Go2 cannot run this sequence.':'Join the steps with “then”.'}</p>
             </div>}
             {!live&&starters.length>0&&<fieldset disabled={sceneControlsLocked}>
               <legend>Start with a standard object</legend>
@@ -323,7 +324,7 @@ export default function Discovery(){
             </fieldset>}
             {!live&&!starters.length&&lead.length>0&&<ul className="chips" aria-label="Suggested tasks">{lead.map(example)}</ul>}
             {languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
-            {!languageTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
+            {!languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
               :help?`Objects you can name: ${help.objects}.`:offline?'Start the simulator to see what the robot can do here.':own&&!own.check.ready?'Suggestions appear when the room is ready.':'Loading the room…'}</p>}
             {languageTask&&!stepsTask&&controllers.length>1&&<fieldset disabled={sceneControlsLocked}>

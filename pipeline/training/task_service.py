@@ -10,6 +10,14 @@ STARTS = 3
 FIRST_START = 907           # the same unseen starts that single moves are checked from
 
 
+def composed(text):
+    """Recognize valid sequences before routing them through a single-action parser."""
+    try:
+        return len(task_plan.parse(text).steps) > 1
+    except task_plan.Unresolved:
+        return False
+
+
 def preview(text):
     """The steps as the robot reads them, or its question. Nothing is looked at and nothing moves."""
     try:

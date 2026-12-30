@@ -68,6 +68,9 @@ def prepare():
     for meta in (cache / "prepared").glob("*/metadata.json"):
         item = json.loads(meta.read_text())
         revision, name = item["revision"], meta.parent.name
+        # Locally generated room models carry their own credit and version.
+        if name.startswith("morpheus_") and item.get("attribution") == "Morpheus" and item.get("license") == "CC0-1.0":
+            continue
         if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
             raise ValueError("Invalid SimReady revision")
         jobs.append((f"https://huggingface.co/datasets/nvidia/simready-assets/resolve/{revision}/{name}/.metadata/LICENSE.txt",

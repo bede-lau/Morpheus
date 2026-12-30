@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isStepsTask, stepStatus, stopText, type Step } from './discovery-steps';
-import { canReplay, stepsSummary, type Run } from './discovery-player';
+import { canReplay, graspSourceSummary, stepsSummary, type Run } from './discovery-player';
 
 const step=(state:Step['state'],tries=1):Step=>({text:'Move the cup back',state,tries});
 
 test('requests with several steps or a named place use the step planner',()=>{
-  for(const text of ['Put the avocado beside the water bottle, then move the water bottle back','put the cup on the book',
+  for(const text of ['Pick up the blue mug, place it beside the sink, then bring the sponge to the table.',
+    'Put the avocado beside the water bottle, then move the water bottle back','put the cup on the book',
     'Move the cup to the left. Then move the lemon forward','pick up the cup and put it on the book','place the lemon next to the cup',
     'Push the cup to the left','push the cup forward, then put the lemon on the book'])
     assert.equal(isStepsTask(text),true,text);
@@ -40,6 +41,9 @@ test('a run of steps counts only verified steps, and a failed one can still be r
   const run={id:'a'.repeat(24),room:'kitchen',task:'x',status:'failed',kind:'steps',controller:'steps',frames:[{},{}],steps:[step('verified'),step('running')],
     progress:{trial:2,budget:2,stage:'done',best:null},revalidation:{passed:0,total:3}} as unknown as Run;
   assert.equal(stepsSummary(run),'1 of 2 steps done here');
+  assert.equal(graspSourceSummary({...run,source:'vision_policy'}),undefined);
+  assert.equal(graspSourceSummary({...run,status:'passed',source:'vision_policy'}),'Sequence saved for this room');
+  assert.equal(graspSourceSummary({...run,status:'passed',source:'saved_policy'}),'Reused the saved sequence');
   assert.equal(canReplay(run,-1),true);
   assert.equal(stepsSummary({...run,status:'refine',progress:{...run.progress,stage:'policy',phase:'lift'}}),'Step 2 of 2 · lifting');
   assert.match(stepsSummary({...run,status:'refine',progress:{...run.progress,stage:'look'}})!,/Nothing moves until/);

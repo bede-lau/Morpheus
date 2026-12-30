@@ -13,7 +13,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, scan_room, kitchen_manipulation as manipulation
-from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_service, vision_manipulation
+from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_plan, task_service, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
@@ -161,9 +161,14 @@ class DiscoveryJobs:
                controller="search", station=None, room_digest=None, point=None, answers=None, robot=None):
         """``point`` is where a person pointed in the picture of ``answers``, a finished run that asked which object was meant."""
         record = None
-        if controller=="steps" and not is_room(room):
-            return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
-                                      prop_revision=prop_revision,station=station)
+        if not is_room(room):
+            if room_digest is not None:
+                raise ValueError("Only your own rooms have versions.")
+            if controller=="steps" or (
+                controller=="search" and room=="kitchen" and task_service.composed(text)
+            ):
+                return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
+                                          prop_revision=prop_revision,station=station,robot=robot)
         if is_room(room):
             if props is not None or variation is not None or layout is not None or station is not None:
                 raise ValueError("Those options belong to the demo kitchen.")
@@ -171,8 +176,6 @@ class DiscoveryJobs:
                 record,scene = self.rooms.ready_cell(room,room_digest)
             except KeyError as exc:
                 raise ValueError(exc.args[0]) from None
-        elif room_digest is not None:
-            raise ValueError("Only your own rooms have versions.")
         else:
             scene = get_room(room)
         if record and robot not in (None,"g1"):
@@ -180,10 +183,10 @@ class DiscoveryJobs:
         workplace = None
         if record:
             # In your own room the words decide how it is learned: push, pick up and move, or open a door.
-            workplace,controller = self._room_task(record,scene,text)
+            workplace,controller = self._room_task(record,scene,text,steps=controller=="steps")
             if controller=="steps":
                 return self._launch_steps(room,text,seed=seed,variation=None,layout=None,props=None,prop_revision=None,station=None,
-                                          record=record,scene=scene,place=workplace[0])
+                                          record=record,scene=scene,place=workplace[0],robot=robot)
         seed = manipulation._seed(seed)
         if controller not in CONTROLLERS and not (record and controller=="door"):
             raise ValueError("Controller must be search or vision.")
@@ -260,7 +263,9 @@ class DiscoveryJobs:
         return self._begin(run,seed,scene if record else None,workplace and workplace[0])
 
     def _launch_steps(self, room, text, *, seed, variation, layout, props, prop_revision, station,
-                      record=None, scene=None, place=None):
+                      record=None, scene=None, place=None, robot=None):
+        if robot not in (None,"g1"):
+            raise ValueError("Several-step requests currently require the simulated Unitree G1.")
         if record is None and room!="kitchen" or variation is not None:
             raise ValueError("Several steps in a row work only at the kitchen counter and the workshop bench. Choose Kitchen.")
         if props is not None:
@@ -272,7 +277,7 @@ class DiscoveryJobs:
         steps = task_service.new_run(text,seed=seed,layout=layout,props=props,prop_revision=prop_revision,station=station)
         if self.active:
             raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
-        run = dict(id=secrets.token_hex(12),room=room,task=text,status="refine",frames=[],paused=False,
+        run = dict(id=secrets.token_hex(12),room=room,task=text,status="refine",frames=[],paused=False,robot="g1",
                    observation=dict(mode="camera",camera=calibration()),camera=dict(frames=[],stride=8,stored=0),
                    perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}),**steps)
         if record is not None:
@@ -293,9 +298,15 @@ class DiscoveryJobs:
         self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed,scene,place))
         return {"id":run["id"],"status":"refine"}
 
-    def _room_task(self, record, scene, text):
+    def _room_task(self, record, scene, text, *, steps=False):
         """What the hand would work on, and how: ((door, task), "door"), ((place, None), "vision" or "steps"), or (None, "search") for a push."""
         text = text if isinstance(text,str) else ""
+        if steps:
+            task_plan.parse(text)
+        if steps or task_service.composed(text):
+            place = room_manipulation.workplace(record,area=scene)
+            room_manipulation.require(place,text)
+            return (place,None),"steps"
         found = room_manipulation.named_door(record,text)
         if found is not None:
             door,task = found
@@ -424,6 +435,12 @@ class DiscoveryJobs:
                            stale=lambda:self._room_changed(run))
         except (ModelUnavailable,ModelMissing) as exc:
             result["error"] = str(exc)
+        except FileNotFoundError as exc:
+            if run["kind"]=="steps":
+                result.update(failure_code="missing_simulation_asset",
+                              error=f"Discovery could not start or finish the simulation: {exc}. See the Developer Handoff for setup.")
+            else:
+                result["error"] = "Discovery could not verify or save a simulated program."
         except semantic_scene.PropRevisionError as exc:
             result.update(failure_code="prop_revision_mismatch",error=str(exc))
         except Exception:
@@ -725,7 +742,7 @@ def register_discovery(service, prefix, discovery, creation, busy):
                 await asyncio.to_thread(semantic_scene.scene,manipulation._seed(data.get("seed",0)),
                                         categories=props,layout=data.get("layout") or "tabletop",**options)
             pinned = {}
-            if data.get("controller")!="steps" and (is_room(data["room"]) or "room_digest" in data):
+            if is_room(data["room"]) or "room_digest" in data:
                 if not is_room(data["room"]) or not isinstance(data.get("room_digest"),str):
                     raise ValueError("Say which version of your room to use.")
                 pinned["room_digest"] = data["room_digest"]

@@ -270,6 +270,10 @@ def _clauses(text):
                 _no("unsupported_action")
             rest = re.sub(r"^(?:down|up) ","",rest)
             thing,to = _destination(rest)
+            if to is None and match and match[0] in ("bring","carry","take"):
+                named_place = re.fullmatch(r"(.+) to ((?:the|a|an) .+)",rest)
+                if named_place:
+                    thing,to = named_place[1],To("on",_name(named_place[2]))
             kind = None
             if match:
                 kind = "push" if match[0] in _PUSH else "pick" if match[0] in _PICK and to is None else "move"

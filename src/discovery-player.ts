@@ -88,6 +88,11 @@ export function stoppedBeforeMotion(run:Run){
 
 export function graspSourceSummary(run:Run){
   if(stoppedBeforeMotion(run))return undefined;
+  if(run.kind==='steps'){
+    if(run.source==='saved_policy')return run.status==='passed'?'Reused the saved sequence':'Tried the saved sequence';
+    if(run.source==='vision_policy'&&run.status==='passed')return 'Sequence saved for this room';
+    return undefined;
+  }
   switch(run.source){
     case 'frozen_replay':
       return run.status==='passed'||run.failure_code==='held_starts_failed'
