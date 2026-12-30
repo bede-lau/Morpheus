@@ -8,7 +8,7 @@ from .instance_memory import distance
 from .open_vocabulary import OpenVocabulary
 from .semantic_model import REVISION
 from .siglip_memory import SiglipMemory
-from .track_views import weak_evidence
+from .track_views import unique_tracks, weak_evidence
 
 CAMERA_REVISION = REVISION + "/live-rgb-v1"
 
@@ -129,7 +129,8 @@ class TemporalNames:
         )
 
     def update(self, ranking, instances, tracks, stamp, rgb=None):
-        eligible = {track["id"] for track in tracks if not weak_evidence(track)}
+        visible = unique_tracks(tracks)
+        eligible = {key for key, track in visible.items() if not weak_evidence(track)}
         looks = {
             item.identity: item.views[-1]
             for item in instances
@@ -144,10 +145,9 @@ class TemporalNames:
         self.previous = looks
         self.pending = {}
         self.confirmable.clear()
-        for track in tracks:
-            key = track["id"]
+        for key, track in visible.items():
             feature = ranking.visible.get(key)
-            if weak_evidence(track) or key not in looks or feature is None:
+            if key not in looks or feature is None:
                 continue
             look = looks[key]
             state = pending.get(key)

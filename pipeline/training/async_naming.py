@@ -14,7 +14,12 @@ from time import monotonic
 import cv2
 import numpy as np
 
-from .track_views import provisional_category, score_crop_quality, weak_evidence
+from .track_views import (
+    provisional_category,
+    score_crop_quality,
+    unique_tracks,
+    weak_evidence,
+)
 from .vocabulary_learning import VocabularyDiscovery, _noun
 
 
@@ -381,7 +386,7 @@ class LiveNames:
         self.cursor = None
 
     def update(self, rgb, stamp, tracks, temporal, bank, active_view=None):
-        visible = {track["id"]: track for track in tracks}
+        visible = unique_tracks(tracks)
         self.ready_at = {key: self.ready_at.get(key, stamp + 0.20) for key in visible}
         early = active_view is not None and getattr(self.worker, "early_stable", False)
         eligible = {}
@@ -459,6 +464,11 @@ class LiveNames:
                             stats["unconfirmed"] += 1
                     else:
                         stats["abstained"] += 1
+                elif not temporal._stable(*looks):
+                    # A cached feature can survive a brief appearance change.
+                    # Never let a pending caption bridge that interruption.
+                    self._discard(req, "unstable")
+                    continue
             if req.reply:
                 if stale:
                     req.reply = None

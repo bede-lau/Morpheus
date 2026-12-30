@@ -289,6 +289,63 @@ def test_real_single_flight_rotates_and_never_rebinds_late_reply(tmp_path, reaso
         )
 
 
+@pytest.mark.parametrize("fault", ["clean", "blank", "duplicate"])
+def test_pending_caption_requires_uninterrupted_appearance(tmp_path, fault):
+    bank = Bank()
+    discovery = VocabularyDiscovery(tmp_path / "discovery.db", source="camera")
+    temporal = TemporalNames(None, discovery)
+    feature = vector()
+    jobs = []
+
+    def submit(*_):
+        jobs.append(Future())
+        return jobs[-1]
+
+    worker = SimpleNamespace(stats=Counter(), max_age=2.0, submit=submit)
+    live = LiveNames(worker, discovery, bank)
+
+    def step(index):
+        rgb, rows = frame(), tracks()
+        if index == 4:
+            if fault == "blank":
+                rgb.fill(127)
+            if fault == "duplicate":
+                rows.extend(tracks(box=SECOND))
+        stamp = index / 10
+        temporal_step(temporal, bank, rows, stamp, rgb=rgb, feature=feature)
+        live.update(rgb, stamp, rows, temporal, bank)
+        return rows[0]
+
+    for index in range(7):
+        assert "suggested_name" not in step(index)
+    jobs[0].set_result({"word": "shoe", "other_source": 0.96})
+    row = step(7)
+    if fault == "clean":
+        assert row["suggested_name"] == "shoe" and len(jobs) == 1
+    else:
+        assert "suggested_name" not in row
+        assert worker.stats["discard_pending"] == 1
+        assert len(jobs) == 2
+        jobs[1].set_result({"word": "cup", "other_source": 0.97})
+        row = step(8)
+        assert row["suggested_name"] == "cup"
+    assert row["provisional"] and not row["validated"]
+    assert row["recognition"] == "unknown"
+
+
+@given(st.permutations([0, 1, 2, 3]))
+def test_duplicate_ids_only_interrupt_the_ambiguous_track(order):
+    bank = Bank()
+    feature = vector()
+    temporal = TemporalNames(None)
+    temporal_step(temporal, bank, tracks(1) + tracks(2), 1.0, feature=feature)
+    rows = tracks(1) + tracks(1, SECOND, partial=True) + tracks(1, SECOND) + tracks(2)
+    temporal_step(temporal, bank, [rows[i] for i in order], 1.1, feature=feature)
+    assert set(temporal.confirmable) == {2}
+    temporal_step(temporal, bank, tracks(1) + tracks(2), 1.2, feature=feature)
+    assert set(temporal.confirmable) == {2}
+
+
 @pytest.mark.parametrize(
     "flag", ["partial", "identity_disputed", "vocabulary_conflict"]
 )

@@ -14,6 +14,21 @@ def weak_evidence(track):
     return any(track.get(flag) for flag in WEAK_EVIDENCE)
 
 
+def unique_tracks(tracks):
+    """Withhold every occurrence of a repeated display ID, even a weak rival."""
+    visible = {}
+    duplicates = set()
+    for track in tracks:
+        key = track["id"]
+        if key in visible:
+            duplicates.add(key)
+        else:
+            visible[key] = track
+    for key in duplicates:
+        del visible[key]
+    return visible
+
+
 def provisional_category():
     return {
         "label_status": "provisional_category",
