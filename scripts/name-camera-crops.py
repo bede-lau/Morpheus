@@ -209,9 +209,11 @@ def run(
     if guard_fragments and not temporal_context:
         raise ValueError("Fragment guard requires temporal context")
     if guard_panel and (not paired or independent_views or specific_type):
-        raise ValueError("Panel guard requires the joint paired prompt")
-    if neutral_prompt and not temporal_context:
-        raise ValueError("Neutral prompt override requires temporal context")
+        raise ValueError("Panel guard requires paired inputs without other pair modes")
+    if neutral_prompt and not (temporal_context or guard_panel):
+        raise ValueError(
+            "Neutral prompt override requires temporal context or guarded panels"
+        )
     if temporal_context and (paired or independent_views or specific_type):
         raise ValueError("Temporal context accepts only separate temporal crops")
     if temporal_context:
@@ -223,8 +225,10 @@ def run(
     if independent_views and not paired:
         raise ValueError("Independent views require paired inputs")
     instruction = PAIRED_PROMPT if paired else PROMPT
-    if temporal_context:
-        instruction = PROMPT if neutral_prompt else TEMPORAL_CONTEXT_PROMPT
+    if neutral_prompt:
+        instruction = PROMPT
+    elif temporal_context:
+        instruction = TEMPORAL_CONTEXT_PROMPT
     elif independent_views:
         instruction = SINGLE_VIEW_PROMPT
     elif specific_type:
@@ -245,6 +249,9 @@ def run(
     groups = []
     if guard_panel:
         report["withheld_panels"] = []
+    neutral_panel = guard_panel and neutral_prompt
+    if neutral_panel:
+        report["caption_calls"] = 0
 
     def discovery_error(exc):
         raise exc
@@ -357,21 +364,26 @@ def run(
         image_start = perf_counter()
         pixels = size = None
         name, error = "unknown", report["error"]
+        votes = []
         if error is None:
             try:
                 image = read_pixels(path)
                 pixels = hashlib.sha256(image.tobytes()).hexdigest()
                 size = list(image.size)
-                if specific_type:
-                    # Validate both exposures, then caption together.
+                halves = (
                     split_views(image)
-                if guard_panel and panel_conflict(*split_views(image)):
+                    if guard_panel or specific_type or independent_views
+                    else None
+                )
+                if guard_panel and panel_conflict(*halves):
                     report["withheld_panels"].append(pixels)
                 else:
-                    views = split_views(image) if independent_views else (image,)
-                    votes = [caption(view) for view in views]
-                    if len(set(votes)) == 1:
-                        name = votes[0]
+                    views = halves if independent_views or neutral_panel else (image,)
+                    for view in views:
+                        if neutral_panel:
+                            report["caption_calls"] += 1
+                        votes.append(caption(view))
+                    name = agree_temporal_names(votes)
             except Exception as exc:  # noqa: BLE001 - isolate failures per image
                 error = f"{type(exc).__name__}: {exc}"
         report["results"].append(
@@ -380,6 +392,7 @@ def run(
                 "name": name,
                 "pixels_sha256": pixels,
                 "pixel_size": size,
+                **({"votes": votes} if neutral_panel else {}),
                 "elapsed_s": perf_counter() - image_start,
                 "error": error,
             }
@@ -411,7 +424,7 @@ def main(argv=None):
     mode.add_argument(
         "--guard-panel",
         action="store_true",
-        help="Withhold conflicting exposures before joint --paired captioning",
+        help="Withhold conflicting exposures before --paired captioning",
     )
     mode.add_argument(
         "--independent-views",
@@ -436,7 +449,7 @@ def main(argv=None):
     parser.add_argument(
         "--neutral-prompt",
         action="store_true",
-        help="Use the existing neutral noun prompt with temporal context",
+        help="Caption each temporal crop or admitted panel half separately with the neutral noun prompt",
     )
     args = parser.parse_args(argv)
     if args.guard_fragments and not args.temporal_context:
@@ -449,8 +462,8 @@ def main(argv=None):
         parser.error("--specific-type requires --paired")
     if args.temporal_context and args.paired:
         parser.error("--temporal-context cannot use --paired")
-    if args.neutral_prompt and not args.temporal_context:
-        parser.error("--neutral-prompt requires --temporal-context")
+    if args.neutral_prompt and not (args.temporal_context or args.guard_panel):
+        parser.error("--neutral-prompt requires --temporal-context or --guard-panel")
     try:
         report = run(
             args.model.expanduser().resolve(),

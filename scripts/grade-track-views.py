@@ -29,7 +29,7 @@ def _word(text):
     return replay["pair"]["words"]([text]).pop()
 
 
-def _captions(data, expected, *, withheld_panels=None):
+def _captions(data, expected, *, withheld_panels=None, neutral_prompt=False):
     rows = data["results"]
     if (
         not expected
@@ -55,6 +55,18 @@ def _captions(data, expected, *, withheld_panels=None):
             or {key + ".png" for key in recorded} != withheld_panels
         ):
             raise ValueError("Panel vetoes disagree with recomputed evidence")
+    if neutral_prompt:
+        if (
+            withheld_panels is None
+            or data.get("instruction_sha256")
+            != hashlib.sha256(PROMPT.encode()).hexdigest()
+        ):
+            raise ValueError("Expected guarded neutral panel captions")
+        normalise_vote = runpy.run_path(
+            str(Path(__file__).with_name("name-camera-crops.py"))
+        )["normalize_offline"]
+    elif "caption_calls" in data or any("votes" in row for row in rows):
+        raise ValueError("Unexpected per-view votes in a single-call report")
     names = {}
     timings = []
     for row in rows:
@@ -70,16 +82,31 @@ def _captions(data, expected, *, withheld_panels=None):
             or row.get("pixels_sha256") != row["path"].removesuffix(".png")
         ):
             raise ValueError("Invalid caption result")
-        if withheld_panels is not None and row["path"] in withheld_panels:
+        withheld = withheld_panels is not None and row["path"] in withheld_panels
+        if neutral_prompt:
+            votes = row.get("votes")
+            if (
+                not isinstance(votes, list)
+                or len(votes) != (0 if withheld else 2)
+                or any(not isinstance(v, str) or normalise_vote(v) != v for v in votes)
+            ):
+                raise ValueError("Invalid neutral panel votes")
+            agreed = votes[0] if votes and votes[0] == votes[1] else "unknown"
+            if name != agreed:
+                raise ValueError("Panel nomination disagrees with its votes")
+        if withheld:
             if name != "unknown":
                 raise ValueError("Withheld panel cannot have a name")
         else:
             timings.append(elapsed)
         names[row["path"]] = None if name == "unknown" else _word(name)
-    stats = {
-        "calls": len(timings),
-        "median_ms": 1000 * median(timings) if timings else None,
-    }
+    calls = len(timings) * (2 if neutral_prompt else 1)
+    if neutral_prompt and (
+        type(data.get("caption_calls")) is not int or data["caption_calls"] != calls
+    ):
+        raise ValueError("Incorrect neutral panel call count")
+    latency = "median_panel_ms" if neutral_prompt else "median_ms"
+    stats = {"calls": calls, latency: 1000 * median(timings) if timings else None}
     if withheld_panels is not None:
         stats["processed"] = len(rows)
     return names, stats
@@ -167,8 +194,18 @@ def score(runs, display, objects, singles, panels):
 
 
 def grade(
-    root, reports, manifest, single, paired, *, guard_panel=False, panel_dir=None
+    root,
+    reports,
+    manifest,
+    single,
+    paired,
+    *,
+    guard_panel=False,
+    panel_dir=None,
+    neutral_prompt=False,
 ):
+    if neutral_prompt and not guard_panel:
+        raise ValueError("Neutral panel grading requires the panel guard")
     if guard_panel and panel_dir is None:
         raise ValueError("Guarded grading requires a staged panel directory")
     clips = replay["_population"](root, True)
@@ -179,7 +216,10 @@ def grade(
         raise ValueError("Clip population mismatch")
     if not single["model_dir"] or single["model_dir"] != paired["model_dir"]:
         raise ValueError("Caption checkpoints differ")
-    for data, prompt in ((single, PROMPT), (paired, PAIRED_PROMPT)):
+    for data, prompt in (
+        (single, PROMPT),
+        (paired, PROMPT if neutral_prompt else PAIRED_PROMPT),
+    ):
         if (
             data.get("instruction_sha256")
             != hashlib.sha256(prompt.encode()).hexdigest()
@@ -205,7 +245,9 @@ def grade(
     singles, one = _captions(single, {v["crop"] for r in all_runs for v in r["views"]})
     expected = {r["panel"] for r in all_runs if r["panel"]}
     withheld = _panel_vetoes(panel_dir, expected) if guard_panel else None
-    panels, two = _captions(paired, expected, withheld_panels=withheld)
+    panels, two = _captions(
+        paired, expected, withheld_panels=withheld, neutral_prompt=neutral_prompt
+    )
     totals = defaultdict(lambda: defaultdict(Counter))
     for clip, args in cases.items():
         for kind, counts in score(*args, singles, panels).items():
@@ -229,7 +271,14 @@ if __name__ == "__main__":
         action="store_true",
         help="Verify guarded nominations against the staged paired/ directory",
     )
+    parser.add_argument(
+        "--neutral-prompt",
+        action="store_true",
+        help="Require two neutral votes per admitted panel and verify exact agreement",
+    )
     args = parser.parse_args()
+    if args.neutral_prompt and not args.guard_panel:
+        parser.error("--neutral-prompt requires --guard-panel")
     print(
         json.dumps(
             grade(
@@ -240,6 +289,7 @@ if __name__ == "__main__":
                     for path in (args.manifest, args.single, args.paired)
                 ],
                 guard_panel=args.guard_panel,
+                neutral_prompt=args.neutral_prompt,
                 panel_dir=args.manifest.parent / "paired",
             ),
             allow_nan=False,

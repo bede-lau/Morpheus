@@ -126,15 +126,19 @@ def grade(
     negatives,
     *,
     guard_panel=False,
+    neutral_prompt=False,
 ):
+    require(
+        not neutral_prompt or guard_panel, "--neutral-prompt requires --guard-panel"
+    )
     reference = runpy.run_path(str(scripts / "compare-orbits.py"))["compare"](
         scripts, root, reports, first, first_names, other, other_names
     )
     grader = runpy.run_path(str(scripts / "grade-track-views.py"))
     data = json.loads(names.read_text())
+    prompt = grader["PROMPT" if neutral_prompt else "PAIRED_PROMPT"]
     require(
-        data["instruction_sha256"]
-        == hashlib.sha256(grader["PAIRED_PROMPT"].encode()).hexdigest(),
+        data["instruction_sha256"] == hashlib.sha256(prompt.encode()).hexdigest(),
         "Wrong prompt",
     )
     require(
@@ -157,7 +161,10 @@ def grade(
             withheld.add(key)
     require(len(index) == (40 if negatives else 20), "Wrong count")
     answers, _ = grader["_captions"](
-        data, set(index), withheld_panels=withheld if guard_panel else None
+        data,
+        set(index),
+        withheld_panels=withheld if guard_panel else None,
+        neutral_prompt=neutral_prompt,
     )
     rows = {r["clip"]: r for r in reference["rows"]}
     for key, name in answers.items():
@@ -169,14 +176,17 @@ def grade(
     timings = {"paired": reference["metrics"]["paired"]}
     if guard_panel and negatives:
         timings["negative"] = reference["negatives"]
+    timing_key = "panel_p50_p95_ms" if neutral_prompt else "model_p50_p95_ms"
     for kind, metrics in timings.items():
         items = [row for row in data["results"] if index[row["path"]][1] == kind]
         ms = [row["elapsed_s"] * 1000 for row in items if row["path"] not in withheld]
-        metrics["model_p50_p95_ms"] = (
+        metrics[timing_key] = (
             np.percentile(ms, [50, 95]).round(2).tolist() if ms else None
         )
         if guard_panel:
-            metrics.update(processed=len(items), calls=len(ms))
+            metrics.update(
+                processed=len(items), calls=len(ms) * (2 if neutral_prompt else 1)
+            )
     return reference
 
 
@@ -199,7 +209,14 @@ if __name__ == "__main__":
                 action="store_true",
                 help="Verify withheld panels from the original orbit pixels",
             )
+            p.add_argument(
+                "--neutral-prompt",
+                action="store_true",
+                help="Verify independent neutral votes for each admitted panel",
+            )
     args = vars(parser.parse_args())
+    if args.get("neutral_prompt") and not args["guard_panel"]:
+        parser.error("--neutral-prompt requires --guard-panel")
     result = args.pop("fn")(**args)
     if result is not None:
         print(json.dumps(result, indent=2))

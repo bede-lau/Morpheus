@@ -27,7 +27,17 @@ def panel(left, right):
 
 
 @pytest.fixture
-def generated(monkeypatch, mlx):
+def backend(monkeypatch, mlx):
+    monkeypatch.setattr(
+        sys.modules["mlx_vlm.prompt_utils"],
+        "apply_chat_template",
+        lambda model, config, prompt, **kwargs: prompt,
+    )
+    return mlx.module
+
+
+@pytest.fixture
+def generated(monkeypatch, backend):
     calls = []
 
     def generate(model, processor, prompt, *, image, **kwargs):
@@ -36,12 +46,7 @@ def generated(monkeypatch, mlx):
         calls.append(joint.tobytes())
         return "A flask."
 
-    monkeypatch.setattr(
-        sys.modules["mlx_vlm.prompt_utils"],
-        "apply_chat_template",
-        lambda model, config, prompt, **kwargs: prompt,
-    )
-    monkeypatch.setattr(mlx.module, "generate", generate)
+    monkeypatch.setattr(backend, "generate", generate)
     return calls
 
 
@@ -75,6 +80,7 @@ def test_guard_only_sends_compatible_panels_to_joint_captioner(
     assert crops.main([*workspace.args, "--paired", "--guard-panel"]) == 0
     report = workspace.report()
     rows = report["results"]
+    assert "caption_calls" not in report and all("votes" not in row for row in rows)
     assert report["withheld_panels"] == [
         sha256(data).hexdigest() for data in pixels[len(variants) :]
     ]
@@ -85,7 +91,8 @@ def test_guard_only_sends_compatible_panels_to_joint_captioner(
         assert row["pixels_sha256"] == sha256(data).hexdigest()
 
 
-def test_guard_reports_malformed_panels_as_errors(workspace, generated):
+@pytest.mark.parametrize("neutral", [False, True])
+def test_guard_reports_malformed_panels_as_errors(workspace, generated, neutral):
     left = np.full((224, 224, 3), 30, np.uint8)
     panel(left, left).save(workspace.images / "duplicate.png")
     panel(left, np.full_like(left, 127)).save(workspace.images / "missing.png")
@@ -94,8 +101,15 @@ def test_guard_reports_malformed_panels_as_errors(workspace, generated):
     broken.save(workspace.images / "divider.png")
     Image.fromarray(left).save(workspace.images / "single.png")
     report = crops.run(
-        workspace.model_dir, workspace.images, paired=True, guard_panel=True
+        workspace.model_dir,
+        workspace.images,
+        paired=True,
+        guard_panel=True,
+        neutral_prompt=neutral,
     )
+    if neutral:
+        assert report["caption_calls"] == 0
+        assert all(row["votes"] == [] for row in report["results"])
     assert report["error"] is None and report["withheld_panels"] == []
     assert not generated and report["errors"] == report["count"] == 4
     assert all(r["name"] == "unknown" and r["error"] for r in report["results"])
@@ -120,7 +134,7 @@ def test_guard_requires_joint_paired_mode(workspace, mlx, options):
     assert not mlx.calls
 
 
-def guarded_inputs(workspace, *, all_withheld=False):
+def stage_panels(workspace, *, all_withheld=False):
     original, variants, conflicts = synthetic_views()
 
     def stage(other):
@@ -133,8 +147,17 @@ def guarded_inputs(workspace, *, all_withheld=False):
     expected = withheld.copy()
     if not all_withheld:
         expected.add(stage(variants[0]))
+    return expected, withheld
+
+
+def guarded_inputs(workspace, *, all_withheld=False, neutral_prompt=False):
+    expected, withheld = stage_panels(workspace, all_withheld=all_withheld)
     data = crops.run(
-        workspace.model_dir, workspace.images, paired=True, guard_panel=True
+        workspace.model_dir,
+        workspace.images,
+        paired=True,
+        guard_panel=True,
+        neutral_prompt=neutral_prompt,
     )
     return data, expected, withheld
 
@@ -212,3 +235,87 @@ def test_guarded_grade_recomputes_vetoes_from_staged_rgb(evidence, tmp_path):
     Image.new("RGB", (456, 224)).save(paths[0])
     with pytest.raises(ValueError, match="panel pixels"):
         grade()
+
+
+@pytest.fixture
+def neutral_backend(monkeypatch, backend):
+    calls, replies = [], ["A desk lamp!", "The Desk Lamp."]
+
+    def generate(model, processor, prompt, *, image, **kwargs):
+        (view,) = image
+        calls.append(view.tobytes())
+        assert prompt == crops.PROMPT and view.size == (224, 224)
+        return replies[len(calls) - 1]
+
+    monkeypatch.setattr(backend, "generate", generate)
+    return calls, replies
+
+
+@pytest.mark.parametrize("second", ["desk lamp", "desk-lamp"])
+def test_neutral_guard_votes_before_grading_aliases(workspace, neutral_backend, second):
+    calls, replies = neutral_backend
+    replies[1] = f"The {second}."
+    expected, withheld = stage_panels(workspace)
+    flags = ["--paired", "--guard-panel", "--neutral-prompt"]
+    assert crops.main([*workspace.args, *flags]) == 0
+    data = workspace.report()
+    original, variants, _ = synthetic_views()
+    assert calls == [original.tobytes(), variants[0].tobytes()]
+    assert data["instruction_sha256"] == sha256(crops.PROMPT.encode()).hexdigest()
+    names, stats = grade_captions(
+        data, expected, withheld_panels=withheld, neutral_prompt=True
+    )
+    assert data["caption_calls"] == stats["calls"] == len(calls)
+    assert stats["processed"] == len(expected) == 3
+    with pytest.raises(ValueError):
+        grade_captions(data, expected, withheld_panels=withheld)
+    for row in data["results"]:
+        if row["path"] in withheld:
+            assert row["votes"] == [] and row["name"] == "unknown"
+        else:
+            assert row["votes"] == ["desk lamp", second]
+            assert row["name"] == ("desk lamp" if second == "desk lamp" else "unknown")
+        assert names[row["path"]] == (None if row["name"] == "unknown" else "desk lamp")
+
+
+def test_neutral_guard_skips_all_conflicts(workspace, neutral_backend):
+    calls, _ = neutral_backend
+    data, expected, withheld = guarded_inputs(
+        workspace, all_withheld=True, neutral_prompt=True
+    )
+    _, stats = grade_captions(
+        data, expected, withheld_panels=withheld, neutral_prompt=True
+    )
+    assert not calls and data["caption_calls"] == stats["calls"] == 0
+    assert stats["processed"] == 2 and stats["median_panel_ms"] is None
+
+
+def test_neutral_guard_failed_second_caption_is_an_error(workspace, neutral_backend):
+    calls, replies = neutral_backend
+    replies[1] = None
+    data, expected, withheld = guarded_inputs(workspace, neutral_prompt=True)
+    assert len(calls) == data["caption_calls"] == 2 and data["errors"] == 1
+    row = next(r for r in data["results"] if r["path"] not in withheld)
+    assert row["error"] and row["name"] == "unknown"
+    with pytest.raises(ValueError):
+        grade_captions(data, expected, withheld_panels=withheld, neutral_prompt=True)
+
+
+@pytest.mark.parametrize(
+    "mutation", ["disagree", "short", "veto_vote", "count", "guard"]
+)
+def test_neutral_grade_rejects_tampering(workspace, neutral_backend, mutation):
+    data, expected, withheld = guarded_inputs(workspace, neutral_prompt=True)
+    row = next(r for r in data["results"] if r["path"] not in withheld)
+    if mutation == "disagree":
+        row["votes"][1] = "desk-lamp"
+    elif mutation == "short":
+        row["votes"].pop()
+    elif mutation == "veto_vote":
+        next(r for r in data["results"] if r["path"] in withheld)["votes"] = ["unknown"]
+    elif mutation == "count":
+        data["caption_calls"] = 1
+    else:
+        data["withheld_panels"].pop()
+    with pytest.raises(ValueError):
+        grade_captions(data, expected, withheld_panels=withheld, neutral_prompt=True)

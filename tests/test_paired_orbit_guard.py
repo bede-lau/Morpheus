@@ -105,3 +105,31 @@ def test_legacy_orbit_timing_and_shape_are_unchanged(orbit_report):
     assert "model_p50_p95_ms" not in result["negatives"]
     with pytest.raises(ValueError):
         check(guard_panel=True)
+
+
+def test_neutral_orbit_requires_guard_and_counts_both_votes(orbit_report):
+    report, check = orbit_report
+    with pytest.raises(ValueError, match="requires --guard-panel"):
+        check(neutral_prompt=True)
+    with pytest.raises(ValueError, match="Wrong prompt"):
+        check(guard_panel=True, neutral_prompt=True)
+
+    prompt = runpy.run_path(str(SCRIPTS / "name-camera-crops.py"))["PROMPT"]
+    report["instruction_sha256"] = sha256(prompt.encode()).hexdigest()
+    report["caption_calls"] = 30
+    for row in report["results"]:
+        veto = row["pixels_sha256"] in report["withheld_panels"]
+        row["votes"] = [] if veto else ["mug", "box"]
+    report["results"][2].update(name="mug", votes=["mug", "mug"])
+    result = check(guard_panel=True, neutral_prompt=True)
+    positive, negative = result["metrics"]["paired"], result["negatives"]
+    assert positive["processed"] == negative["processed"] == 20
+    assert positive["calls"] == 30 and positive["strict"] == 1
+    assert positive["panel_p50_p95_ms"] == [20, 20]
+    assert negative["calls"] == 0 and negative["panel_p50_p95_ms"] is None
+    assert "model_p50_p95_ms" not in positive and "model_p50_p95_ms" not in negative
+    with pytest.raises(ValueError, match="Wrong prompt"):
+        check(guard_panel=True)
+    report["caption_calls"] = 15
+    with pytest.raises(ValueError):
+        check(guard_panel=True, neutral_prompt=True)
