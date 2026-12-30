@@ -332,6 +332,7 @@ export default function Discovery(){
               <p className="hint">Each example sets up three objects. Preview the counter before the robot moves.</p>
             </fieldset>}
             {!live&&!starters.length&&lead.length>0&&<ul className="chips" aria-label="Suggested tasks">{lead.map(example)}</ul>}
+            {ownRoom&&stepExamples.length>0&&!live&&<p className="hint">For this sequence, use the blue cylinder as the mug and the yellow block as the sponge. The sink and table are fixed destinations.</p>}
             {languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
             {!languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
@@ -438,7 +439,7 @@ export default function Discovery(){
             <div ref={host} className="discover-canvas"/>
             <div className="stage-top">
               <span className="tape">Simulation</span>
-              {run?.status==='refine'&&<span className="float"><span className="dot" data-tone={run.paused?'warn':'live'}/> {heading}{(several??policy)&&`: ${(several??policy)!.toLowerCase()}`}</span>}
+              {run?.status==='refine'&&<span className="float"><span className="dot" data-tone={run.paused?'warn':'live'}/> {run.paused?heading:several??policy??heading}</span>}
               {targets.length>0&&<span className="float discover-target">Target: {targets.join(', ')}
                 {relations.length>0&&` · ${relations.join(', ')}`}</span>}
               {counterView&&<nav aria-label="Manipulation camera" className="seg push">
