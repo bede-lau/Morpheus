@@ -131,7 +131,9 @@ class PlacePolicy(GraspPolicy):
 
     def _replan(self):
         """The best grasp that also fits where the object is going. Without one, stop before touching anything."""
-        stop = super()._replan()
+        # All alternatives here use the same camera frame. Discard scores before the next look.
+        ranking = self._rank_grasps()
+        stop = self._choose_grasp(ranking)
         if stop is not None or self.place is None or self.destination.relation=="hold":
             return stop
         failed,floor = self.failed,max(MIN_SCORE,.6*self.score)
@@ -143,7 +145,7 @@ class PlacePolicy(GraspPolicy):
                 centroid = np.median(self.target.points[:,:2],axis=0)
                 tried = tuple(self.plan)
                 self.failed.append((*(self.plan[:2]-centroid),self.plan[2]-self.target.support,self.plan[3]))
-                if super()._replan() is not None or self.score<floor or tuple(self.plan)==tried:
+                if self._choose_grasp(ranking) is not None or self.score<floor or tuple(self.plan)==tried:
                     break
         finally:
             self.failed = failed

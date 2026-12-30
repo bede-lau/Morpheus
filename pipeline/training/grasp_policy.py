@@ -87,6 +87,10 @@ class GraspPolicy:
         self._withdraw_for("first",rig.home[2])
 
     def _replan(self):
+        return self._choose_grasp(self._rank_grasps())
+
+    def _rank_grasps(self):
+        """Score the grasps once for this observation, before excluding failed attempts."""
         # Each scorer is only right about the kind of grasps it learned from, so the first one keeps its own.
         first = getattr(self.model,"version",None)==grasp_model_v1.VERSION
         rows = (grasp_model_v1 if first else grasp_model).candidates(self.target,self.rig)
@@ -106,6 +110,12 @@ class GraspPolicy:
         ranked = scores+room+self._familiarity(rows)-.4*high
         # A finger that comes down on the object tips it. It then hangs loosely and can fall far from here.
         ranked -= .3*self._touches_palm(rows)+.3*(grasp_model.lands(rows,self.target,self.rig)>LANDS)
+        return rows, scores, ranked, first
+
+    def _choose_grasp(self, ranking):
+        if isinstance(ranking, Stop):
+            return ranking
+        rows, scores, ranked, first = ranking
         centroid = np.median(self.target.points[:,:2],axis=0)
         radius = MASK
         while self.failed:
@@ -127,7 +137,7 @@ class GraspPolicy:
                 break
         else:
             return Stop("No collision-free grasp was found on the visible surface.","no_grasp")
-        self.plan = rows[best]
+        self.plan = rows[best].copy()
         self.plan[3] = self.rig.wind(self.plan)
         self.score = float(scores[best])
         tops = [self.target.points[:,2].max()]+([self.clutter[:,2].max()] if len(self.clutter) else [])
