@@ -34,8 +34,9 @@ async function post(path:string,body:unknown={}) {
  const data=await response.json(); if(!response.ok)throw new Error(data.error); return data;
 }
 function download(value:unknown,name:string){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-export default function Robustness({onPreview,onTrial,onClose,onSurfaces}:{onSurfaces:(surfaces:any[])=>void;onPreview:(data:any)=>Promise<void>;onTrial:(data:any)=>Promise<void>;onClose:()=>void}){
+export default function Robustness({onPreview,onTrial,onClose,onSurfaces,onStarted}:{onStarted:()=>void;onSurfaces:(surfaces:any[])=>void;onPreview:(data:any)=>Promise<void>;onTrial:(data:any)=>Promise<void>;onClose:()=>void}){
  const [config,setConfig]=useState<any>(null),[id,setId]=useState(()=>readStored('morpheus-experiment')||''),[report,setReport]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [collapsed,setCollapsed]=useState(false);
  const session=useRef(0);
  useEffect(()=>()=>{session.current+=1},[]);
  useEffect(()=>{let live=true;void getJson('/api/experiments/defaults').then(data=>{if(!live)return;let saved:any=null;try{saved=JSON.parse(readStored('morpheus-experiment-config')||'null')}catch{}const current:any=data;const merged=saved?.environmentRevision===current.environmentRevision&&saved?.source?.revision===current.source.revision?{...saved,source:current.source,assets:current.assets}:current;const tasks=Array.isArray(merged.tasks)?merged.tasks:current.tasks;const restored=restoreAssetSelection(merged.assetIds,merged.assets||[],tasks);merged.assetIds=restored.assetIds;const notices:string[]=[];if(restored.removed.length)notices.push(`Removed unavailable assets: ${restored.removed.join(', ')}`);if(restored.missingTasks.length)notices.push(`No prepared asset remains for: ${restored.missingTasks.join(', ')}`);if(notices.length)setError(notices.join('. '));setConfig(merged)}).catch(e=>setError(String(e)));return()=>{live=false}},[]);
@@ -46,8 +47,13 @@ export default function Robustness({onPreview,onTrial,onClose,onSurfaces}:{onSur
  async function act(fn:(token:number)=>Promise<void>){const token=session.current;setBusy(true);setError('');try{await fn(token)}catch(e){if(token===session.current)setError(String(e))}finally{if(token===session.current)setBusy(false)}}
  const running=report?.status==='running';
  const selectedAssets=config?.assetIds||defaultAssetIds(config?.assets||[]);
- return <section style={{position:'fixed',right:16,top:80,bottom:20,width:440,maxWidth:'90vw',overflow:'auto',zIndex:50,background:'#fff',color:'#15231c',padding:20,border:'1px solid #bbb',borderRadius:12,boxShadow:'0 8px 30px #0003'}} aria-label="Robustness experiments">
- <button disabled={busy} onClick={onClose} style={{float:'right'}}>Close and restore room</button><h2>Robustness</h2>
+ return <section style={{position:'fixed',right:16,top:108,bottom:collapsed?'auto':20,width:collapsed?'auto':440,maxWidth:'90vw',overflow:'auto',zIndex:50,background:'#fff',color:'#15231c',padding:collapsed?8:16,border:'1px solid #bbb',borderRadius:12,boxShadow:'0 8px 30px #0003'}} aria-label="Robustness experiments">
+ <div style={{position:'sticky',top:0,zIndex:1,background:'#fff',display:'flex',gap:8,justifyContent:'space-between',paddingBlock:6}}>
+  <button aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>{collapsed?'Show experiments':'Hide panel'}</button>
+  <button disabled={busy} onClick={onClose}>Close and restore room</button>
+ </div>
+ <div hidden={collapsed}>
+ <h2>Robustness</h2>
  <p>Geometric feasibility across randomized layouts. Grasps, full-arm collisions and physical reliability are unvalidated. Carried-object proxy sweeps are checked for Stretch only.</p>
  {error&&<p role="alert">{error}</p>}
  {config&&<fieldset disabled={busy||running} style={{display:'grid',gap:12}}>
@@ -63,14 +69,15 @@ export default function Robustness({onPreview,onTrial,onClose,onSurfaces}:{onSur
  <label>Top height <input type="number" step="0.01" value={s.height} onChange={e=>{const surfaces=[...config.surfaces];surfaces[i]={...s,height:Number(e.target.value),reviewed:false};setConfig({...config,surfaces})}}/></label>
  <label><input type="checkbox" checked={s.reviewed} onChange={e=>{const surfaces=[...config.surfaces];surfaces[i]={...s,reviewed:e.target.checked};setConfig({...config,surfaces})}}/> I reviewed this region</label></div>)}
  <button onClick={()=>void act(async token=>{const data=await post('/preview',{...config,assetIds:selectedAssets});if(token!==session.current)return;if(data.scenario.status!=='valid')throw new Error('No valid layout found. Adjust reviewed regions or clutter.');await onPreview(data)})}>Preview seed layout</button>
- <button onClick={()=>void act(async token=>{const data=await post('',{...config,assetIds:selectedAssets});try{localStorage.setItem('morpheus-experiment',data.id)}catch{/* storage unavailable */}if(token!==session.current)return;setId(data.id)})}>Run experiment</button>
+ <button onClick={()=>void act(async token=>{const data=await post('',{...config,assetIds:selectedAssets});try{localStorage.setItem('morpheus-experiment',data.id)}catch{/* storage unavailable */}if(token!==session.current)return;onStarted();setReport(null);setId(data.id)})}>Run experiment</button>
  <button onClick={()=>download({...config,assetIds:selectedAssets},'morpheus-experiment-config.json')}>Export configuration for CLI</button>
  </fieldset>}
  {report&&<><h3>{report.status}</h3>{report.error&&<p role="alert">{report.error}</p>}<p>{report.results.length} / {report.total} trials recorded</p><p>Generation exhausted: {report.generationExhausted??'pending'}; rejected placements: {report.generationRejections??'pending'}</p>
- <button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+(running?'/cancel':'/resume'))})}>{running?'Cancel':'Resume pending trials'}</button>{running&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+'/resume')})}>Recover after server restart</button>}
+ {report.status!=='completed'&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+(running?'/cancel':'/resume'))})}>{running?'Cancel':'Resume pending trials'}</button>}{running&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+'/resume')})}>Recover after server restart</button>}
  <button onClick={()=>void act(async()=>download(await getJson('/api/experiments/'+id+'/export'),'morpheus-experiment-results.json'))}>Export JSON</button>
  <button onClick={()=>void act(async()=>{const response=await fetch('/api/experiments/'+id+'/csv');if(!response.ok)throw new Error('CSV unavailable');const url=URL.createObjectURL(await response.blob());const a=document.createElement('a');a.href=url;a.download='morpheus-experiment.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}>Export CSV</button><table><thead><tr><th>Task / robot</th><th>Complete / evaluated</th><th>95% interval</th><th>Errors</th></tr></thead><tbody>{Object.entries(report.summary||{}).map(([key,value])=>{const r:any=value;return <tr key={key}><td>{key}</td><td>{r.completed}/{r.evaluated}</td><td>{r.wilson95?.map((v:number)=>(100*v).toFixed(1)+'%').join('–')||'—'}</td><td>{r.errors}</td></tr>})}</tbody></table>
  <p>Intervals apply to the configured layout distribution, not real-world success.</p>
  <details><summary>Failure reasons and metrics by outcome</summary><pre style={{whiteSpace:"pre-wrap"}}>{JSON.stringify(report.summary,null,2)}</pre></details><details><summary>Inspect individual trials</summary>{(report.results||[]).map((r:any)=><div key={`${r.scenario}-${r.task}-${r.robot}`}><button disabled={busy||!['completed','partial','failed'].includes(r.status)} onClick={()=>void act(async token=>{const data=await getJson(`/api/experiments/${id}/trial-${String(r.scenario).padStart(4,'0')}-${r.task}-${r.robot}`);if(token!==session.current)return;await onTrial(data)})}>#{r.scenario} {r.task} / {r.robot}: {r.status}</button>{r.error&&<small>{r.error}</small>}</div>)}</details></>}
+ </div>
  </section>
 }
