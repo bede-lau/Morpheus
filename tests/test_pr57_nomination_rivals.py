@@ -51,8 +51,12 @@ def test_refined_footprint_stays_in_recall_competition(monkeypatch):
     assert competition["fits"][1, 0][1] == 0.85
 
 
-@pytest.mark.parametrize("shape_first", [True, False])
-def test_two_references_nominating_one_target_cannot_corroborate(shape_first):
+@pytest.mark.parametrize(
+    "shape_first, retry", [(True, False), (False, False), (True, True)]
+)
+def test_two_references_nominating_one_target_cannot_corroborate(
+    monkeypatch, shape_first, retry
+):
     def view(t, patterns):
         image, patches = scene(t, shift=500 if t else 0, camera=max(0, (t - 1) * 3))
         for patch, pattern in zip(patches, patterns, strict=False):
@@ -85,7 +89,20 @@ def test_two_references_nominating_one_target_cannot_corroborate(shape_first):
         assert search._nominations[0] == {0, 1}
         assert 0 not in search._strong_pending
         second = view(2, ["stripes"])
-    assert not search.recover(second, {}, set())
+    with monkeypatch.context() as patch:
+        if retry:
+            # Only the upper-surface fit sees the rival. Its evidence must
+            # still invalidate the other owner's pending shape on view three.
+            align = motion._align_surface
+
+            def exhausted(a, i, b, j, shift, scale, *, fit):
+                if (i, j) == (1, 0):
+                    return shift + [0.005, 0, 0], 0.4, np.ones(6), np.zeros(6)
+                return align(a, i, b, j, shift, scale, fit=fit)
+
+            patch.setattr(motion, "_align_surface", exhausted)
+            patch.setattr(motion, "_refine_motion", lambda *args: args[-1])
+        assert not search.recover(second, {}, set())
     if shape_first:
         assert search._nominations[0] == {0, 1}
         # The disputed shape must not authorize a frozen recheck or count
