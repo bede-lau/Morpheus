@@ -188,11 +188,12 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
       atDoor=!!frame?.door;
     }
     else if(frame)frame.objects.forEach(p=>{
-      if('asset' in p)assetProp(p);
+      if('dimensions' in p)primitive(p.type==='cylinder'?{...p,size:[p.size[0],p.size[2]]}:p);
+      else if('asset' in p)assetProp(p);
       else if(!('rendered_in_geoms' in p))primitive(p);
     });
     else if(!manipulating)for(const p of data.objects)primitive({name:p.name,pos:[...p.xy,data.height+p.half_height],quat:[1,0,0,0],
-      size:p.shape==='box'?[p.radius,p.radius,p.half_height]:[p.radius,p.half_height,0],type:p.shape,rgba:p.rgba});
+      size:p.shape==='box'?(p.dimensions?.map(v=>v/2)??[p.radius,p.radius,p.half_height]):[p.radius,p.half_height,0],type:p.shape,rgba:p.rgba});
     invalidate();
   }
   loadRobotModel('g1').then(({scene:source,meta})=>{

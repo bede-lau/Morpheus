@@ -13,7 +13,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, scan_room, kitchen_manipulation as manipulation
-from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_service, vision_manipulation
+from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_demo_room, task_plan, task_service, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
@@ -36,6 +36,10 @@ MANIPULATION_SECONDS = 4 * manipulation.MAX_SECONDS
 PUSH_SECONDS = 240.             # learning and three unseen starts, each with its own safety stop
 # Only failures that left the object in its place. Losing it after that, whatever it was, is final.
 RETRY_WITHOUT_SKILL = {"missed","loose","grasp_miss","no_grasp"}
+
+
+def _uses_steps(room, text, controller):
+    return controller == "steps" or (room == "kitchen" and controller == "search" and task_service.composed(text))
 
 
 def _read_lift_evidence(record):
@@ -160,10 +164,19 @@ class DiscoveryJobs:
     def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
                controller="search", station=None, room_digest=None, point=None, answers=None, robot=None):
         """``point`` is where a person pointed in the picture of ``answers``, a finished run that asked which object was meant."""
+        if room == task_demo_room.NAME:
+            if any(value is not None for value in (variation, layout, props, prop_revision, station, room_digest, point)):
+                raise ValueError("The sequence demo uses its own calibrated work cell.")
+            place = task_demo_room.place()
+            return self._launch_steps(room,text,seed=seed,variation=None,layout=None,props=None,prop_revision=None,
+                                      station=None,scene=place.area,place=place,robot=robot)
         record = None
-        if controller=="steps" and not is_room(room):
-            return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
-                                      prop_revision=prop_revision,station=station)
+        if not is_room(room):
+            if room_digest is not None:
+                raise ValueError("Only your own rooms have versions.")
+            if _uses_steps(room,text,controller):
+                return self._launch_steps(room,text,seed=seed,variation=variation,layout=layout,props=props,
+                                          prop_revision=prop_revision,station=station,robot=robot)
         if is_room(room):
             if props is not None or variation is not None or layout is not None or station is not None:
                 raise ValueError("Those options belong to the demo kitchen.")
@@ -171,8 +184,6 @@ class DiscoveryJobs:
                 record,scene = self.rooms.ready_cell(room,room_digest)
             except KeyError as exc:
                 raise ValueError(exc.args[0]) from None
-        elif room_digest is not None:
-            raise ValueError("Only your own rooms have versions.")
         else:
             scene = get_room(room)
         if record and robot not in (None,"g1"):
@@ -180,10 +191,10 @@ class DiscoveryJobs:
         workplace = None
         if record:
             # In your own room the words decide how it is learned: push, pick up and move, or open a door.
-            workplace,controller = self._room_task(record,scene,text)
+            workplace,controller = self._room_task(record,scene,text,steps=controller=="steps")
             if controller=="steps":
                 return self._launch_steps(room,text,seed=seed,variation=None,layout=None,props=None,prop_revision=None,station=None,
-                                          record=record,scene=scene,place=workplace[0])
+                                          record=record,scene=scene,place=workplace[0],robot=robot)
         seed = manipulation._seed(seed)
         if controller not in CONTROLLERS and not (record and controller=="door"):
             raise ValueError("Controller must be search or vision.")
@@ -260,8 +271,10 @@ class DiscoveryJobs:
         return self._begin(run,seed,scene if record else None,workplace and workplace[0])
 
     def _launch_steps(self, room, text, *, seed, variation, layout, props, prop_revision, station,
-                      record=None, scene=None, place=None):
-        if record is None and room!="kitchen" or variation is not None:
+                      record=None, scene=None, place=None, robot=None):
+        if robot not in (None,"g1"):
+            raise ValueError("Several-step requests currently require the simulated Unitree G1.")
+        if place is None and room!="kitchen" or variation is not None:
             raise ValueError("Several steps in a row work only at the kitchen counter and the workshop bench. Choose Kitchen.")
         if props is not None:
             props = semantic_scene.validate_categories(props)
@@ -272,11 +285,13 @@ class DiscoveryJobs:
         steps = task_service.new_run(text,seed=seed,layout=layout,props=props,prop_revision=prop_revision,station=station)
         if self.active:
             raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
-        run = dict(id=secrets.token_hex(12),room=room,task=text,status="refine",frames=[],paused=False,
+        run = dict(id=secrets.token_hex(12),room=room,task=text,status="refine",frames=[],paused=False,robot="g1",
                    observation=dict(mode="camera",camera=calibration()),camera=dict(frames=[],stride=8,stored=0),
                    perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}),**steps)
         if record is not None:
             run.update(layout="room",station="room",room_revision=self._pinned(record,scene))
+        elif place is not None:
+            run.update(layout="room",station="room")
         return self._begin(run,seed,scene,place)
 
     @staticmethod
@@ -293,9 +308,15 @@ class DiscoveryJobs:
         self.task = asyncio.create_task(asyncio.to_thread(self._execute,run,seed,scene,place))
         return {"id":run["id"],"status":"refine"}
 
-    def _room_task(self, record, scene, text):
+    def _room_task(self, record, scene, text, *, steps=False):
         """What the hand would work on, and how: ((door, task), "door"), ((place, None), "vision" or "steps"), or (None, "search") for a push."""
         text = text if isinstance(text,str) else ""
+        if steps:
+            task_plan.parse(text)
+        if steps or task_service.composed(text):
+            place = room_manipulation.workplace(record,area=scene)
+            room_manipulation.require(place,text,sequence=True)
+            return (place,None),"steps"
         found = room_manipulation.named_door(record,text)
         if found is not None:
             door,task = found
@@ -313,6 +334,8 @@ class DiscoveryJobs:
 
     def _room_library(self, run, name):
         """Skills learned in one version of a room are kept apart: they are not valid in another."""
+        if run["room"] == task_demo_room.NAME:
+            return self.storage / f"{task_demo_room.NAME}-{name}"
         folder = self.storage/"room-skills"
         folder.mkdir(parents=True,exist_ok=True)
         return folder/(run["room_revision"]["digest"][:32]+"-"+name)
@@ -424,6 +447,12 @@ class DiscoveryJobs:
                            stale=lambda:self._room_changed(run))
         except (ModelUnavailable,ModelMissing) as exc:
             result["error"] = str(exc)
+        except FileNotFoundError as exc:
+            if run["kind"]=="steps":
+                result.update(failure_code="missing_simulation_asset",
+                              error=f"Discovery could not start or finish the simulation: {exc}. See the Developer Handoff for setup.")
+            else:
+                result["error"] = "Discovery could not verify or save a simulated program."
         except semantic_scene.PropRevisionError as exc:
             result.update(failure_code="prop_revision_mismatch",error=str(exc))
         except Exception:
@@ -643,6 +672,9 @@ class DiscoveryJobs:
 
 
 def public_room(room, rooms=None, digest=None):
+    if room == task_demo_room.NAME:
+        place = task_demo_room.place()
+        return {"examples": [], "step_examples": [task_demo_room.PROMPT], "scene": asdict(place.area)}
     if rooms is not None and is_room(room):
         try:
             record = rooms.load(room,digest,pinned=False)
@@ -651,7 +683,19 @@ def public_room(room, rooms=None, digest=None):
         report = rooms.check(record)
         area = report["workArea"]
         scene = rooms.cell(record) if area else None
+        steps = []
+        if scene and report["ready"]:
+            place = room_manipulation.workplace(record,area=scene)
+            if place.primitive_sequence and {"sink","table"} <= place.landmarks.keys():
+                from .task_primitives import color_matches
+                def compatible(label, shape, color):
+                    return sum(o["category"] == label and o["shape"] == shape and
+                               color_matches([[v * 255 for v in o["rgba"][:3]]], color)
+                               for o in place.items) == 1
+                if compatible("sponge","box","yellow") and compatible("blue mug","cylinder","blue"):
+                    steps.append(task_demo_room.PROMPT)
         return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene),solids=scan_room.solids(scene)) if area else None,"check":report,
+                "step_examples":steps,
                 "current":rooms.current_digest(room)==record["digest"],
                 "room":{k:record[k] for k in ("id","name","revision","digest")}}
     scene = get_room(room)
@@ -719,13 +763,13 @@ def register_discovery(service, prefix, discovery, creation, busy):
             if busy():
                 raise ValueError("Another run is active on this Mac. Finish or cancel it first.")
             if props and (len(props)>3 or any(name.startswith("local-") for name in props)):
-                if data["room"]!="kitchen" or data.get("controller")!="steps" and not (
+                if data["room"]!="kitchen" or not _uses_steps(data["room"],data["task"],data.get("controller","search")) and not (
                         vision_manipulation.parse if data.get("controller")=="vision" else semantic_lift.parse)(data["task"]):
                     raise ValueError("Custom props require a language-selected kitchen lift.")
                 await asyncio.to_thread(semantic_scene.scene,manipulation._seed(data.get("seed",0)),
                                         categories=props,layout=data.get("layout") or "tabletop",**options)
             pinned = {}
-            if data.get("controller")!="steps" and (is_room(data["room"]) or "room_digest" in data):
+            if is_room(data["room"]) or "room_digest" in data:
                 if not is_room(data["room"]) or not isinstance(data.get("room_digest"),str):
                     raise ValueError("Say which version of your room to use.")
                 pinned["room_digest"] = data["room_digest"]
@@ -790,6 +834,9 @@ def register_discovery(service, prefix, discovery, creation, busy):
         result = discovery.read(req.match_info["id"])
         if result is None:
             raise web.HTTPNotFound()
+        if (req.query.get("have_replay") == "1" and result["status"] == "refine"
+                and result.get("kind") == "steps" and result["progress"]["stage"] == "revalidate"):
+            result["frames"] = []
         return web.json_response(result,headers={"Cache-Control":"no-store"})
 
     async def prop(req):

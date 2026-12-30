@@ -15,7 +15,7 @@ import './discovery.css';
 
 const api='/api/training/discovery';
 class ServiceDown extends Error{}
-const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
+const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio','sequence-demo':'Chore'};
 type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
   camera_backdrop?:CameraBackdrop};
 
@@ -56,14 +56,14 @@ export default function Discovery(){
   const host=useRef<HTMLDivElement>(null), stage=useRef<ReturnType<typeof discoveryScene>>(null);
   const live=submitting||!!id&&(!run||run.status==='refine')&&!error&&!(offline&&!run);
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift'||run?.kind==='steps';
-  const stepsTask=stepExamples.length>0&&room==='kitchen'&&(run?run.kind==='steps':isStepsTask(task));
+  const stepsTask=run?run.kind==='steps':room==='sequence-demo'?!!task.trim():(isOwnRoom(room)||room==='kitchen'&&stepExamples.length>0)&&isStepsTask(task);
   const {plan,error:planError}=usePlan(task,stepsTask&&!run&&!live&&!offline,readPlan);
   const hingeSide=run?.evidence?.hinge?.side??run?.variation?.hinge?.side;
   const placementTask=room==='kitchen'&&!stepsTask&&isPlacementTask(task);
   const vision=!stepsTask&&controllers.includes('vision')&&(controller==='vision'||placementTask);
   const manipulationTask=room==='kitchen'&&(manipulating||stepsTask||isManipulationTask(task)||placementTask);
   // Before a run, look at the place the task will use: the counter for lifting, the board for pushing.
-  const counterView=!isOwnRoom(room)&&(manipulating||!run&&room==='kitchen'&&(!task.trim()||manipulationTask));
+  const counterView=!isOwnRoom(room)&&room!=='sequence-demo'&&(manipulating||!run&&room==='kitchen'&&(!task.trim()||manipulationTask));
   const languageTask=room==='kitchen'&&(stepsTask||placementTask||/^(?:pick up|lift)\s+(?!(?:the\s+)?unfamiliar\b)\S/i.test(task.trim()));
   const customEnabled=room==='kitchen'&&custom;
   const scene=customEnabled?customScene(props,seed,languageLayout,maxProps):null;
@@ -71,7 +71,8 @@ export default function Discovery(){
   const previewKey=JSON.stringify(configuration);
   const readyPreview=preview?.key===previewKey?preview:null;
   const sceneControlsLocked=live||previewing;
-  const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1), index=frameIndex(frames,time);
+  const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1);
+  const playhead=run?.kind==='steps'&&!started?end:time, index=frameIndex(frames,playhead);
   const drawScene=showDiscoveryScene(customEnabled||!!run?.props,frames);
 
   // A run keeps the version of the room it used, so its replay stays true after later edits.
@@ -91,10 +92,15 @@ export default function Discovery(){
     if(!id)return;
     const abort=new AbortController();
     let timer:number|undefined, lost=false;
+    let nominal:Run['frames']|undefined;
     async function poll(){
       try{
-        const result=await request<Run>('/'+id,{cache:'no-store',signal:abort.signal});
+        const result=await request<Run>('/'+id+(nominal?'?have_replay=1':''),{cache:'no-store',signal:abort.signal});
         if(abort.signal.aborted||activeRun.current!==id)return;
+        if(result.kind==='steps'&&result.status==='refine'&&result.progress.stage==='revalidate'){
+          if(result.frames.length>1)nominal=result.frames;
+          else if(nominal)result.frames=nominal;
+        }
         if(lost){lost=false;setReconnecting(false);setRetry(n=>n+1);}
         if(result.room!==room){
           setLayout(undefined);setExamples([]);setExperimental([]);setRoom(result.room);
@@ -103,7 +109,7 @@ export default function Discovery(){
         setRun(result);setTask(result.task);setLanguageLayout(result.layout??'tabletop');
         setController(result.controller??'search');setStation(result.station??'kitchen');
         if(result.props){setCustom(true);setProps(result.props);setSeed(String(result.seed??0));}
-        if(result.status==='refine')timer=window.setTimeout(poll,400);
+        if(result.status==='refine')timer=window.setTimeout(poll,nominal?1200:400);
         else setRecent(saveRecent(result));
       }catch(e){
         if(abort.signal.aborted||activeRun.current!==id)return;
@@ -161,7 +167,7 @@ export default function Discovery(){
   function switchRoom(next:Room){
     if(next===room||sceneControlsLocked)return;
     editTask('',next);
-    setStarter(false);setCustom(false);setProps(['','','']);setSeed('0');setPreview(null);setLanguageLayout('tabletop');
+    setStarter(false);setCustom(false);setProps(['','','']);setSeed('0');setPreview(null);setLanguageLayout('tabletop');setStation('kitchen');
     setSceneError('');setError('');setPauseError('');setExamples([]);setActions([]);setExperimental([]);setLayout(undefined);setRoom(next);
   }
 
@@ -182,7 +188,8 @@ export default function Discovery(){
       const started=await request<{id:string;status:'refine'}>('',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           room,task,...(ownRoom&&own?{room_digest:own.room.digest}:{}),...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
-          ...(languageTask&&(vision||stepsTask)?{controller:stepsTask?'steps':'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
+          ...(stepsTask?{controller:'steps',robot:'g1',...(!ownRoom&&room!=='sequence-demo'&&station!=="kitchen"&&!customEnabled?{station}:{})}
+            :languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
         }),
       });
       activeRun.current=started.id;setId(started.id);
@@ -238,9 +245,9 @@ export default function Discovery(){
   }
 
   const refused=refusedActions(actions);
-  const allExamples=ownRoom?[...triedActions(actions).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
+  const allExamples=ownRoom?[...stepExamples,...triedActions(actions).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
   // Lead with everyday requests; the full list stays one click away.
-  const lead=ownRoom?suggestActions(actions,examples):[...experimental.filter(t=>/^pick up/i.test(t)).slice(0,1),...policyExamples.slice(0,1),...stepExamples.slice(0,1),...examples.slice(0,stepExamples.length?1:2)].filter(t=>allExamples.includes(t));
+  const lead=ownRoom?[...stepExamples,...suggestActions(actions,examples)]:[...experimental.filter(t=>/^pick up/i.test(t)).slice(0,1),...policyExamples.slice(0,1),...stepExamples.slice(0,1),...examples.slice(0,stepExamples.length?1:2)].filter(t=>allExamples.includes(t));
   const example=(text:string)=><li key={text}><button type="button" aria-pressed={text===task} disabled={sceneControlsLocked} onClick={()=>{if(starter){setStarter(false);setCustom(false);setPreview(null);}editTask(text);}}>{text}{(experimental.includes(text)||stepExamples.includes(text))&&' (experimental)'}</button></li>;
   const unverifiedBackdrop=needsScan&&!backdrop?.registered_kitchen;
   const archived=run?.kind==='semantic-lift'&&unverifiedBackdrop;
@@ -299,6 +306,7 @@ export default function Discovery(){
             {(run||live)&&<h2>{live?'What it was asked':'Teach something else'}</h2>}
             <div className="seg" role="group" aria-label="Discovery room">{rooms.map(name=><button key={name} type="button" aria-pressed={name===room}
               disabled={sceneControlsLocked} onClick={()=>switchRoom(name)}>{titles[name]}</button>)}</div>
+            {room==='sequence-demo'&&<p className="hint">G1 tabletop simulation. The blue cylinder represents the mug. The grey block marks the sink and the brown platform is the table.</p>}
             <div className="discover-own"><h3>Your rooms</h3>{mine.length>0&&<ul className="chips" aria-label="Your rooms">{mine.slice(0,6).map(r=><li key={r.id}><button type="button" aria-pressed={r.id===room}
               disabled={sceneControlsLocked} onClick={()=>switchRoom(r.id as Room)}>{r.name}</button></li>)}</ul>}<a className="hint" href="/?view=builder">{mine.length?'Measure another room':'Measure and add your own room'}</a></div>
             {ownRoom&&own&&!live&&(!own.current?<Notice tone="warn">This run used version {own.room.revision}. The room has changed since. <a href={discoveryUrl(room)}>Use the newest version</a></Notice>
@@ -312,8 +320,10 @@ export default function Discovery(){
             </div>
             {stepsTask&&!run&&!live&&<div className="discover-plan">
               {plan?.steps.length?<><h3>The plan</h3><StepsList steps={plan.steps} plan/></>:plan?.message&&<Notice tone="warn" role="status">{plan.message}</Notice>}
-              <p id="discovery-task-help" className="hint">{plan?.steps.length?'Nothing has moved yet. The robot first looks for every object, and refuses if it is not sure. ':'Say one step at a time, joined with “then”. '}Several steps are experimental: the camera often does not recognise an object, and then nothing moves.</p>
+              <p id="discovery-task-help" className="hint">{plan?.steps.length?'The simulated G1 checks every object and destination before moving. SO-101 and Go2 cannot run this sequence.':'Join the steps with “then”.'}</p>
             </div>}
+            {!live&&room==='kitchen'&&stepsTask&&/\bsink\b/i.test(task)&&/\btable\b/i.test(task)&&
+              <p className="hint">The kitchen counter lacks these destinations. <a href={discoveryUrl('sequence-demo')+'&task='+encodeURIComponent(task)}>Open this request in Chore</a></p>}
             {!live&&starters.length>0&&<fieldset disabled={sceneControlsLocked}>
               <legend>Start with a standard object</legend>
               <ul className="chips" aria-label="Suggested tasks">{starters.map(item=><li key={item.task}>
@@ -322,8 +332,9 @@ export default function Discovery(){
               <p className="hint">Each example sets up three objects. Preview the counter before the robot moves.</p>
             </fieldset>}
             {!live&&!starters.length&&lead.length>0&&<ul className="chips" aria-label="Suggested tasks">{lead.map(example)}</ul>}
+            {ownRoom&&stepExamples.length>0&&!live&&<p className="hint">For this sequence, use the blue cylinder as the mug and the yellow block as the sponge. The sink and table are fixed destinations.</p>}
             {languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{placementTask?'Name one object and a direction: left, right, forward or back.':'Describe one object to lift.'} Exclusions, negation, alternatives, lists and extra actions are not supported.</p>}
-            {!languageTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
+            {!languageTask&&!stepsTask&&<p id="discovery-task-help" className="hint">{room==='kitchen'&&!task.trim()?'Lift one object, open the cupboard, or push the blocks on the board.'
               :manipulationTask?'Describe one object to lift from the kitchen counter. The camera can stop if the target is missing or ambiguous. Cupboard targets are minimum angles.'
               :help?`Objects you can name: ${help.objects}.`:offline?'Start the simulator to see what the robot can do here.':own&&!own.check.ready?'Suggestions appear when the room is ready.':'Loading the room…'}</p>}
             {languageTask&&!stepsTask&&controllers.length>1&&<fieldset disabled={sceneControlsLocked}>
@@ -370,11 +381,11 @@ export default function Discovery(){
           </form>
           <div>
             {!live&&allExamples.length>0&&<Fold title="All example tasks" value={String(allExamples.length)}><ul className="chips">{allExamples.map(example)}</ul></Fold>}
-            {ownRoom&&!live&&refused.length>0&&<Fold title="What the robot cannot do here" value={String(refused.length)}><ul className="room-problems">{refused.map(r=><li key={r.reason}>{r.reason}</li>)}</ul></Fold>}
+            {ownRoom&&!live&&refused.length>0&&<Fold title="Unavailable single actions" value={String(refused.length)}><ul className="room-problems">{refused.map(r=><li key={r.reason}>{r.reason}</li>)}</ul></Fold>}
             {!allExamples.length&&!offline&&layout&&<p className="hint">No verified examples for this room yet.</p>}
             {recent.length>0&&<Fold title="Your recent runs" value={String(recent.length)}><ul className="discover-recent">{recent.map(r=><li key={r.id}><a href={discoveryUrl(r.room,r.id)}>{r.task}</a>
               <span className="badge" data-tone={r.status==='passed'?undefined:'bad'}>{r.passed}/{r.total} unseen starts</span></li>)}</ul></Fold>}
-            {help&&<Fold title="Task wording and limits">
+            {help&&room!=='sequence-demo'&&<Fold title="Task wording and limits">
               {!manipulationTask&&<>
                 <p className="hint">Push tasks use exact places on the board: {help.bounds}. Edges, obstacles and robot reach limit valid targets.</p>
                 <ul className="discover-patterns">{help.patterns.map(pattern=><li key={pattern}>{pattern}</li>)}</ul>
@@ -390,7 +401,7 @@ export default function Discovery(){
         <div className="panel-foot">
           {live?<div className="row">
               <button type="button" className="grow" disabled={!run||changingPause||run.progress.stage==='finalizing'} onClick={()=>void togglePause()}>
-                {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?'':' search')}</button>
+                {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?run?.progress.stage==='revalidate'?' checks':'':' search')}</button>
               <button type="button" disabled={!run||canceling} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':'Stop run'}</button>
             </div>
             :<>{blocker&&<p className="hint" id="discover-blocker">{blocker}</p>}
@@ -428,7 +439,7 @@ export default function Discovery(){
             <div ref={host} className="discover-canvas"/>
             <div className="stage-top">
               <span className="tape">Simulation</span>
-              {run?.status==='refine'&&<span className="float"><span className="dot" data-tone={run.paused?'warn':'live'}/> {heading}{(several??policy)&&`: ${(several??policy)!.toLowerCase()}`}</span>}
+              {run?.status==='refine'&&<span className="float"><span className="dot" data-tone={run.paused?'warn':'live'}/> {run.paused?heading:several??policy??heading}</span>}
               {targets.length>0&&<span className="float discover-target">Target: {targets.join(', ')}
                 {relations.length>0&&` · ${relations.join(', ')}`}</span>}
               {counterView&&<nav aria-label="Manipulation camera" className="seg push">
@@ -445,15 +456,15 @@ export default function Discovery(){
           </>}
         </div>
         {trace&&<CameraFeed trace={trace} time={time} onScrub={value=>playback({type:'scrub',time:value})}/>}
-        {frames.length>0&&<div className="player discover-replay">
+        {frames.length>0&&(!live||run?.kind!=='steps'||canReplay(run,attempt))&&<div className="player discover-replay">
           {canReplay(run,attempt)&&<>
             <button type="button" className={playing||started&&time<end?'':'primary'} onClick={()=>playback({type:'replay'})} disabled={playing}><RotateCcw size={16} aria-hidden="true"/>Replay</button>
             {(playing||started&&time<end)&&<button type="button" onClick={()=>playback(playing?{type:'pause'}:{type:'resume',end})}>
               {playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{playing?'Pause':'Resume'}</button>}
           </>}
-          <input aria-label="Scrub replay" type="range" min={0} max={end} step="any" value={time}
+          <input aria-label="Scrub replay" type="range" min={0} max={end} step="any" value={playhead}
             onChange={e=>playback({type:'scrub',time:e.currentTarget.valueAsNumber})}/>
-          <output>{time.toFixed(1)} / {end.toFixed(1)} s</output>
+          <output>{playhead.toFixed(1)} / {end.toFixed(1)} s</output>
           {!!run?.wrist_attempts?.length&&<div className="discover-track"><ReuiSelect id="discovery-track" aria-label="Replay track" value={attempt}
             onChange={e=>{setAttempt(Number(e.currentTarget.value));playback({type:'reset'});}}>
             <option value={-1}>Nominal result</option>

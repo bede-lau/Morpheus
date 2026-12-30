@@ -305,6 +305,7 @@ class Run:
                 return self._stop("not_confirmed",i=i,state="failed")
             if holds is True:
                 self._write(steps=self._step(i,state="verified",verified_t=self.seen.t))
+                self.seen = None
                 return None
             # Not done. Decide from this picture alone whether the arm may set off.
             if failure is not None and failure.code not in RETRY:
