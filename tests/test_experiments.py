@@ -509,11 +509,12 @@ class ScenarioTests(unittest.TestCase):
         obj = {"id": "target-bowl", "asset": {"dimensions": [0.08, 0.08, 0.08]}}
         scenario = {"objects": [obj]}
         # Obstacle covers placeAt but sits outside the tip footprint (~0.415, 0).
+        # X half-extent must stay below tip_x−placeAt_x−proxy_radius (~0.0586).
         c["room"] = {
             "objects": [
                 {
                     "position": [0.30, 0.0, 0.95],
-                    "size": [0.12, 0.12, 0.12],
+                    "size": [0.10, 0.12, 0.12],
                     "enabled": True,
                 }
             ]

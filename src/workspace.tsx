@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import Robustness from './robustness';
+import Robustness, { canImportReplay } from './robustness';
 import {ReuiSelect} from './reui-dropdown';
 import { Shell } from './ui/shell';
 import { Dialog, Fold, Toast } from './ui/kit';
@@ -218,7 +218,7 @@ export default function App(){
    if(mode==='backend'&&environment){setExporting(true);try{const response=await fetch(`/api/environments/${encodeURIComponent(environment.id)}/bundle.zip`);if(!response.ok)throw new Error('The environment bundle could not be exported.');const url=URL.createObjectURL(await response.blob());const a=document.createElement('a');a.href=url;a.download='morpheus-environment.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setToast('Backend environment bundle exported.')}catch(e){setToast(String(e))}finally{setExporting(false)}return;}
    download({version:1,room:name,robot:selected.name,source:'demo',tasks:DEMO_CHECKS,evaluationStatus:'not-evaluated',scaleVerified:false,note:'Illustrative UI preview. No robot task evaluation has been performed.'},'morpheus-preview-report.json');setToast('Preview report exported as JSON.');
  }
- async function importReplay(file?:File){if(!file)return;try{if(file.size>20*1024*1024)throw new Error('Use a replay smaller than 20 MB.');const data=JSON.parse(await file.text());const next=mode==='backend'?(environment?parseBackendReplay(data,environment,robot):(()=>{throw new Error('Load a backend environment first.')})()):parseReplay(data);if(mode==='demo'&&next.source!=='demo')throw new Error('Connect to the backend environment to load a real rollout with its revision envelope.');setReplay(next);setRobot(next.robot);setReplayOrigin('import');setReplayStatus('Imported trajectory · matching environment revision');setPlaying(false);setTime(0);setToast('Replay imported.')}catch(e){setToast(e instanceof Error?e.message:'Could not import replay.')}}
+ async function importReplay(file?:File){if(!file||!canImportReplay(experimentOpen))return;try{if(file.size>20*1024*1024)throw new Error('Use a replay smaller than 20 MB.');const data=JSON.parse(await file.text());const next=mode==='backend'?(environment?parseBackendReplay(data,environment,robot):(()=>{throw new Error('Load a backend environment first.')})()):parseReplay(data);if(mode==='demo'&&next.source!=='demo')throw new Error('Connect to the backend environment to load a real rollout with its revision envelope.');setReplay(next);setRobot(next.robot);setReplayOrigin('import');setReplayStatus('Imported trajectory · matching environment revision');setPlaying(false);setTime(0);setToast('Replay imported.')}catch(e){setToast(e instanceof Error?e.message:'Could not import replay.')}}
  function saveReplay(){if(!replay)return;download(mode==='backend'&&environment?{environmentId:environment.id,environmentRevision:environment.revision,replay}:replay,'morpheus-replay.json');setToast('Replay saved as JSON.')}
  async function fullscreen(){try{if(document.fullscreenElement)await document.exitFullscreen();else await viewport.current?.requestFullscreen()}catch{setToast('Fullscreen is unavailable in this browser.')}}
  const showPov=!!replay&&povVisible&&ready&&wide, event=currentEvent(replay,time);
@@ -259,7 +259,7 @@ export default function App(){
      </Fold>
      <Fold title="Save, export and import">
       <button disabled={!replay} onClick={saveReplay}><ArrowDownToLine size={15}/>Save replay</button>
-      <button onClick={()=>importInput.current?.click()}><Upload size={15}/>Import replay</button><input ref={importInput} type="file" accept=".json,application/json" hidden onChange={e=>{void importReplay(e.target.files?.[0]);e.target.value=''}}/>
+      <button disabled={!canImportReplay(experimentOpen)} title={experimentOpen?'Close Robustness before importing a replay':undefined} onClick={()=>importInput.current?.click()}><Upload size={15}/>Import replay</button><input ref={importInput} type="file" accept=".json,application/json" hidden onChange={e=>{void importReplay(e.target.files?.[0]);e.target.value=''}}/>
       <button disabled={exporting||(mode==='backend'&&!environment)} onClick={()=>void report()}><ArrowDownToLine size={15}/>{exporting?'Exporting…':mode==='demo'?'Export preview report':'Export environment'}</button>
      </Fold>
     </div>

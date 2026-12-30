@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultAssetIds, destinationsAfterRemove, restoreAssetSelection } from './robustness';
+import { canImportReplay, defaultAssetIds, destinationsAfterRemove, restoreAssetSelection } from './robustness';
 
 test('removing a destination reassigns each task to a surviving surface of its kind', () => {
   const surfaces = [
@@ -65,4 +65,9 @@ test('restoring config falls back to defaults when every saved ID is gone', () =
   assert.deepEqual(restored.assetIds, ['bowl-a', 'spoon-a']);
   assert.deepEqual(restored.removed, ['retired']);
   assert.deepEqual(restored.missingTasks, []);
+});
+
+test('import replay stays blocked while Robustness owns the scene', () => {
+  assert.equal(canImportReplay(true), false);
+  assert.equal(canImportReplay(false), true);
 });

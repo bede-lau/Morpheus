@@ -14,6 +14,11 @@ export function defaultAssetIds(assets:{id:string;category:string}[]){
  return assets.filter(a=>DEFAULT_ASSET_CATEGORIES.has(a.category)).map(a=>a.id);
 }
 
+/** Normal Import replay must stay off while Robustness owns the workspace scene. */
+export function canImportReplay(experimentOpen:boolean){
+ return !experimentOpen;
+}
+
 /** Intersect saved assetIds with the current catalogue; fall back to defaults when empty. */
 export function restoreAssetSelection(savedIds:unknown,assets:{id:string;category:string}[],tasks:string[]){
  const catalogue=new Set(assets.map(a=>a.id));
@@ -36,14 +41,15 @@ async function post(path:string,body:unknown={}) {
 function download(value:unknown,name:string){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 export default function Robustness({onPreview,onTrial,onClose,onSurfaces,onStarted}:{onStarted:()=>void;onSurfaces:(surfaces:any[])=>void;onPreview:(data:any)=>Promise<void>;onTrial:(data:any)=>Promise<void>;onClose:()=>void}){
  const [config,setConfig]=useState<any>(null),[id,setId]=useState(()=>readStored('morpheus-experiment')||''),[report,setReport]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [collapsed,setCollapsed]=useState(false);
+ const [collapsed,setCollapsed]=useState(false),[pollToken,setPollToken]=useState(0);
  const session=useRef(0);
  useEffect(()=>()=>{session.current+=1},[]);
  useEffect(()=>{let live=true;void getJson('/api/experiments/defaults').then(data=>{if(!live)return;let saved:any=null;try{saved=JSON.parse(readStored('morpheus-experiment-config')||'null')}catch{}const current:any=data;const merged=saved?.environmentRevision===current.environmentRevision&&saved?.source?.revision===current.source.revision?{...saved,source:current.source,assets:current.assets}:current;const tasks=Array.isArray(merged.tasks)?merged.tasks:current.tasks;const restored=restoreAssetSelection(merged.assetIds,merged.assets||[],tasks);merged.assetIds=restored.assetIds;const notices:string[]=[];if(restored.removed.length)notices.push(`Removed unavailable assets: ${restored.removed.join(', ')}`);if(restored.missingTasks.length)notices.push(`No prepared asset remains for: ${restored.missingTasks.join(', ')}`);if(notices.length)setError(notices.join('. '));setConfig(merged)}).catch(e=>setError(String(e)));return()=>{live=false}},[]);
  useEffect(()=>{if(config){onSurfaces(config.surfaces);try{localStorage.setItem('morpheus-experiment-config',JSON.stringify(config))}catch{/* storage unavailable */}}},[config]);
+ const polling=!report||report.status==='running';
  useEffect(()=>{if(!id)return;let live=true,seq=0,inflight=false,queued=false;
   const refresh=()=>{if(inflight){queued=true;return}inflight=true;const request=++seq;void getJson('/api/experiments/'+id).then(data=>{if(live&&request===seq)setReport(data)}).catch(e=>{if(live&&request===seq)setError(String(e))}).finally(()=>{inflight=false;if(live&&queued){queued=false;refresh()}})};
-  refresh();const timer=setInterval(refresh,1500);return()=>{live=false;clearInterval(timer)}},[id]);
+  refresh();if(!polling)return()=>{live=false};const timer=setInterval(refresh,1500);return()=>{live=false;clearInterval(timer)}},[id,polling,pollToken]);
  async function act(fn:(token:number)=>Promise<void>){const token=session.current;setBusy(true);setError('');try{await fn(token)}catch(e){if(token===session.current)setError(String(e))}finally{if(token===session.current)setBusy(false)}}
  const running=report?.status==='running';
  const selectedAssets=config?.assetIds||defaultAssetIds(config?.assets||[]);
@@ -69,11 +75,11 @@ export default function Robustness({onPreview,onTrial,onClose,onSurfaces,onStart
  <label>Top height <input type="number" step="0.01" value={s.height} onChange={e=>{const surfaces=[...config.surfaces];surfaces[i]={...s,height:Number(e.target.value),reviewed:false};setConfig({...config,surfaces})}}/></label>
  <label><input type="checkbox" checked={s.reviewed} onChange={e=>{const surfaces=[...config.surfaces];surfaces[i]={...s,reviewed:e.target.checked};setConfig({...config,surfaces})}}/> I reviewed this region</label></div>)}
  <button onClick={()=>void act(async token=>{const data=await post('/preview',{...config,assetIds:selectedAssets});if(token!==session.current)return;if(data.scenario.status!=='valid')throw new Error('No valid layout found. Adjust reviewed regions or clutter.');await onPreview(data)})}>Preview seed layout</button>
- <button onClick={()=>void act(async token=>{const data=await post('',{...config,assetIds:selectedAssets});try{localStorage.setItem('morpheus-experiment',data.id)}catch{/* storage unavailable */}if(token!==session.current)return;onStarted();setReport(null);setId(data.id)})}>Run experiment</button>
+ <button onClick={()=>void act(async token=>{const data=await post('',{...config,assetIds:selectedAssets});try{localStorage.setItem('morpheus-experiment',data.id)}catch{/* storage unavailable */}if(token!==session.current)return;onStarted();setReport(null);setPollToken(v=>v+1);setId(data.id)})}>Run experiment</button>
  <button onClick={()=>download({...config,assetIds:selectedAssets},'morpheus-experiment-config.json')}>Export configuration for CLI</button>
  </fieldset>}
  {report&&<><h3>{report.status}</h3>{report.error&&<p role="alert">{report.error}</p>}<p>{report.results.length} / {report.total} trials recorded</p><p>Generation exhausted: {report.generationExhausted??'pending'}; rejected placements: {report.generationRejections??'pending'}</p>
- {report.status!=='completed'&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+(running?'/cancel':'/resume'))})}>{running?'Cancel':'Resume pending trials'}</button>}{running&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+'/resume')})}>Recover after server restart</button>}
+ {report.status!=='completed'&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+(running?'/cancel':'/resume'));setPollToken(v=>v+1)})}>{running?'Cancel':'Resume pending trials'}</button>}{running&&<button disabled={busy} onClick={()=>void act(async()=>{await post('/'+id+'/resume');setPollToken(v=>v+1)})}>Recover after server restart</button>}
  <button onClick={()=>void act(async()=>download(await getJson('/api/experiments/'+id+'/export'),'morpheus-experiment-results.json'))}>Export JSON</button>
  <button onClick={()=>void act(async()=>{const response=await fetch('/api/experiments/'+id+'/csv');if(!response.ok)throw new Error('CSV unavailable');const url=URL.createObjectURL(await response.blob());const a=document.createElement('a');a.href=url;a.download='morpheus-experiment.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}>Export CSV</button><table><thead><tr><th>Task / robot</th><th>Complete / evaluated</th><th>95% interval</th><th>Errors</th></tr></thead><tbody>{Object.entries(report.summary||{}).map(([key,value])=>{const r:any=value;return <tr key={key}><td>{key}</td><td>{r.completed}/{r.evaluated}</td><td>{r.wilson95?.map((v:number)=>(100*v).toFixed(1)+'%').join('–')||'—'}</td><td>{r.errors}</td></tr>})}</tbody></table>
  <p>Intervals apply to the configured layout distribution, not real-world success.</p>
