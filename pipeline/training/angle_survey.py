@@ -1056,9 +1056,12 @@ def _fragmented_sizes(rows):
 class GeometryPreview:
     """Provisional surface tracks for a registered stream, independent of SQLite."""
 
-    def __init__(self, *, geometry_only=False, recall=False):
+    def __init__(self, *, geometry_only=False, recall=False, check_contrast=False):
         self._geometry_only = geometry_only
         self._recall = recall
+        # A stored reference can require the stricter enrollment veto even
+        # when the caller has disabled moved-object recovery for this run.
+        self._check_contrast = recall or check_contrast
         self._survey = None
         self._reference = None
         self._last = None
@@ -1110,7 +1113,9 @@ class GeometryPreview:
         stamp = frame["stamp"]
         if self._survey is None:
             capture = _Capture(
-                frame, geometry_only=self._geometry_only, check_contrast=self._recall
+                frame,
+                geometry_only=self._geometry_only,
+                check_contrast=self._check_contrast,
             )
             rows = [
                 dict(

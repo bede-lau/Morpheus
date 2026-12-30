@@ -93,3 +93,80 @@ def test_all_vetoed_waits_for_a_new_reference_after_restart(tmp_path, monkeypatc
     assert [row["preview_id"] for row in report["regions"]] == [None, 2]
     (record,) = PersistentPreview(path, "desk", history=True).history()
     assert record["preview_id"] == 2 and record["last_seen"] == 5
+
+
+def _contrast_policy(monkeypatch):
+    # Real two-patch capture. Only the stricter enrollment veto changes.
+    monkeypatch.setattr(
+        angle_survey,
+        "_reference_gap",
+        lambda capture, index: capture.check_contrast and index == 0,
+    )
+
+
+def test_disabling_recall_preserves_strict_reference_across_writes(
+    tmp_path, monkeypatch
+):
+    _contrast_policy(monkeypatch)
+    path = tmp_path / "room.sqlite"
+    original = PersistentPreview(path, "desk", history=True, recall=True)
+    original(0, touching(4))
+    before = _rows(path)
+    digest = original.inventory()["reference_digest"]
+
+    resumed = PersistentPreview(path, "desk", history=True)
+    assert _rows(path) == before
+    assert resumed._preview._survey.translation.recall is False
+    assert resumed.inventory()["reference_digest"] == digest
+    assert not resumed.inventory()["live"]
+    assert resumed.history() == original.history()
+    assert [r["preview_id"] for r in resumed.history()] == [2]
+    with pytest.raises(ValueError, match="increasing"):
+        resumed(0, touching(4))
+
+    report = resumed(0, touching(5))
+    assert [r["preview_id"] for r in report["regions"]] == [None, 2]
+    for recall in (False, True):
+        reopened = PersistentPreview(path, "desk", history=True, recall=recall)
+        assert reopened._preview._survey.translation.recall is recall
+        assert reopened.inventory()["reference_digest"] == digest
+        assert reopened.history() == resumed.history()
+        assert reopened.history()[0]["last_seen"] == 5
+
+
+def test_enabling_recall_explains_incompatible_anchors_without_mutating(
+    tmp_path, monkeypatch
+):
+    _contrast_policy(monkeypatch)
+    path = tmp_path / "room.sqlite"
+    original = PersistentPreview(path, "desk", history=True)
+    original(0, touching(4))
+    before = _rows(path)
+    with pytest.raises(ValueError, match="recall=True.*recall=False.*room_id"):
+        PersistentPreview(path, "desk", history=True, recall=True)
+    assert _rows(path) == before
+    assert original.inventory()["live"]
+    alternate = PersistentPreview(path, "new-desk", history=True, recall=True)
+    alternate(0, touching(5))
+    assert [r["preview_id"] for r in alternate.history()] == [2]
+    assert PersistentPreview(path, "desk", history=True).history() == original.history()
+
+
+@pytest.mark.parametrize("recall", [False, True])
+def test_toggle_with_unchanged_reference_keeps_history(tmp_path, recall):
+    path = tmp_path / "room.sqlite"
+    original = PersistentPreview(path, "desk", history=True, recall=recall)
+    original(0, touching(4))
+    before = _rows(path)
+    resumed = PersistentPreview(path, "desk", history=True, recall=not recall)
+    assert resumed.history() == original.history()
+    assert resumed._preview._survey.translation.recall is not recall
+    assert _rows(path) == before
+
+
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_recall_requires_explicit_boolean(tmp_path, value):
+    path = tmp_path / "room.sqlite"
+    with pytest.raises(ValueError, match="boolean.*recall"):
+        PersistentPreview(path, "desk", recall=value)
+    assert not path.exists()
