@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .instance_memory import distance
+from .instance_memory import appearance, distance
 from .open_vocabulary import OpenVocabulary
 from .semantic_model import REVISION
 from .siglip_memory import SiglipMemory
@@ -104,6 +104,7 @@ class TemporalNames:
 
     def clear(self):
         self.previous = {}
+        self.bindings = {}
         self.pending = {}
         self.confirmable = {}
         self.stamp = None
@@ -136,6 +137,28 @@ class TemporalNames:
             for item in instances
             if item.identity in eligible and item.seen == stamp and item.views
         }
+        # Ranking may keep a feature across a gap that interrupts temporal
+        # evidence. Never re-anchor that feature to the returning appearance.
+        # A feature first seen on a disputed view needs a fresh encoding.
+        bindings, self.bindings = self.bindings, {}
+        displayed = {track["id"] for track in tracks}
+        anchors = getattr(ranking, "anchors", None)
+        for key, feature in ranking.visible.items():
+            if anchors is not None:
+                # The encoder may have seen this track before confirmation.
+                self.bindings[key] = feature, anchors.get(key)
+                continue
+            binding = bindings.get(key)
+            if binding is None or binding[0] is not feature:
+                if key not in displayed or feature is None:
+                    continue
+                anchor = looks.get(key)
+                if anchor is None and key in eligible and rgb is not None:
+                    # Recovered tracks can be encoded one frame before the
+                    # instance memory observes them. Anchor to this exposure.
+                    anchor = appearance(rgb, visible[key]["box"])
+                binding = (feature, anchor)
+            self.bindings[key] = binding
         prior = self.previous
         pending = self.pending
         if self.stamp is None or not 0 < stamp - self.stamp <= 0.15:
@@ -146,12 +169,17 @@ class TemporalNames:
         self.pending = {}
         self.confirmable.clear()
         for key, track in visible.items():
-            feature = ranking.visible.get(key)
-            if key not in looks or feature is None:
+            binding = self.bindings.get(key)
+            if key not in looks or binding is None or binding[1] is None:
                 continue
+            feature, anchor = binding
             look = looks[key]
             state = pending.get(key)
-            if state is None or state.feature is not feature:
+            if (
+                state is None
+                or state.feature is not feature
+                or state.anchor is not anchor
+            ):
                 # A cached miss is final too. Foreground lookup is only needed
                 # for synchronous crops, including a recovered group.
                 if self.memory is None:
@@ -160,7 +188,7 @@ class TemporalNames:
                     match = ranking.memory_matches[key]
                 else:
                     match = self.memory.match(feature)
-                state = _Evidence(feature, prior.get(key, look), match)
+                state = _Evidence(feature, anchor, match)
             self.pending[key] = state
             if key not in prior:
                 continue

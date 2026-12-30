@@ -385,6 +385,88 @@ def test_weak_track_cannot_discover_capture_confirm_or_match(tmp_path, flag):
         temporal.confirm(1, 1.3, "Unknown")
 
 
+@pytest.mark.parametrize(
+    "barrier",
+    ["partial", "identity_disputed", "vocabulary_conflict", "duplicate", "gap"],
+)
+@pytest.mark.parametrize("changed", [True, False])
+def test_cached_features_keep_their_original_appearance(tmp_path, barrier, changed):
+    path = tmp_path / "memory.db"
+    assert VisualMemory(path, source="a").confirm("canvas shoe", vector())
+    assert VisualMemory(path, source="b").confirm(
+        "canvas shoe", vector() + 0.01 * vector(3)
+    )
+    assert VisualMemory(path, source="c").confirm("mug", vector(1))
+    observed = []
+    temporal = TemporalNames(
+        VisualMemory(path, source="camera"), SimpleNamespace(observe=observed.append)
+    )
+    bank, cached = Bank(), vector()
+    temporal_step(temporal, bank, tracks(), 0.0, feature=cached)
+    if barrier != "gap":
+        rows = (
+            tracks() + tracks() if barrier == "duplicate" else tracks(**{barrier: True})
+        )
+        temporal_step(temporal, bank, rows, 0.1, feature=cached)
+    rgb = frame(phase=int(changed))
+    for stamp in (0.2, 0.3):
+        (row,) = temporal_step(temporal, bank, tracks(), stamp, rgb=rgb, feature=cached)
+    if not changed:
+        assert row["name"] == "canvas shoe" and row["validated"]
+        assert len(observed) == 1
+        return
+    assert row["recognition"] == "unknown" and not observed
+    with pytest.raises(ValueError):
+        temporal.confirm(1, 0.3, "replacement")
+    fresh = vector(2)
+    for stamp in (0.4, 0.5):
+        temporal_step(temporal, bank, tracks(), stamp, rgb=rgb, feature=fresh)
+    assert len(observed) == 1 and observed[0] is fresh
+    assert temporal.confirm(1, 0.5, "replacement")
+
+
+@pytest.mark.parametrize("weak", [False, True])
+def test_new_feature_cannot_borrow_an_earlier_appearance(weak):
+    observed = []
+    temporal = TemporalNames(None, SimpleNamespace(observe=observed.append))
+    bank, feature = Bank(), vector()
+    temporal_step(temporal, bank, tracks(), 0.0)
+    # The middle view introduces a different feature. Returning to the old
+    # appearance must not turn it into evidence for the original object.
+    temporal_step(
+        temporal,
+        bank,
+        tracks(identity_disputed=weak),
+        0.1,
+        rgb=frame(phase=1),
+        feature=feature,
+    )
+    for stamp in (0.2, 0.3):
+        temporal_step(temporal, bank, tracks(), stamp, feature=feature)
+    assert not observed
+
+
+@given(st.booleans(), st.integers(1, 8))
+def test_recovered_feature_is_bound_before_instance_memory_catches_up(changed, delay):
+    observed = []
+    temporal = TemporalNames(None, SimpleNamespace(observe=observed.append))
+    bank, feature = Bank(), vector()
+    ranking = SimpleNamespace(visible={1: feature}, memory_matches={}, vocabulary=bank)
+    temporal.update(ranking, [], tracks(), 0.0, frame())
+    for tick in range(1, delay):
+        temporal.update(ranking, [], [], tick / 10, frame())
+    for tick in range(delay, delay + 2):
+        temporal_step(
+            temporal,
+            bank,
+            tracks(),
+            tick / 10,
+            rgb=frame(phase=int(changed)),
+            feature=feature,
+        )
+    assert len(observed) == (0 if changed else 1)
+
+
 @pytest.mark.parametrize("bad", [np.nan, np.inf, 0.0, 1e-10])
 def test_invalid_vectors_cannot_be_enrolled(tmp_path, bad):
     memory = VisualMemory(tmp_path / "memory.db", source="camera")

@@ -806,6 +806,11 @@ class PersistentPerception:
                         defer=self._pending_group is not None and not self.arrived,
                         group=had_group and len(self.arrived) >= 2,
                         pool=self._pool,
+                        observations={
+                            item.identity: item
+                            for item in self.memory.instances
+                            if item.seen == timestamp and item.views
+                        },
                     )
                     if self.temporal_names is not None:
                         self.temporal_names.update(

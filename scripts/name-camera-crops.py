@@ -47,6 +47,23 @@ TEMPORAL_CONTEXT_PROMPT = (
 )
 
 
+TENTATIVE = re.compile(
+    r"\b(?:maybe|perhaps|possibly|probably|likely|uncertain|unclear|unsure|"
+    r"unidentified|unidentifiable|looks like|seems like|appears to be|"
+    r"could be|might be|may be)\b"
+)
+
+
+def normalize_offline(response):
+    """Abstain on tentative answers before independent votes can agree."""
+    # Shared normalization removes punctuation, including a question mark.
+    text = response if isinstance(response, str) else response.text
+    if isinstance(text, str) and "?" in text:
+        return "unknown"
+    name = normalize(response)
+    return "unknown" if TENTATIVE.search(name) else name
+
+
 def agree_temporal_names(votes):
     return votes[0] if votes and len(set(votes)) == 1 else "unknown"
 
@@ -207,7 +224,7 @@ def run(
         report["error"] = f"{type(exc).__name__}: {exc}"
 
     def caption(view):
-        return normalize(
+        return normalize_offline(
             generate(
                 model,
                 processor,
