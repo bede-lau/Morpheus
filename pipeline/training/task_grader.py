@@ -16,8 +16,9 @@ def _world(direction):
 
 
 class TaskGrader:
-    def __init__(self, bench, items):
+    def __init__(self, bench, items, *, landmarks=None):
         self.bench,self.items = bench,items
+        self.landmarks = landmarks or {}
         self.watch = FixtureWatch()
         self.record = None
         self.meddled = []           # (sample, prop, shift) of everything a test moved during this motion
@@ -63,11 +64,11 @@ class TaskGrader:
         a,b = ({int(g) for g in parts[self.bench.props[i]]} if isinstance(i,(int,np.integer)) and i>=0 else self.bench.supports for i in (a,b))
         return any((x in a and y in b) or (x in b and y in a) for x,y in data.contact.geom)
 
-    def _gap(self, data, a, b):
-        """Horizontal distance between two props, from their collision shapes seen from above."""
+    def _gap(self, data, a, geoms):
+        """Horizontal distance between collision shapes seen from above."""
         best = 9.
         for x in self.bench.parts[self.bench.props[a]]:
-            for y in self.bench.parts[self.bench.props[b]]:
+            for y in geoms:
                 ends = np.zeros(6)
                 if mj.mj_geomDistance(self.bench.model,data,int(x),int(y),1.,ends)<9.:
                     best = min(best,float(np.linalg.norm(ends[:2]-ends[3:5])))
@@ -82,6 +83,19 @@ class TaskGrader:
         if step.to.relation=="direction":
             first = self.firsts.get(step.id)
             return first is not None and float((at-first)[:2]@_world(DIRECTIONS[step.to.side]))>=MOVED
+        if step.to.reference in self.landmarks:
+            rows = self.landmarks[step.to.reference]
+            if len(rows)!=1:
+                return False
+            geom = self.bench.model.geom(rows[0][0]).id
+            own = self.bench.parts[self.bench.props[i]]
+            touches = any((a in own and b==geom) or (b in own and a==geom) for a,b in data.contact.geom)
+            if step.to.relation=="on":
+                return bool(touches and not self._contacts(data,i,-1) and at[2]>data.geom_xpos[geom,2])
+            across = (at-data.geom_xpos[geom])[:2]
+            side = step.to.side
+            facing = side is None or float(across@_world(SIDES[side]))>=.6*np.linalg.norm(across)
+            return bool(self._gap(data,i,(geom,))<=BESIDE+.01 and not touches and self._contacts(data,i,-1) and facing)
         j = self.index(step.to.reference)
         if j is None:
             return False
@@ -91,7 +105,7 @@ class TaskGrader:
         across = (at-other)[:2]
         side = step.to.side
         facing = side is None or float(across@_world(SIDES[side]))>=.6*np.linalg.norm(across)
-        return bool(self._gap(data,i,j)<=BESIDE+.01 and not self._contacts(data,i,j) and self._contacts(data,i,-1) and facing)
+        return bool(self._gap(data,i,self.bench.parts[self.bench.props[j]])<=BESIDE+.01 and not self._contacts(data,i,j) and self._contacts(data,i,-1) and facing)
 
     def grade(self, step, data):
         """(ok, code, evidence) for the motion since ``begin``."""

@@ -156,6 +156,30 @@ class Place:
         return None if item is None else room_pictures.Album(item)
 
     @property
+    def primitive_sequence(self):
+        return bool(self.record.get("environment", {}).get("reviewed") and self.items
+                    and all(o["asset"] is None for o in self.items))
+
+    @cached_property
+    def landmarks(self):
+        if not self.record.get("environment", {}).get("reviewed"):
+            return {}
+        statics = {s["id"]: s for s in self.record["statics"]}
+        fixed = {o["id"]: o for o in self.record["objects"] if not o["movable"] and o["reviewed"]}
+        rows = [(f"env_{ident}", at, quat, size, statics[ident]) for ident, at, quat, size, _, _ in self.area.statics]
+        rows += [(f"env_object_{o.ident}", (*o.xy, o.half_height), o.quaternion, o.dimensions, fixed[o.ident])
+                 for o in self.area.fixed if o.ident in fixed and o.shape == "box" and not o.asset]
+        names = {}
+        for geom, at, quat, size, data in rows:
+            if _yaw(quat) is None:
+                continue
+            labels = {re.sub(r"[-_\s]+", " ", value.strip().lower())
+                      for key in ("label", "name", "id", "role") if isinstance(value := data.get(key), str)}
+            for label in labels - {"", "floor", "wall", "surface", "obstacle", "fixture"}:
+                names.setdefault(label, []).append((geom, np.add(at, self.shift), quat, size))
+        return names
+
+    @property
     def geoms(self):
         return self.area.geoms
 
@@ -301,7 +325,7 @@ def _actions(place):
     return rows
 
 
-def require(place, text):
+def require(place, text, *, sequence=False):
     """Refuse a request that this room cannot serve, with a reason a person can act on. The camera decides everything else."""
     from . import task_plan
     try:
@@ -320,7 +344,7 @@ def require(place, text):
         if target is None:
             continue
         lift = next(r for r in rows if r["action"] == "lift" and r["target"] == target)
-        if not lift["ready"]:
+        if not lift["ready"] and not (sequence and place.primitive_sequence and lift["code"] == "no_picture"):
             raise ValueError(lift["reason"])
         if to is None or len(steps) > 1:            # later steps start from places that are not known yet
             continue

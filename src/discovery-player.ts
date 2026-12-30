@@ -228,7 +228,7 @@ export function replayFrames(run:Run|null,attempt:number){
 }
 
 export function canReplay(run:Run|null,attempt:number){
-  return !!run&&run.status!=='refine'&&replayFrames(run,attempt).length>1
+  return !!run&&(run.status!=='refine'||run.kind==='steps'&&run.progress.stage==='revalidate')&&replayFrames(run,attempt).length>1
     &&(run.status==='passed'||run.kind==='steps'||run.kind==='semantic-lift'&&!!run.props?.length
       ||run.kind==='manipulation'&&run.failure_code==='blind'&&run.evidence?.partial===true);
 }

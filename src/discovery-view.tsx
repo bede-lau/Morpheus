@@ -92,10 +92,15 @@ export default function Discovery(){
     if(!id)return;
     const abort=new AbortController();
     let timer:number|undefined, lost=false;
+    let nominal:Run['frames']|undefined;
     async function poll(){
       try{
-        const result=await request<Run>('/'+id,{cache:'no-store',signal:abort.signal});
+        const result=await request<Run>('/'+id+(nominal?'?have_replay=1':''),{cache:'no-store',signal:abort.signal});
         if(abort.signal.aborted||activeRun.current!==id)return;
+        if(result.kind==='steps'&&result.status==='refine'&&result.progress.stage==='revalidate'){
+          if(result.frames.length>1)nominal=result.frames;
+          else if(nominal)result.frames=nominal;
+        }
         if(lost){lost=false;setReconnecting(false);setRetry(n=>n+1);}
         if(result.room!==room){
           setLayout(undefined);setExamples([]);setExperimental([]);setRoom(result.room);
@@ -104,7 +109,7 @@ export default function Discovery(){
         setRun(result);setTask(result.task);setLanguageLayout(result.layout??'tabletop');
         setController(result.controller??'search');setStation(result.station??'kitchen');
         if(result.props){setCustom(true);setProps(result.props);setSeed(String(result.seed??0));}
-        if(result.status==='refine')timer=window.setTimeout(poll,400);
+        if(result.status==='refine')timer=window.setTimeout(poll,nominal?1200:400);
         else setRecent(saveRecent(result));
       }catch(e){
         if(abort.signal.aborted||activeRun.current!==id)return;
@@ -240,9 +245,9 @@ export default function Discovery(){
   }
 
   const refused=refusedActions(actions);
-  const allExamples=ownRoom?[...triedActions(actions).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
+  const allExamples=ownRoom?[...stepExamples,...triedActions(actions).map(a=>a.text),...examples]:[...examples.filter(isManipulationTask),...experimental,...policyExamples,...stepExamples,...examples.filter(text=>!isManipulationTask(text))];
   // Lead with everyday requests; the full list stays one click away.
-  const lead=ownRoom?suggestActions(actions,examples):[...experimental.filter(t=>/^pick up/i.test(t)).slice(0,1),...policyExamples.slice(0,1),...stepExamples.slice(0,1),...examples.slice(0,stepExamples.length?1:2)].filter(t=>allExamples.includes(t));
+  const lead=ownRoom?[...stepExamples,...suggestActions(actions,examples)]:[...experimental.filter(t=>/^pick up/i.test(t)).slice(0,1),...policyExamples.slice(0,1),...stepExamples.slice(0,1),...examples.slice(0,stepExamples.length?1:2)].filter(t=>allExamples.includes(t));
   const example=(text:string)=><li key={text}><button type="button" aria-pressed={text===task} disabled={sceneControlsLocked} onClick={()=>{if(starter){setStarter(false);setCustom(false);setPreview(null);}editTask(text);}}>{text}{(experimental.includes(text)||stepExamples.includes(text))&&' (experimental)'}</button></li>;
   const unverifiedBackdrop=needsScan&&!backdrop?.registered_kitchen;
   const archived=run?.kind==='semantic-lift'&&unverifiedBackdrop;
@@ -375,7 +380,7 @@ export default function Discovery(){
           </form>
           <div>
             {!live&&allExamples.length>0&&<Fold title="All example tasks" value={String(allExamples.length)}><ul className="chips">{allExamples.map(example)}</ul></Fold>}
-            {ownRoom&&!live&&refused.length>0&&<Fold title="What the robot cannot do here" value={String(refused.length)}><ul className="room-problems">{refused.map(r=><li key={r.reason}>{r.reason}</li>)}</ul></Fold>}
+            {ownRoom&&!live&&refused.length>0&&<Fold title="Unavailable single actions" value={String(refused.length)}><ul className="room-problems">{refused.map(r=><li key={r.reason}>{r.reason}</li>)}</ul></Fold>}
             {!allExamples.length&&!offline&&layout&&<p className="hint">No verified examples for this room yet.</p>}
             {recent.length>0&&<Fold title="Your recent runs" value={String(recent.length)}><ul className="discover-recent">{recent.map(r=><li key={r.id}><a href={discoveryUrl(r.room,r.id)}>{r.task}</a>
               <span className="badge" data-tone={r.status==='passed'?undefined:'bad'}>{r.passed}/{r.total} unseen starts</span></li>)}</ul></Fold>}
@@ -395,7 +400,7 @@ export default function Discovery(){
         <div className="panel-foot">
           {live?<div className="row">
               <button type="button" className="grow" disabled={!run||changingPause||run.progress.stage==='finalizing'} onClick={()=>void togglePause()}>
-                {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?'':' search')}</button>
+                {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?run?.progress.stage==='revalidate'?' checks':'':' search')}</button>
               <button type="button" disabled={!run||canceling} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':'Stop run'}</button>
             </div>
             :<>{blocker&&<p className="hint" id="discover-blocker">{blocker}</p>}
@@ -450,7 +455,7 @@ export default function Discovery(){
           </>}
         </div>
         {trace&&<CameraFeed trace={trace} time={time} onScrub={value=>playback({type:'scrub',time:value})}/>}
-        {frames.length>0&&!(live&&run?.kind==='steps')&&<div className="player discover-replay">
+        {frames.length>0&&(!live||run?.kind!=='steps'||canReplay(run,attempt))&&<div className="player discover-replay">
           {canReplay(run,attempt)&&<>
             <button type="button" className={playing||started&&time<end?'':'primary'} onClick={()=>playback({type:'replay'})} disabled={playing}><RotateCcw size={16} aria-hidden="true"/>Replay</button>
             {(playing||started&&time<end)&&<button type="button" onClick={()=>playback(playing?{type:'pause'}:{type:'resume',end})}>

@@ -7,39 +7,26 @@ from .scan_room import ScanRoom, SizedObject
 
 NAME = "sequence-demo"
 PROMPT = "Pick up the blue mug, place it beside the sink, then bring the sponge to the table."
-SWATCHES = {
-    "blue mug": (26, 84, 222),
-    "mug": (26, 84, 222),
-    "sink": (122, 135, 150),
-    "sponge": (227, 181, 48),
-    "table": (117, 74, 38),
-}
 
 
-def select(name, candidates):
-    """Read the demo's calibrated colour swatches on live, separate depth surfaces."""
-    swatch = SWATCHES.get(name)
-    if swatch is None:
-        return None, "absent"
+def landmark(name, candidates):
+    """In the demo, look for a broad neutral sink or a warm brown tabletop."""
     matches = []
     for candidate in candidates:
-        pixels = candidate.surface_rgb
-        if (
-            pixels is not None
-            and np.mean(np.linalg.norm(pixels.astype(float) - swatch, axis=1) <= 12)
-            >= 0.90
-        ):
+        if candidate.surface_rgb is None or candidate.grasp_cloud is None:
+            continue
+        points, support = candidate.grasp_cloud
+        short = min(np.ptp(points[:, :2], axis=0))
+        if short < 0.10 or np.median(points[:, 2]) - support > short:
+            continue
+        r, g, b = np.median(candidate.surface_rgb, axis=0)
+        neutral = min(r, g, b) >= 0.72 * max(r, g, b)
+        brown = 1.45 * g < r and g > 1.2 * b
+        if (name == "sink" and neutral) or (name == "table" and brown):
             matches.append(candidate.grasp_cloud)
     if len(matches) == 1:
         return matches[0], "seen"
     return None, "ambiguous" if matches else "absent"
-
-
-def embed(crop):
-    pixels = crop.reshape(-1, 3).astype(float)
-    palette = np.array(list(dict.fromkeys(SWATCHES.values())))
-    weights = np.mean(np.linalg.norm(pixels[:, None] - palette, axis=2) <= 12, axis=0)
-    return (weights / max(np.linalg.norm(weights), 1e-9)).tolist()
 
 
 def _object(label, xy, shape, dimensions, mass, rgba):

@@ -313,7 +313,7 @@ class DiscoveryJobs:
             task_plan.parse(text)
         if steps or task_service.composed(text):
             place = room_manipulation.workplace(record,area=scene)
-            room_manipulation.require(place,text)
+            room_manipulation.require(place,text,sequence=True)
             return (place,None),"steps"
         found = room_manipulation.named_door(record,text)
         if found is not None:
@@ -681,7 +681,15 @@ def public_room(room, rooms=None, digest=None):
         report = rooms.check(record)
         area = report["workArea"]
         scene = rooms.cell(record) if area else None
+        steps = []
+        if scene and report["ready"]:
+            place = room_manipulation.workplace(record,area=scene)
+            if place.primitive_sequence and {"sink","table"} <= place.landmarks.keys():
+                labels = {o["category"] for o in place.items}
+                if "sponge" in labels and labels.intersection({"mug","blue mug"}):
+                    steps.append(task_demo_room.PROMPT)
         return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene),solids=scan_room.solids(scene)) if area else None,"check":report,
+                "step_examples":steps,
                 "current":rooms.current_digest(room)==record["digest"],
                 "room":{k:record[k] for k in ("id","name","revision","digest")}}
     scene = get_room(room)
@@ -820,6 +828,9 @@ def register_discovery(service, prefix, discovery, creation, busy):
         result = discovery.read(req.match_info["id"])
         if result is None:
             raise web.HTTPNotFound()
+        if (req.query.get("have_replay") == "1" and result["status"] == "refine"
+                and result.get("kind") == "steps" and result["progress"]["stage"] == "revalidate"):
+            result["frames"] = []
         return web.json_response(result,headers={"Cache-Control":"no-store"})
 
     async def prop(req):

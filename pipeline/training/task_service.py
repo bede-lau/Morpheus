@@ -57,7 +57,7 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
     seed,layout,station = run["seed"],run["layout"],run["station"]
     revision = {k:run[k] for k in ("prop_revision",) if k in run}
     items = (semantic_scene.scene(seed,categories=run.get("props"),layout=layout,**revision) if place is None
-             else place.variation(seed if run["room"] == task_demo_room.NAME and seed else None)["semantic_objects"])
+             else place.variation(seed if (run["room"] == task_demo_room.NAME or getattr(place,"primitive_sequence",False)) and seed else None)["semantic_objects"])
     revisions = semantic_scene.revisions(items)
     names = tuple(o["asset"] if "local_mesh" in o else o["category"] for o in items)
     if revisions:
@@ -97,7 +97,12 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
     if station=="kitchen" and not backdrop["registered_kitchen"]:
         result.update(failure_code="camera_backdrop_"+backdrop["status"],error=backdrop["reason"])
         return
-    publish(progress=dict(run["progress"],stage="revalidate"))
+    # The nominal motion is complete. Let the user watch it while new starts run.
+    replay = room.frames
+    if place is not None:
+        from .room_manipulation import replay as in_room
+        replay = in_room(replay, place, place.area)
+    publish(progress=dict(run["progress"],stage="revalidate"),frames=replay)
     cases,held = [],[]
     memory = saved["memory"] if saved is not None else room.learned
     for pose in [p for p in range(FIRST_START,FIRST_START+STARTS+1) if p!=seed][:STARTS]:

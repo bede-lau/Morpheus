@@ -128,6 +128,19 @@ def run(tmp_path, task=TASK, **more):
     return talk(tmp_path,story)
 
 
+def test_replay_can_be_cached_while_checking_other_starts(tmp_path):
+    async def story(client, jobs):
+        ident = "a"*24
+        jobs.current = dict(id=ident, kind="steps", status="refine", progress=dict(stage="revalidate"),
+                            frames=[dict(time=0.),dict(time=1.)])
+        path = PATH+"/"+ident
+        assert len((await (await client.get(path)).json())["frames"]) == 2
+        assert (await (await client.get(path+"?have_replay=1")).json())["frames"] == []
+        jobs.current["status"] = "passed"
+        assert len((await (await client.get(path+"?have_replay=1")).json())["frames"]) == 2
+    talk(tmp_path, story)
+
+
 def test_the_plan_is_shown_without_looking_or_moving(tmp_path):
     async def story(client, jobs):
         return [await (await client.post(PATH+"/steps",json=dict(task=t))).json() for t in (TASK,"put it on the book","dance")]
