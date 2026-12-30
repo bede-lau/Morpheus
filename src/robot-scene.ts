@@ -44,7 +44,19 @@ export class RobotScene {
   setCarriedObjects(layer:SavedObjectLayer|null){this.carriedLayer?.resetPoses();this.carriedLayer=layer;if(this.hasReplay&&this.pose)this.update(this.lastTime)}
   private lastTime=0;
   private updateCarried(time:number,frame:{position:number[];yaw:number;armExtension:number}){
-    const layer=this.carriedLayer,carried=this.replay.robot==='stretch'?this.replay.carried??[]:[];
+    const layer=this.carriedLayer;
+    // G1 experiment carries are an illustrative body-relative proxy, not a grasp simulation.
+    if(layer&&this.replay.robot==='g1'&&this.replay.task?.startsWith('Experiment transfer ')){
+      layer.resetPoses();
+      for(const entry of this.replay.carried??[]){
+        const rest=layer.restPosition(entry.objectId);if(!rest)continue;
+        let position:[number,number,number]=[frame.position[0]-.35*Math.sin(frame.yaw),frame.position[1]+.35*Math.cos(frame.yaw),frame.position[2]+.9];
+        for(const [moment,target] of [[entry.pickTime,entry.pickAt??rest.toArray()],[entry.placeTime,entry.placeAt]] as [number,number[]][]){const u=Math.max(0,Math.min(1,1-Math.abs(time-moment)/.8));const weight=u*u*(3-2*u);position=position.map((v,i)=>v+(target[i]-v)*weight) as [number,number,number]}
+        layer.setPose(entry.objectId,carriedPose(entry,time,position.map((v,i)=>v-entry.carryOffset[i]) as _V,rest.toArray() as _V).position);
+      }
+      return;
+    }
+    const carried=this.replay.robot==='stretch'?this.replay.carried??[]:[];
     if(this.replay.robot==='stretch')this.arm.position.z=STRETCH_ARM.height;this.lift=STRETCH_ARM.height;
     if(!layer)return;
     if(!carried.length){layer.resetPoses();return}

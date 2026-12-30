@@ -52,6 +52,38 @@ class HostedVisitorIsolationTests(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, json.load(exc)
 
+    def test_experiment_artifacts_are_visitor_isolated(self):
+        from pipeline.experiments import write
+        ident = '1' * 32
+        a = '2' * 64
+        b = '3' * 64
+        root = self.root / 'output' / 'visitors' / hashlib.sha256(a.encode()).hexdigest() / 'experiments' / ident
+        write(root / 'state.json', {'id': ident, 'status': 'completed', 'total': 0})
+        self.assertEqual(self.request('/api/experiments/' + ident)[0], 401)
+        self.assertEqual(self.request('/api/experiments/' + ident, a)[0], 200)
+        self.assertEqual(self.request('/api/experiments/' + ident, b)[0], 404)
+        self.assertEqual(self.request('/api/experiments/' + ident + '/cancel', b, {})[0], 404)
+
+    def test_experiments_refuse_start_on_serverless(self):
+        from pipeline import experiments
+        token = '4' * 64
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            status, body = self.request('/api/experiments', token, {})
+        self.assertEqual(status, 503)
+        self.assertIn("serverless", body["error"].lower())
+        self.assertIn("persistent", body["error"].lower())
+
+    def test_experiments_allow_read_on_serverless(self):
+        from pipeline.experiments import write
+        ident = '5' * 32
+        token = '6' * 64
+        root = self.root / 'output' / 'visitors' / hashlib.sha256(token.encode()).hexdigest() / 'experiments' / ident
+        write(root / 'state.json', {'id': ident, 'status': 'completed', 'total': 0})
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            status, body = self.request('/api/experiments/' + ident, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body['status'], 'completed')
+
     def test_cold_start_binds_railway_port_without_contacting_asset_host(self):
         with (patch.dict(os.environ, {"PORT": "9151"}),
               patch.object(hosted, "seed_output"),

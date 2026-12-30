@@ -1,6 +1,9 @@
+import * as THREE from 'three';
+import Robustness, { canImportReplay } from './robustness';
 import {ReuiSelect} from './reui-dropdown';
 import { Shell } from './ui/shell';
 import { Dialog, Fold, Toast } from './ui/kit';
+import { SERVERLESS, ROBUSTNESS_UNAVAILABLE_MESSAGE } from './hosted';
 import go2Image from './catalog/unitree-go2-go2.webp';
 import g1Image from './catalog/unitree-g1-g1.webp';
 import stretchImage from './catalog/hello-robot-stretch-3-stretch.webp';
@@ -59,6 +62,13 @@ export default function App(){
  const [taskText,setTaskText]=useState(PRESET_TASKS[0]),[taskList,setTaskList]=useState<TaskSummary[]>([]),[taskListStatus,setTaskListStatus]=useState(''),[activeTask,setActiveTask]=useState<{slug:string;task:string}|null>(null),[planning,setPlanning]=useState<'one'|'all'|null>(null),[taskNonce,setTaskNonce]=useState(0);
  const envelopeCache=useRef(new Map<string,Replay>());
  const [compareResults,setCompareResults]=useState<Partial<Record<RobotId,Replay|'missing'|'loading'>>>({});
+ const [experimentOpen,setExperimentOpen]=useState(false),[experimentOverlay,setExperimentOverlay]=useState(false);
+ const experimentRoom=useRef(environmentKey);experimentRoom.current=environmentKey;
+ const experimentRegions=useRef<THREE.Group|null>(null);
+ function clearRegions(){const group=experimentRegions.current;if(group){group.removeFromParent();group.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();(o.material as THREE.Material).dispose()}})}experimentRegions.current=null}
+ const experimentOperation=useRef(0);
+ const experimentActive=useRef(false);experimentActive.current=experimentOpen;
+ const experimentLayer=useRef<SavedObjectLayer|null>(null);
  const savedObjects=useRef<SavedObjectLayer|null>(null);
  const duration=replay?.duration??0;
  const clock=useRef({time:0,playing:false,speed:1,duration:0});clock.current={time,playing,speed,duration};
@@ -95,10 +105,15 @@ export default function App(){
        simulation.current?.update(c.time);animation=requestAnimationFrame(tick);
      };animation=requestAnimationFrame(tick);
    }catch(e){setError(`3D rendering is unavailable. ${String(e)}`)}
-   return()=>{cancelled=true;cancelAnimationFrame(animation);pov.current?.dispose();pov.current=null;simulation.current?.dispose();simulation.current=null;view?.dispose();viewer.current=null;};
+   return()=>{experimentOperation.current++;clearRegions();experimentLayer.current?.dispose();experimentLayer.current=null;cancelled=true;cancelAnimationFrame(animation);pov.current?.dispose();pov.current=null;simulation.current?.dispose();simulation.current=null;view?.dispose();viewer.current=null;};
  },[mode,environmentKey,retry]);
  useEffect(()=>{
-   const controller=new AbortController();setReplay(null);simulation.current?.clearReplay();setPlaying(false);setTime(0);setReplayOrigin(null);setReplayPending(false);
+   const controller=new AbortController();
+   // Clear a stale pending flag from an aborted normal rollout before the experiment guard returns.
+   setReplayPending(false);
+   // Keep an active experiment trial/replay intact when robot sync changes mid-session.
+   if(experimentOpen)return()=>controller.abort();
+   setReplay(null);simulation.current?.clearReplay();setPlaying(false);setTime(0);setReplayOrigin(null);
    if(!ready){setReplayStatus('Waiting for environment');return()=>controller.abort()}
    if(mode==='demo'){setReplay(createPlacedDemoReplay(robot,viewer.current?.mesh));setReplayOrigin('demo');setReplayStatus('Illustrative motion');return()=>controller.abort()}
    if(!environment)return()=>controller.abort();
@@ -114,7 +129,7 @@ export default function App(){
    setReplayPending(true);setReplayStatus('Loading robot rollout…');
    void getJson(availability.url,controller.signal).then(data=>{const next=parseBackendReplay(data,environment,robot);if(controller.signal.aborted)return;setReplay(next);setReplayOrigin('api');setReplayStatus('Backend trajectory · preview robot geometry');}).catch(e=>{if(!controller.signal.aborted)setReplayStatus(`Replay could not load: ${e instanceof Error?e.message:String(e)}`)}).finally(()=>{if(!controller.signal.aborted)setReplayPending(false)});
    return()=>controller.abort();
- },[mode,environmentKey,robot,ready,availability?.status,availability?.url,replayRetry,activeTask?.slug,taskNonce]);
+ },[mode,environmentKey,robot,ready,availability?.status,availability?.url,replayRetry,activeTask?.slug,taskNonce,experimentOpen]);
  useEffect(()=>{envelopeCache.current.clear()},[environmentKey]);
  useEffect(()=>{
    if(mode!=='backend'||!ready||!environment)return;const controller=new AbortController();
@@ -137,14 +152,23 @@ export default function App(){
  useEffect(()=>{pov.current?.setLayout(insetLayout)},[insetLayout.right,insetLayout.bottom,insetLayout.widthFraction,ready]);
  useEffect(()=>{try{localStorage.setItem(POV_LAYOUT_KEY,JSON.stringify({widthFraction:povLayout.widthFraction,right:povLayout.right,bottom:povLayout.bottom}))}catch{/* storage unavailable */}},[povLayout]);
  useEffect(()=>{
-   if(mode!=='backend'||!ready||!environment||!viewer.current)return;
-   const controller=new AbortController(),objects=new SavedObjectLayer(viewer.current);savedObjects.current=objects;objects.root.visible=layer!=='collisions';
+   if(mode!=='backend'||!environment||!viewer.current)return;
+   // Early Robustness open needs a scan-mask layer before the room finishes loading.
+   if(experimentActive.current){
+     if(!savedObjects.current){savedObjects.current=new SavedObjectLayer(viewer.current);savedObjects.current.root.visible=layer!=='collisions'&&!experimentOverlay}
+     return;
+   }
+   if(!ready)return;
+   const controller=new AbortController(),previous=savedObjects.current,objects=new SavedObjectLayer(viewer.current);
+   savedObjects.current=objects;objects.root.visible=layer!=='collisions'&&!experimentOverlay;
+   if(previous&&previous!==objects)previous.dispose();
    let revision=-1,busy=false;
-   const refresh=async()=>{if(busy)return;busy=true;try{const data=parseSavedObjects(await getJson('/api/objects/scene'+envQuery(environment.id),controller.signal),environment);if(controller.signal.aborted)return;if(data.revision!==revision){await objects.load(data);if(controller.signal.aborted)return;revision=data.revision;simulation.current?.setCarriedObjects(objects)}setObjectCount(data.replacements.length);setObjectStatus(data.replacements.length?`${data.replacements.length} SimReady objects · visual replacements · interactions unvalidated`:'No saved SimReady replacements');}catch(e){if(!controller.signal.aborted)setObjectStatus(`Saved objects unavailable: ${e instanceof Error?e.message:String(e)}`)}finally{busy=false}};
+   const refresh=async()=>{if(busy||experimentActive.current)return;busy=true;try{const data=parseSavedObjects(await getJson('/api/objects/scene'+envQuery(environment.id),controller.signal),environment);if(controller.signal.aborted||experimentActive.current)return;if(data.revision!==revision){await objects.load(data);if(controller.signal.aborted||experimentActive.current)return;revision=data.revision;simulation.current?.setCarriedObjects(objects)}setObjectCount(data.replacements.length);setObjectStatus(data.replacements.length?`${data.replacements.length} SimReady objects · visual replacements · interactions unvalidated`:'No saved SimReady replacements');}catch(e){if(!controller.signal.aborted)setObjectStatus(`Saved objects unavailable: ${e instanceof Error?e.message:String(e)}`)}finally{busy=false}};
    setObjectStatus('Checking saved objects…');setObjectCount(0);void refresh();const interval=setInterval(()=>void refresh(),15000);
-   return()=>{controller.abort();clearInterval(interval);simulation.current?.setCarriedObjects(null);objects.dispose();savedObjects.current=null};
- },[mode,ready,environmentKey,environment?.visual.sourceSha256,replayRetry]);
- useEffect(()=>{if(savedObjects.current)savedObjects.current.root.visible=layer!=='collisions'},[layer,ready,environmentKey]);
+   return()=>{controller.abort();clearInterval(interval);if(experimentActive.current&&savedObjects.current===objects){if(experimentLayer.current)simulation.current?.setCarriedObjects(experimentLayer.current);return}simulation.current?.setCarriedObjects(null);objects.dispose();if(savedObjects.current===objects)savedObjects.current=null};
+ },[mode,ready,environmentKey,environment?.visual.sourceSha256,replayRetry,experimentOpen]);
+ // Hide saved objects only after an experiment overlay is committed — not merely when the panel opens.
+ useEffect(()=>{if(savedObjects.current)savedObjects.current.root.visible=layer!=='collisions'&&!experimentOverlay},[layer,ready,environmentKey,experimentOverlay]);
  useEffect(()=>{if(replay)simulation.current?.setReplay(replay);else simulation.current?.clearReplay()},[replay,ready]);
  useEffect(()=>{simulation.current?.setLayer(layer)},[layer,ready,replay]);
  useEffect(()=>{viewer.current?.setCutaway(cutaway)},[cutaway,ready]);
@@ -176,21 +200,35 @@ export default function App(){
    simulation.current?.clearReplay();
    setActiveTask(item?{slug:item.slug,task:item.task}:null);
  }
- function changeMode(next:'backend'|'demo'){setActiveTask(null);setPlaying(false);setReplay(null);simulation.current?.clearReplay();setMode(next);setLayer('scan')}
+ function clearExperimentReplay(){
+   experimentOperation.current++;
+   setPlaying(false);setTime(0);setReplay(null);setReplayOrigin(null);
+   setReplayStatus('Select a recorded trial to see the geometric result.');
+   simulation.current?.clearReplay();
+   experimentLayer.current?.dispose();experimentLayer.current=null;setExperimentOverlay(false);
+   if(savedObjects.current){
+     savedObjects.current.root.visible=layer!=='collisions';
+     savedObjects.current.resetPoses();simulation.current?.setCarriedObjects(savedObjects.current);
+   }
+ }
+ function closeExperiment(){experimentActive.current=false;clearRegions();clearExperimentReplay();setExperimentOpen(false)}
+ function changeMode(next:'backend'|'demo'){if(experimentOpen){closeExperiment();setReplayRetry(v=>v+1)}setActiveTask(null);setPlaying(false);setReplay(null);simulation.current?.clearReplay();setMode(next);setLayer('scan')}
  function play(){if(!canPlay)return;if(time>=duration)setTime(0);setPlaying(p=>!p)}
  async function report(){
    if(mode==='backend'&&environment){setExporting(true);try{const response=await fetch(`/api/environments/${encodeURIComponent(environment.id)}/bundle.zip`);if(!response.ok)throw new Error('The environment bundle could not be exported.');const url=URL.createObjectURL(await response.blob());const a=document.createElement('a');a.href=url;a.download='morpheus-environment.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setToast('Backend environment bundle exported.')}catch(e){setToast(String(e))}finally{setExporting(false)}return;}
    download({version:1,room:name,robot:selected.name,source:'demo',tasks:DEMO_CHECKS,evaluationStatus:'not-evaluated',scaleVerified:false,note:'Illustrative UI preview. No robot task evaluation has been performed.'},'morpheus-preview-report.json');setToast('Preview report exported as JSON.');
  }
- async function importReplay(file?:File){if(!file)return;try{if(file.size>20*1024*1024)throw new Error('Use a replay smaller than 20 MB.');const data=JSON.parse(await file.text());const next=mode==='backend'?(environment?parseBackendReplay(data,environment,robot):(()=>{throw new Error('Load a backend environment first.')})()):parseReplay(data);if(mode==='demo'&&next.source!=='demo')throw new Error('Connect to the backend environment to load a real rollout with its revision envelope.');setReplay(next);setRobot(next.robot);setReplayOrigin('import');setReplayStatus('Imported trajectory · matching environment revision');setPlaying(false);setTime(0);setToast('Replay imported.')}catch(e){setToast(e instanceof Error?e.message:'Could not import replay.')}}
+ async function importReplay(file?:File){if(!file||!canImportReplay(experimentOpen))return;try{if(file.size>20*1024*1024)throw new Error('Use a replay smaller than 20 MB.');const data=JSON.parse(await file.text());const next=mode==='backend'?(environment?parseBackendReplay(data,environment,robot):(()=>{throw new Error('Load a backend environment first.')})()):parseReplay(data);if(mode==='demo'&&next.source!=='demo')throw new Error('Connect to the backend environment to load a real rollout with its revision envelope.');setReplay(next);setRobot(next.robot);setReplayOrigin('import');setReplayStatus('Imported trajectory · matching environment revision');setPlaying(false);setTime(0);setToast('Replay imported.')}catch(e){setToast(e instanceof Error?e.message:'Could not import replay.')}}
  function saveReplay(){if(!replay)return;download(mode==='backend'&&environment?{environmentId:environment.id,environmentRevision:environment.revision,replay}:replay,'morpheus-replay.json');setToast('Replay saved as JSON.')}
  async function fullscreen(){try{if(document.fullscreenElement)await document.exitFullscreen();else await viewport.current?.requestFullscreen()}catch{setToast('Fullscreen is unavailable in this browser.')}}
  const showPov=!!replay&&povVisible&&ready&&wide, event=currentEvent(replay,time);
- const planner=mode==='demo'?'Illustrative motion':replay?.physics?'Recorded MuJoCo run':replay?.verdict?'Scripted simulation preview':replay?(replayOrigin==='api'?'Backend trajectory':'Imported trajectory'):'Awaiting rollout';
- const badge=(id:RobotId)=>{if(mode==='demo'||!activeTask)return null;const result=compareResults[id];
+ const planner=experimentOpen&&!replay?'Robustness':mode==='demo'?'Illustrative motion':replay?.physics?'Recorded MuJoCo run':replay?.verdict?'Scripted simulation preview':replay?(replayOrigin==='api'?'Backend trajectory':'Imported trajectory'):'Awaiting rollout';
+ const badge=(id:RobotId)=>{if(experimentOpen||mode==='demo'||!activeTask)return null;const result=compareResults[id];
    return result===undefined||result==='loading'?<span className="badge">Loading…</span>:result==='missing'?<span className="badge">Not run</span>:result.verdict?<span className="badge" data-tone={TONE[result.verdict.status]}>{STATUS_LABEL[result.verdict.status]}</span>:<span className="badge">No verdict</span>};
- const shownTask=replay?.task||activeTask?.task;
- return <Shell section="compare" page="workspace" title="Compare robots" className="workspace" next={mode==='backend'&&replay?{label:'teach the G1 yourself',href:'/?view=discover'}:undefined}>
+ const shownTask=replay?.task||(experimentOpen?undefined:activeTask?.task);
+ return <>
+ {experimentOpen&&<Robustness onStarted={clearExperimentReplay} onSurfaces={surfaces=>{clearRegions();if(!viewer.current)return;const group=new THREE.Group();for(const s of surfaces){const [x0,y0,x1,y1]=s.bounds;if(![x0,y0,x1,y1,s.height].every(Number.isFinite)||x1<=x0||y1<=y0)continue;const mesh=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,.008),new THREE.MeshBasicMaterial({color:s.kind==='sink'?0x348cff:s.reviewed?0x29ad72:0xffa52e,transparent:true,opacity:.35,depthWrite:false}));mesh.position.set((x0+x1)/2,(y0+y1)/2,s.height+.008);group.add(mesh)}viewer.current.scene.add(group);experimentRegions.current=group}} onClose={()=>{closeExperiment();setReplayRetry(v=>v+1)}} onPreview={async data=>{if(!viewer.current||!experimentActive.current)return;const operation=++experimentOperation.current;if(data.config.environmentRevision!==experimentRoom.current.split(':')[1])throw new Error('Room changed; reload configuration');setPlaying(false);setTime(0);setReplay(null);setReplayOrigin(null);setReplayStatus('Seeded layout preview. Run the experiment to evaluate it.');if(!savedObjects.current)savedObjects.current=new SavedObjectLayer(viewer.current);const objects=new SavedObjectLayer(viewer.current);try{await objects.load({revision:0,replacements:data.scenario.objects},undefined,true);if(operation!==experimentOperation.current||!experimentActive.current){objects.dispose();return}if(savedObjects.current&&environment){await savedObjects.current.load(parseSavedObjects(data.config.source,environment));if(operation!==experimentOperation.current||!experimentActive.current){objects.dispose();return}savedObjects.current.root.visible=false}experimentLayer.current?.dispose();experimentLayer.current=objects;simulation.current?.setCarriedObjects(objects);setExperimentOverlay(true)}catch(e){objects.dispose();throw e}}} onTrial={async data=>{if(!viewer.current||!experimentActive.current)return;const operation=++experimentOperation.current;setPlaying(false);setTime(0);if(data.trial.envelope.environmentRevision!==experimentRoom.current.split(':')[1])throw new Error("Trial belongs to another room revision");const next=parseReplay(data.trial.envelope.replay);if(!savedObjects.current)savedObjects.current=new SavedObjectLayer(viewer.current);const objects=new SavedObjectLayer(viewer.current);try{await objects.load({revision:0,replacements:data.scenario.objects},undefined,true);if(operation!==experimentOperation.current||!experimentActive.current){objects.dispose();return}if(savedObjects.current&&environment){await savedObjects.current.load(parseSavedObjects(data.source,environment));if(operation!==experimentOperation.current||!experimentActive.current){objects.dispose();return}savedObjects.current.root.visible=false}experimentLayer.current?.dispose();experimentLayer.current=objects;simulation.current?.setCarriedObjects(objects);setExperimentOverlay(true);setRobot(next.robot);setReplay(next);setReplayStatus('Experiment · geometric feasibility · '+data.trial.status);setReplayOrigin('import')}catch(e){objects.dispose();throw e}}}/>}
+ <Shell section="compare" page="workspace" title="Compare robots" className="workspace" next={mode==='backend'&&replay?{label:'teach the G1 yourself',href:'/?view=discover'}:undefined}>
  <div className="studio three">
   <aside className="panel ws-setup" aria-label="Chore and room">
    <div className="panel-body">
@@ -198,12 +236,12 @@ export default function App(){
     {mode==='demo'&&<div className="notice" data-tone="warn"><Info size={16} aria-hidden="true"/><div>This is the illustrative demo. Its motion and checks are made up to show the screen. <button className="link" onClick={()=>changeMode('backend')}>Go back to real runs</button></div></div>}
     {backend.error&&mode==='backend'&&environment&&<p role="alert">{backend.error}</p>}
     {mode==='backend'&&<div className="section"><h3>Choose a chore</h3>
-     <div className="task-list" role="listbox" aria-label="Prerendered tasks">
+     <div className="task-list" inert={experimentOpen} role="listbox" aria-label="Prerendered tasks">
       {taskList.map(item=>{const count=ROBOTS.filter(r=>item.robots[r.id]).length;return <button role="option" aria-selected={activeTask?.slug===item.slug} key={item.slug} onClick={()=>selectTask(item)}><span>{item.task}</span>{count<ROBOTS.length&&<small>{count?ROBOTS.filter(r=>item.robots[r.id]).map(r=>r.name).join(' · '):'No robots yet'}</small>}</button>})}
       {activeTask&&!taskList.some(t=>t.slug===activeTask.slug)&&<button role="option" aria-selected><span>{activeTask.task}</span><small>Planned this session</small></button>}
       <button role="option" aria-selected={!activeTask} onClick={()=>selectTask(null)}><span>Latest published rollout</span><small>Environment default</small></button>
      </div>{taskListStatus&&<p className="hint">{taskListStatus}</p>}</div>}
-    {mode==='backend'&&<fieldset className="section" disabled={!environment||!!planning}><legend>Or describe your own</legend>
+    {mode==='backend'&&<fieldset className="section" disabled={experimentOpen||!environment||!!planning}><legend>Or describe your own</legend>
       <div className="field"><textarea rows={2} aria-label="Tell the robot what to do" maxLength={MAX_TASK_LENGTH} value={taskText} placeholder="e.g. wipe the table" onChange={e=>setTaskText(e.target.value.slice(0,MAX_TASK_LENGTH))} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void runTask('one')}}}/><small className="ws-count">{taskText.length}/{MAX_TASK_LENGTH}</small></div>
       <div className="stack"><button type="button" className="primary" disabled={!taskText.trim()} onClick={()=>void runTask('all')}>{planning==='all'&&<LoaderCircle className="spin" size={15}/>}Run on all robots</button>
        <button type="button" disabled={!taskText.trim()} onClick={()=>void runTask('one')}>{planning==='one'&&<LoaderCircle className="spin" size={15}/>}Run on {selected.name} only</button></div></fieldset>}
@@ -214,12 +252,14 @@ export default function App(){
       <p className="hint">{mode==='backend'?`${environment?.scene.objects.length??0} collision shapes${objectCount>0?` · ${objectCount} real object${objectCount>1?'s':''}`:''}${environment?` · revision ${environment.revision.slice(0,10)}`:''}`:'500k splats'}</p>
       {mode==='backend'&&<p className="hint">{objectStatus}. <a href="/?view=objects">Swap in objects</a></p>}
       <dl className="facts"><div><dt>MuJoCo compile</dt><dd>{mode==='demo'?'Not run':String(environment?.validation.compile??'Not run')}</dd></div><div><dt>Floor contact probe</dt><dd>{mode==='demo'?'Not run':String((environment?.validation.dropProbe as {status?:string})?.status??'Not run')}</dd></div><div><dt>Physical scale</dt><dd>{mode==='backend'&&environment?.scene.source.scaleConfirmed?'Verified':'Assumed'}</dd></div></dl>
-      <button onClick={()=>{backend.refresh();setReplayRetry(v=>v+1)}}><RotateCcw size={15}/>Refresh from service</button>
+      <button onClick={()=>{if(experimentOpen)closeExperiment();backend.refresh();setReplayRetry(v=>v+1)}}><RotateCcw size={15}/>Refresh from service</button>
+      {mode==='backend'&&!SERVERLESS&&<button disabled={experimentOpen||!!planning||!ready} onClick={()=>{setPlaying(false);setReplay(null);setTime(0);setReplayStatus('Preview a layout or inspect a recorded trial.');setExperimentOpen(true)}}>Robustness</button>}
+      {mode==='backend'&&SERVERLESS&&<button disabled title={ROBUSTNESS_UNAVAILABLE_MESSAGE} style={{opacity:0.5,cursor:'not-allowed'}}>Robustness</button>}
       <button onClick={()=>changeMode(mode==='backend'?'demo':'backend')}>{mode==='backend'?'Open illustrative demo':'Connect to backend'}</button>
      </Fold>
      <Fold title="Save, export and import">
       <button disabled={!replay} onClick={saveReplay}><ArrowDownToLine size={15}/>Save replay</button>
-      <button onClick={()=>importInput.current?.click()}><Upload size={15}/>Import replay</button><input ref={importInput} type="file" accept=".json,application/json" hidden onChange={e=>{void importReplay(e.target.files?.[0]);e.target.value=''}}/>
+      <button disabled={!canImportReplay(experimentOpen)} title={experimentOpen?'Close Robustness before importing a replay':undefined} onClick={()=>importInput.current?.click()}><Upload size={15}/>Import replay</button><input ref={importInput} type="file" accept=".json,application/json" hidden onChange={e=>{void importReplay(e.target.files?.[0]);e.target.value=''}}/>
       <button disabled={exporting||(mode==='backend'&&!environment)} onClick={()=>void report()}><ArrowDownToLine size={15}/>{exporting?'Exporting…':mode==='demo'?'Export preview report':'Export environment'}</button>
      </Fold>
     </div>
@@ -236,7 +276,7 @@ export default function App(){
     {showPov&&<div className={`pov-frame ${povDrag??''}`} title="Drag to move, drag the corner to resize, double-click to reset" style={inset?{left:inset.x,top:viewSize.height-inset.y-inset.height,width:inset.width,height:inset.height}:{right:POV_HOME.right,bottom:POV_HOME.bottom,width:`${POV_HOME.widthFraction*100}%`,aspectRatio:String(POV_HOME.aspect)}} onPointerDown={povPointerDown} onPointerMove={povPointerMove} onPointerUp={povPointerUp} onPointerCancel={povPointerUp} onDoubleClick={e=>{if(!(e.target as HTMLElement).closest('button'))setPovLayout({...POV_HOME})}}><span className="pov-resize" aria-hidden="true"/><span className="pov-label">{povSwap?'Room view':`What ${selected.name} sees`}</span><div className="pov-buttons"><button className="icon" aria-label="Swap robot POV and main view" title="Swap views" onClick={()=>setPovSwap(v=>!v)}><ArrowLeftRight size={15}/></button><button className="icon" aria-label="Hide robot POV" title="Hide robot POV" onClick={()=>{setPovVisible(false);setPovSwap(false)}}><EyeOff size={15}/></button></div></div>}
     <div className="stage-bottom ws-notes">
      <div className="stack">{visualWarning&&<div className="float" role="status">{visualWarning}</div>}
-      {mode==='backend'&&ready&&!replay&&<div className="float" role="status"><strong>{replayPending?'Loading the run. ':'No run to show yet. '}</strong>{replayStatus} {!replayPending&&<button className="link" onClick={()=>{backend.refresh();setReplayRetry(v=>v+1)}}>Check again</button>}</div>}
+      {mode==='backend'&&ready&&!replay&&!experimentOpen&&<div className="float" role="status"><strong>{replayPending?'Loading the run. ':'No run to show yet. '}</strong>{replayStatus} {!replayPending&&<button className="link" onClick={()=>{backend.refresh();setReplayRetry(v=>v+1)}}>Check again</button>}</div>}
       {flying&&<div className="float"><b>Fly mode.</b> WASD move · Space / Shift up &amp; down · Drag or click to look · Scroll for speed · Esc or F to exit</div>}
       {layer!=='scan'&&<div className="float">{layer==='collisions'?(mode==='backend'?'Backend collision geometry':'Reference mesh'):mode==='demo'?'Illustrative reach envelope':'No reach evaluation supplied'}</div>}</div>
      {replay&&!povVisible&&ready&&wide&&<button onClick={()=>setPovVisible(true)}><Eye size={15}/>What the robot sees</button>}
@@ -247,14 +287,14 @@ export default function App(){
   <aside className="panel ws-results" aria-label="Results">
    <div className="panel-body">
     <div className="section"><h2>{shownTask?`Who can “${shownTask.charAt(0).toLowerCase()+shownTask.slice(1)}”?`:'Choose a robot'}</h2>
-     <div role="radiogroup" aria-label="Choose a robot" className="ws-robots" id="robot-options">{ROBOTS.map(r=><label className="robot-option" key={r.id}><input type="radio" name="robot" value={r.id} checked={robot===r.id} onChange={()=>chooseRobot(r.id)}/><RobotArt robot={r.id}/><span>{r.name}<small>{r.type}</small></span>{badge(r.id)}</label>)}</div></div>
+     <div role="radiogroup" aria-label="Choose a robot" className="ws-robots" id="robot-options">{ROBOTS.map(r=><label className="robot-option" key={r.id}><input type="radio" name="robot" disabled={experimentOpen} value={r.id} checked={robot===r.id} onChange={()=>chooseRobot(r.id)}/><RobotArt robot={r.id}/><span>{r.name}<small>{r.type}</small></span>{badge(r.id)}</label>)}</div></div>
     {mode==='demo'?<div className="section"><h3>{selected.name}: illustrative results</h3><p>{selected.description}</p><dl className="facts">{DEMO_CHECKS.map((label,i)=><div key={label}><dt>{label}</dt><dd>{[selected.reach,selected.clearance,selected.drawer][i]}</dd></div>)}</dl></div>
     :<div className="section task-verdict"><h3>{replay?.cleaningKit?`${selected.name} with a simulated arm`:`How ${selected.name} did`}</h3>
-      {replay?.verdict?<VerdictView verdict={replay.verdict}/>:<p className="hint">{replayPending?'Loading the run…':activeTask?replayStatus:replay?'This run came without a verdict.':'Pick or run a chore to see how this robot does.'}</p>}
+      {replay?.verdict?<VerdictView verdict={replay.verdict}/>:<p className="hint">{replayPending?'Loading the run…':experimentOpen||activeTask?replayStatus:replay?'This run came without a verdict.':'Pick or run a chore to see how this robot does.'}</p>}
       <small>{planner}. {replayStatus}</small></div>}
     <p className="hint">Geometry checks do not prove task success. Nothing here ran on a physical robot.</p>
    </div>
-   <div className="panel-foot"><div className="row"><button className="grow report-button" aria-label="Open run report" disabled={!replay} onClick={()=>setModal('report')}><Activity size={16}/>Run report</button><button className="grow compare-button" onClick={()=>setModal('compare')}>Side by side</button></div></div>
+   <div className="panel-foot"><div className="row"><button className="grow report-button" aria-label="Open run report" disabled={!replay} onClick={()=>setModal('report')}><Activity size={16}/>Run report</button><button className="grow compare-button" disabled={experimentOpen} onClick={()=>setModal('compare')}>Side by side</button></div></div>
   </aside>
  </div>
  {toast&&<Toast onClose={()=>setToast('')}><span>{toast}</span></Toast>}
@@ -263,4 +303,5 @@ export default function App(){
  {modal==='help'&&<Dialog title="Moving around the kitchen" onClose={()=>setModal(null)}><dl className="facts"><div><dt>Orbit the room</dt><dd>Left drag</dd></div><div><dt>Pan the room</dt><dd>Right drag</dd></div><div><dt>Zoom in or out</dt><dd>Scroll or pinch</dd></div><div><dt>Reset, top view</dt><dd>H, T</dd></div><div><dt>Fly camera</dt><dd>F, then WASD, Space, Shift</dd></div><div><dt>Play or pause</dt><dd>Space in the viewer</dd></div></dl><p className="ws-intro">Choose a robot to load its run, then play or scrub the timeline. Collision view shows the saved collision geometry. Saved SimReady objects are visual replacements; their interactions have not been validated against robot replay. A run must match the exact revision of the room it was made for.</p></Dialog>}
  {modal==='settings'&&<Dialog title="Viewer settings" onClose={()=>setModal(null)}><div className="stack ws-settings"><label className="check"><input type="checkbox" checked={cutaway} onChange={e=>setCutaway(e.target.checked)}/>Cutaway view</label><label className="check"><input type="checkbox" checked={trimScan} onChange={e=>setTrimScan(e.target.checked)}/>Trim scan to room</label><label className="check"><input type="checkbox" checked={routeVisible} onChange={e=>setRouteVisible(e.target.checked)}/>Show robot route</label><label className="check"><input type="checkbox" checked={follow} onChange={e=>{setFollow(e.target.checked);if(e.target.checked)simulation.current?.focus()}}/>Follow robot</label><label className="field">Playback speed<ReuiSelect value={speed} onChange={e=>setSpeed(Number(e.target.value))}><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option></ReuiSelect></label></div></Dialog>}
  </Shell>
+</>
 }

@@ -117,6 +117,7 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
                 return False
             visitor = self.visitor_path(hashlib.sha256(token.encode()).hexdigest())
         rollouts = visitor / "rollouts"
+        self.experiment_root = visitor / "experiments"
         self.scene_path = visitor / "scene.json"
         baseline = Path("/seed-output/simready/scene.json")
         self.scene_fallback = baseline if baseline.is_file() else ROOT / "output" / "simready" / "scene.json"
@@ -131,7 +132,7 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         path = urlparse(self.path).path
         if hosted_arm.ROUTE.fullmatch(path):
             return hosted_arm.dispatch(self)
-        if (path == "/api/objects/scene" or path == "/api/environments" or path.startswith("/api/environments/") or path == "/api/tasks" or path.startswith("/api/tasks/")) and not self.prepare_visitor():
+        if (path.startswith("/api/experiments") or path == "/api/objects/scene" or path == "/api/environments" or path.startswith("/api/environments/") or path == "/api/tasks" or path.startswith("/api/tasks/")) and not self.prepare_visitor():
             return
         if path.startswith("/api/objects/"):
             return object_server.Handler.do_GET(self)
@@ -145,7 +146,7 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         path = urlparse(self.path).path
         if hosted_arm.ROUTE.fullmatch(path):
             return hosted_arm.dispatch(self)
-        if (path == "/api/objects/scene" or path == "/api/tasks/plan") and not self.prepare_visitor():
+        if (path.startswith("/api/experiments") or path == "/api/objects/scene" or path == "/api/tasks/plan") and not self.prepare_visitor():
             return
         if path == "/api/tasks/plan":
             marker = landmarks.visitor_scene_path.set(self.scene_path if self.scene_path.is_file() else self.scene_fallback)
