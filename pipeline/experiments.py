@@ -127,6 +127,17 @@ def defaults(scene_path=None):
     }
 
 
+def _scene_numbers(value):
+    """Match JSON.stringify for integral coordinates, leaving booleans distinct."""
+    if isinstance(value, dict):
+        return {key: _scene_numbers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scene_numbers(item) for item in value]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 def freeze(body, scene_path=None):
     base = defaults(scene_path)
     if (
@@ -134,7 +145,9 @@ def freeze(body, scene_path=None):
         or body.get("environmentRevision") != base["environmentRevision"]
     ):
         raise ValueError("Room revision changed. Reload configuration.")
-    if "source" in body and digest(body["source"]) != digest(base["source"]):
+    if "source" in body and digest(_scene_numbers(body["source"])) != digest(
+        _scene_numbers(base["source"])
+    ):
         raise ValueError("Saved object scene changed. Reload configuration.")
     out = {
         k: body.get(k, base[k])
