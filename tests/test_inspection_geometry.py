@@ -1,6 +1,7 @@
 """Geometry expansion uses only eligible, independently measured boundary rays."""
 
 from collections import Counter
+from hashlib import sha256
 from types import SimpleNamespace
 
 import numpy as np
@@ -244,14 +245,167 @@ def test_grades_use_verified_owners_and_independent_world_center(monkeypatch):
     np.testing.assert_allclose(score["span_axis_errors_mm"], [[2, 4, 6]], atol=1e-5)
     np.testing.assert_allclose(score["errors_mm"], [6], atol=1e-5)
     np.testing.assert_allclose(score["center_errors_mm"], [np.sqrt(401)])
+    (center,) = score["center_measurements"]
+    assert center["owner_slot"] == 0 and center["preview_id"] == 7
+    assert center["error_mm"] == score["center_errors_mm"][0]
+    np.testing.assert_allclose(center["offset_mm"], [-12, -16, -1])
     empty = grade(cloud, samples, reports, bounds, changed={0})
     assert not empty["passed"] and empty["verified"] == 0
     assert (
         empty["errors_mm"]
         == empty["center_errors_mm"]
+        == empty["center_measurements"]
         == empty["span_axis_errors_mm"]
         == []
     )
+
+
+def test_regrade_identifies_one_sided_loss_and_preserves_baseline(
+    monkeypatch, tmp_path
+):
+    samples, reports, inventory = plates(monkeypatch, BOUNDS)
+    cloud = geometry.reconstruct([f for f, _, _ in samples], reports, inventory)
+    path = tmp_path / "baseline.sqlite"
+    cloud.save(path)
+    original = path.read_bytes()
+    # Dropping the left edge shifts the measured center, with all witnesses intact.
+    cropped = cloud.points[cloud.points["xyz"][:, 0] > 0.015]
+    candidate = geometry.InspectionCloud(**SCOPE, points=cropped)
+    inputs = ([samples[0]] * 3 + samples, [reports[0]] * 3 + reports, BOUNDS, [], ())
+    before, digest = api["grade_baseline"](path, candidate, inputs)
+    assert digest == sha256(cloud.points.tobytes()).hexdigest()
+    after = api["grade_cloud"](candidate, *inputs)
+    comparison = api["compare_centers"](before, after)
+    assert comparison["complete"] and comparison["paired"] == 1
+    assert comparison["regressions"] == 1
+    (outlier,) = comparison["regressions_over_3mm"]
+    assert (outlier["owner_slot"], outlier["preview_id"]) == (0, 7)
+    assert outlier["baseline_mm"] == pytest.approx(0.35, abs=1e-5)
+    assert outlier["candidate_mm"] == pytest.approx(5.65, abs=1e-5)
+    assert outlier["delta_mm"] == pytest.approx(5.30, abs=1e-5)
+    assert outlier["baseline_offset_mm"][0] < 0 < outlier["candidate_offset_mm"][0]
+    wrong = geometry.InspectionCloud(**(SCOPE | {"stamp": 3}), points=cropped)
+    with pytest.raises(ValueError, match="matching baseline"):
+        api["grade_baseline"](path, wrong, inputs)
+    samples[0][0]["rgb"][:] = 0
+    with pytest.raises(ValueError, match="Unobserved reconstructed colour"):
+        api["grade_baseline"](path, candidate, inputs)
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "case,conflicts",
+    [
+        ("one_ray", 0),
+        ("repeated", 0),
+        ("short", 0),
+        ("rgb", 56),
+        ("depth", 14),
+        ("missing_depth", 56),
+        ("same_location", 56),
+        ("too_close", 56),
+        ("valid", 0),
+    ],
+)
+def test_baseline_requires_distinct_measured_rays_and_independent_witnesses(
+    monkeypatch, tmp_path, case, conflicts
+):
+    samples, reports, inventory = plates(monkeypatch, BOUNDS)
+    cloud = geometry.reconstruct([f for f, _, _ in samples], reports, inventory)
+    inputs = ([samples[0]] * 3 + samples, [reports[0]] * 3 + reports, BOUNDS, [], ())
+    candidate = api["grade_cloud"](cloud, *inputs)
+    # Isolate witness checks from the source checks. Only view 0 contributes
+    # archived points, and all of them need the same owner in view 1.
+    points = cloud.points[cloud.points["view"] == 0]
+    assert len(points) == 56 and np.all(points["witness"] == 1)
+    witness = samples[1][0]
+    if case == "one_ray":
+        points = points[:1]
+    elif case == "repeated":
+        points = np.repeat(points[:1], 24)
+    elif case == "short":
+        points = points[:23]
+    elif case == "rgb":
+        witness["rgb"][:] = 0
+    elif case == "depth":
+        witness["depth"][:3] += 0.010
+    elif case == "missing_depth":
+        witness["depth"][:] = np.nan
+    elif case in ("same_location", "too_close"):
+        witness["world_from_camera"][0, 3] = 0 if case == "same_location" else 0.00099
+    elif case == "valid":
+        points = points[:24]
+        witness["world_from_camera"][0, 3] = 0.001
+        witness["rgb"][1:9, 1:8, 0] -= 25
+        # Vary the 24 witness rays without changing the owner anchor on row 5.
+        witness["depth"][1:5] += 0.00199
+    path = tmp_path / "baseline.sqlite"
+    geometry.InspectionCloud(**SCOPE, points=points).save(path)
+    score, _ = api["grade_baseline"](path, cloud, inputs)
+    paired = api["compare_centers"](score, candidate)
+    assert score["witness_conflicts"] == conflicts
+    short = case in ("one_ray", "repeated", "short")
+    assert score["insufficient_ray_ids"] == ([7] if short else [])
+    assert score["verified"] == paired["paired"] == int(case == "valid")
+    assert score["passed"] is paired["complete"] is (case == "valid")
+
+
+def test_center_comparison_tracks_owner_and_preview_id_without_dropping_mismatches():
+    def score(*entries):
+        measurements = [
+            {
+                "owner_slot": slot,
+                "preview_id": key,
+                "error_mm": mm,
+                "offset_mm": [mm, 0, 0],
+            }
+            for slot, key, mm in entries
+        ]
+        return {
+            "center_measurements": measurements,
+            "verified": len(entries),
+            "passed": True,
+        }
+
+    baseline = score((0, 7, 2), (1, 8, 1), (2, 9, 3))
+    candidate = score((2, 9, 0), (1, 8, 4), (0, 7, 6))
+    paired = api["compare_centers"](baseline, candidate)
+    assert paired["complete"] and paired["paired"] == 3
+    assert paired["regressions"] == 2
+    # Exactly 3 mm counts as a regression, but does not cross the outlier threshold.
+    assert [row["preview_id"] for row in paired["regressions_over_3mm"]] == [7]
+    mismatched = score((0, 10, 4), (3, 8, 7), (2, 9, 0))
+    partial = api["compare_centers"](baseline, mismatched)
+    assert not partial["complete"] and partial["paired"] == 1
+    assert [r["preview_id"] for r in partial["baseline_only"]] == [7, 8]
+    assert [r["preview_id"] for r in partial["candidate_only"]] == [10, 8]
+    assert not api["compare_centers"](baseline, dict(candidate, passed=False))[
+        "complete"
+    ]
+    assert not api["compare_centers"](score(), score())["complete"]
+    for duplicate in (
+        score((0, 7, 2), (0, 7, 3)),
+        score((0, 7, 2), (0, 8, 3)),
+        score((0, 7, 2), (1, 7, 3)),
+        dict(score((0, 7, 2), (0, 7, 2)), verified=1),
+    ):
+        with pytest.raises(ValueError, match="duplicate"):
+            api["compare_centers"](baseline, duplicate)
+
+
+def test_read_only_baseline_cannot_alias_output(tmp_path):
+    path = tmp_path / "baseline.sqlite"
+    path.write_bytes(b"untouched")
+    link = tmp_path / "link"
+    link.symlink_to(path)
+    hardlink = tmp_path / "hardlink"
+    hardlink.hardlink_to(path)
+    for alias in (path, link, hardlink):
+        with pytest.raises(ValueError, match="separate"):
+            api["check_archives"](alias, path)
+    with pytest.raises(ValueError, match="existing"):
+        api["check_archives"](tmp_path / "new", tmp_path / "missing")
+    assert path.read_bytes() == b"untouched"
 
 
 def _pr55_project(view, xyz):
