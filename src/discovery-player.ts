@@ -1,6 +1,6 @@
 import { isRoomId } from './rooms';
 import type { Step, StepStop } from './discovery-steps';
-export const rooms=['kitchen','workshop','studio'] as const;
+export const rooms=['kitchen','workshop','studio','sequence-demo'] as const;
 export type OwnRoom=`room-${string}`;
 export type Room=typeof rooms[number]|OwnRoom;
 export const isOwnRoom=(room:string):room is OwnRoom=>isRoomId(room);
@@ -10,7 +10,7 @@ export type Prop=Pose&{name:string;type:string;shape?:string;size:number[];rgba:
 export type AssetProp=Pose&{name:string;asset:string;asset_origin:number[];asset_scale:number;asset_revision?:string};
 type CompositeProp=Pose&{name:string;rendered_in_geoms:true};
 export type Link=Pose&{type:'mesh';mesh:string};
-export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop|Link)[];objects:(Prop|AssetProp|CompositeProp)[];
+export type DiscoveryFrame={time:number;phase:string;progress:number;geoms:(Prop|Link)[];objects:(Prop|AssetProp|CompositeProp|MeasuredProp)[];
   door?:Pose&{angle:number};tool_yaw?:number};
 export function discoveryPose(p:Pose):[number,number,number,number]{
   return [p.quat[1],p.quat[2],p.quat[3],p.quat[0]];
@@ -42,7 +42,7 @@ export type OwnRoomScene=Omit<Scene,'name'|'objects'>&{name:OwnRoom;title:string
 export const ownScene=(scene?:unknown):OwnRoomScene|null=>{const s=scene as Partial<OwnRoomScene>|undefined;return s?.name&&isOwnRoom(s.name)&&s.scan?s as OwnRoomScene:null;};
 export type Scene={name:Room;surface:Rect;height:number;support:number;friction:number;
   obstacles:[Rect,number][];regions:[string,Rect][];
-  objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[]}[]};
+  objects:{name:string;xy:number[];shape:string;radius:number;half_height:number;rgba:number[];dimensions?:number[]}[]};
 export type Goal={kind?:string;type?:'open'|'lift'|'place';obj?:string;object?:string;objs?:string[];a?:string;b?:string;
   xy?:number[];tol?:number;rect?:Rect;min_angle_deg?:number;description?:string;direction?:string;min_distance?:number};
 export type Evidence={placed?:boolean;place_distance_m?:number;place_height_error_m?:number;released?:boolean;
@@ -314,8 +314,10 @@ export function stepsSummary(run:Run){
   if(run.kind!=='steps'||!run.steps)return null;
   const done=run.steps.filter(s=>s.state==='verified').length,total=run.steps.length;
   if(run.status==='refine'){
-    if(run.progress.stage==='revalidate')return `Repeating all ${total} steps from unseen starts`;
+    if(run.progress.stage==='revalidate')return `Checking new starts · ${run.revalidation.passed} of ${run.revalidation.total} passed`;
     if(run.progress.stage==='look')return 'Looking for the objects. Nothing moves until every step has been checked';
+    const running=run.steps.findIndex(s=>s.state==='running');
+    if(running>=0&&running+1!==run.progress.trial)return `Step ${running+1} of ${total} · checking the grasp`;
     const phase=run.progress.phase&&phases[run.progress.phase];
     return `Step ${run.progress.trial} of ${total}${phase?` · ${phase.toLowerCase()}`:''}`;
   }

@@ -13,7 +13,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from . import discovery, scan_room, kitchen_manipulation as manipulation
-from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_plan, task_service, vision_manipulation
+from . import local_props, robots, room_manipulation, semantic_lift, semantic_scene, task_demo_room, task_plan, task_service, vision_manipulation
 from .semantic_assets import asset as semantic_asset
 from .semantic_model import ModelUnavailable
 from .discovery_requests import EXAMPLES, parse_request
@@ -160,6 +160,12 @@ class DiscoveryJobs:
     def launch(self, room, text, *, seed=0, variation=None, layout=None, props=None, prop_revision=None,
                controller="search", station=None, room_digest=None, point=None, answers=None, robot=None):
         """``point`` is where a person pointed in the picture of ``answers``, a finished run that asked which object was meant."""
+        if room == task_demo_room.NAME:
+            if any(value is not None for value in (variation, layout, props, prop_revision, station, room_digest, point)):
+                raise ValueError("The sequence demo uses its own calibrated work cell.")
+            place = task_demo_room.place()
+            return self._launch_steps(room,text,seed=seed,variation=None,layout=None,props=None,prop_revision=None,
+                                      station=None,scene=place.area,place=place,robot=robot)
         record = None
         if not is_room(room):
             if room_digest is not None:
@@ -266,7 +272,7 @@ class DiscoveryJobs:
                       record=None, scene=None, place=None, robot=None):
         if robot not in (None,"g1"):
             raise ValueError("Several-step requests currently require the simulated Unitree G1.")
-        if record is None and room!="kitchen" or variation is not None:
+        if place is None and room!="kitchen" or variation is not None:
             raise ValueError("Several steps in a row work only at the kitchen counter and the workshop bench. Choose Kitchen.")
         if props is not None:
             props = semantic_scene.validate_categories(props)
@@ -282,6 +288,8 @@ class DiscoveryJobs:
                    perception=dict(blind=False,blind_reason=None,max_coast_frames=MAX_COAST,first_seen_s={}),**steps)
         if record is not None:
             run.update(layout="room",station="room",room_revision=self._pinned(record,scene))
+        elif place is not None:
+            run.update(layout="room",station="room")
         return self._begin(run,seed,scene,place)
 
     @staticmethod
@@ -324,6 +332,8 @@ class DiscoveryJobs:
 
     def _room_library(self, run, name):
         """Skills learned in one version of a room are kept apart: they are not valid in another."""
+        if run["room"] == task_demo_room.NAME:
+            return self.storage / f"{task_demo_room.NAME}-{name}"
         folder = self.storage/"room-skills"
         folder.mkdir(parents=True,exist_ok=True)
         return folder/(run["room_revision"]["digest"][:32]+"-"+name)
@@ -660,6 +670,9 @@ class DiscoveryJobs:
 
 
 def public_room(room, rooms=None, digest=None):
+    if room == task_demo_room.NAME:
+        place = task_demo_room.place()
+        return {"examples": [], "step_examples": [task_demo_room.PROMPT], "scene": asdict(place.area)}
     if rooms is not None and is_room(room):
         try:
             record = rooms.load(room,digest,pinned=False)

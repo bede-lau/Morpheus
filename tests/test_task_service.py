@@ -29,6 +29,22 @@ def test_composed_text_routes_before_single_lift_parser(tmp_path):
     assert status == unsupported_status == 400 and "Unitree G1" in body["error"] and not World.made
 
 
+@pytest.mark.parametrize("robot", ["so101", "go2"])
+def test_sequence_demo_exposes_the_prompt_but_refuses_unsupported_robots(tmp_path, robot):
+    async def story(client, jobs):
+        demo = await (await client.get(PATH + "/examples?room=sequence-demo")).json()
+        assert demo["scene"]["name"] == "sequence-demo"
+        assert demo["step_examples"] == [COMPOSED]
+        response = await client.post(
+            PATH, json={"room": "sequence-demo", "task": COMPOSED, "robot": robot}
+        )
+        assert response.status == 400
+        assert "Unitree G1" in (await response.json())["error"]
+        assert jobs.task is None
+
+    talk(tmp_path, story)
+
+
 def test_missing_asset_keeps_the_composed_plan_pending(tmp_path, monkeypatch):
     def missing(*args, **kwargs):
         raise FileNotFoundError("Missing local tabletop asset: Avocado.glb")

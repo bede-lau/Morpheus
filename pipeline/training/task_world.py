@@ -11,7 +11,7 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 
-from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_placement as places
+from . import grasp_model, semantic_lift, semantic_model, semantic_owl, semantic_ranking, task_demo_room, task_placement as places
 from .discovery_physics import Cancelled, poll
 from .grasp_policy import VERSION, _close_to
 from .kitchen_manipulation_physics import BASE, ROOT_Z, ManipulationBench, station as place_of
@@ -117,6 +117,7 @@ class SimulatedWorld:
         self.measured = dict(room=measured) if measured else {}
         self.room = room or (measured.room if measured else dict(id=station,revision="built-in-1"))
         self.frames,self.recording,self.backdrops = [],record,[]       # for a replay, and where the pictures came from
+        self.on_frame = None
         self.hook,self.disturb,self.stop_check,self.progress = hook,disturb,check,progress
         self.memory = memory or {}          # name -> grasp and picture from a saved task, and pictures that a person pointed out
         self.pending,self.located = [],{}   # names to find in this look, and what was found for them together
@@ -175,6 +176,8 @@ class SimulatedWorld:
         now = float(self.data.time)
         if self.recording and (not self.frames or now-self.frames[-1]["time"]>=REPLAY_GAP):
             self.frames.append(self.bench.frame(self.data,self.step,max(self.step,1),phase,now))
+            if self.on_frame is not None:
+                self.on_frame(self.frames[-1])
 
     def backdrop(self):
         """What stood behind the objects in every picture that the robot used."""
@@ -244,10 +247,17 @@ class SimulatedWorld:
         return self._embed(np.ascontiguousarray(rgb[y:y+side,x:x+side]))
 
     def _embed(self, crop):
+        if self.room.get("id") == task_demo_room.NAME:
+            return task_demo_room.embed(crop)
         return semantic_model.load().embed([crop])[0].tolist()
 
     def _name(self, name, frame, found):
-        """Match a name to one visible object. The calibrated selector of issue 29 decides for all names at once, or refuses."""
+        """Match a name to a single visible RGB-D proposal, or refuse."""
+        if self.room.get("id") == task_demo_room.NAME:
+            cloud, status = task_demo_room.select(name, found)
+            if cloud is not None:
+                self.matched[name] = "swatch"
+            return cloud, status, None
         model = semantic_model.load()
         supports = lambda views,query,bare: semantic_lift._supports_description(
             views,query,bare,model=model,confirmer=semantic_owl.load())

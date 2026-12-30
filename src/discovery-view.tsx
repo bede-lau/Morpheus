@@ -15,7 +15,7 @@ import './discovery.css';
 
 const api='/api/training/discovery';
 class ServiceDown extends Error{}
-const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio'};
+const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio','sequence-demo':'Chore'};
 type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
   camera_backdrop?:CameraBackdrop};
 
@@ -56,14 +56,14 @@ export default function Discovery(){
   const host=useRef<HTMLDivElement>(null), stage=useRef<ReturnType<typeof discoveryScene>>(null);
   const live=submitting||!!id&&(!run||run.status==='refine')&&!error&&!(offline&&!run);
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift'||run?.kind==='steps';
-  const stepsTask=run?run.kind==='steps':(isOwnRoom(room)||room==='kitchen'&&stepExamples.length>0)&&isStepsTask(task);
+  const stepsTask=run?run.kind==='steps':room==='sequence-demo'?!!task.trim():(isOwnRoom(room)||room==='kitchen'&&stepExamples.length>0)&&isStepsTask(task);
   const {plan,error:planError}=usePlan(task,stepsTask&&!run&&!live&&!offline,readPlan);
   const hingeSide=run?.evidence?.hinge?.side??run?.variation?.hinge?.side;
   const placementTask=room==='kitchen'&&!stepsTask&&isPlacementTask(task);
   const vision=!stepsTask&&controllers.includes('vision')&&(controller==='vision'||placementTask);
   const manipulationTask=room==='kitchen'&&(manipulating||stepsTask||isManipulationTask(task)||placementTask);
   // Before a run, look at the place the task will use: the counter for lifting, the board for pushing.
-  const counterView=!isOwnRoom(room)&&(manipulating||!run&&room==='kitchen'&&(!task.trim()||manipulationTask));
+  const counterView=!isOwnRoom(room)&&room!=='sequence-demo'&&(manipulating||!run&&room==='kitchen'&&(!task.trim()||manipulationTask));
   const languageTask=room==='kitchen'&&(stepsTask||placementTask||/^(?:pick up|lift)\s+(?!(?:the\s+)?unfamiliar\b)\S/i.test(task.trim()));
   const customEnabled=room==='kitchen'&&custom;
   const scene=customEnabled?customScene(props,seed,languageLayout,maxProps):null;
@@ -71,7 +71,8 @@ export default function Discovery(){
   const previewKey=JSON.stringify(configuration);
   const readyPreview=preview?.key===previewKey?preview:null;
   const sceneControlsLocked=live||previewing;
-  const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1), index=frameIndex(frames,time);
+  const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1);
+  const playhead=run?.kind==='steps'&&!started?end:time, index=frameIndex(frames,playhead);
   const drawScene=showDiscoveryScene(customEnabled||!!run?.props,frames);
 
   // A run keeps the version of the room it used, so its replay stays true after later edits.
@@ -182,7 +183,7 @@ export default function Discovery(){
       const started=await request<{id:string;status:'refine'}>('',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           room,task,...(ownRoom&&own?{room_digest:own.room.digest}:{}),...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
-          ...(stepsTask?{controller:'steps',robot:'g1',...(!ownRoom&&station!=="kitchen"&&!customEnabled?{station}:{})}
+          ...(stepsTask?{controller:'steps',robot:'g1',...(!ownRoom&&room!=='sequence-demo'&&station!=="kitchen"&&!customEnabled?{station}:{})}
             :languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
         }),
       });
@@ -300,6 +301,7 @@ export default function Discovery(){
             {(run||live)&&<h2>{live?'What it was asked':'Teach something else'}</h2>}
             <div className="seg" role="group" aria-label="Discovery room">{rooms.map(name=><button key={name} type="button" aria-pressed={name===room}
               disabled={sceneControlsLocked} onClick={()=>switchRoom(name)}>{titles[name]}</button>)}</div>
+            {room==='sequence-demo'&&<p className="hint">G1 tabletop simulation. The blue cylinder represents the mug. The grey block marks the sink and the brown platform is the table.</p>}
             <div className="discover-own"><h3>Your rooms</h3>{mine.length>0&&<ul className="chips" aria-label="Your rooms">{mine.slice(0,6).map(r=><li key={r.id}><button type="button" aria-pressed={r.id===room}
               disabled={sceneControlsLocked} onClick={()=>switchRoom(r.id as Room)}>{r.name}</button></li>)}</ul>}<a className="hint" href="/?view=builder">{mine.length?'Measure another room':'Measure and add your own room'}</a></div>
             {ownRoom&&own&&!live&&(!own.current?<Notice tone="warn">This run used version {own.room.revision}. The room has changed since. <a href={discoveryUrl(room)}>Use the newest version</a></Notice>
@@ -315,6 +317,8 @@ export default function Discovery(){
               {plan?.steps.length?<><h3>The plan</h3><StepsList steps={plan.steps} plan/></>:plan?.message&&<Notice tone="warn" role="status">{plan.message}</Notice>}
               <p id="discovery-task-help" className="hint">{plan?.steps.length?'The simulated G1 checks every object and destination before moving. SO-101 and Go2 cannot run this sequence.':'Join the steps with “then”.'}</p>
             </div>}
+            {!live&&room==='kitchen'&&stepsTask&&/\bsink\b/i.test(task)&&/\btable\b/i.test(task)&&
+              <p className="hint">The kitchen counter lacks these destinations. <a href={discoveryUrl('sequence-demo')+'&task='+encodeURIComponent(task)}>Open this request in Chore</a></p>}
             {!live&&starters.length>0&&<fieldset disabled={sceneControlsLocked}>
               <legend>Start with a standard object</legend>
               <ul className="chips" aria-label="Suggested tasks">{starters.map(item=><li key={item.task}>
@@ -375,7 +379,7 @@ export default function Discovery(){
             {!allExamples.length&&!offline&&layout&&<p className="hint">No verified examples for this room yet.</p>}
             {recent.length>0&&<Fold title="Your recent runs" value={String(recent.length)}><ul className="discover-recent">{recent.map(r=><li key={r.id}><a href={discoveryUrl(r.room,r.id)}>{r.task}</a>
               <span className="badge" data-tone={r.status==='passed'?undefined:'bad'}>{r.passed}/{r.total} unseen starts</span></li>)}</ul></Fold>}
-            {help&&<Fold title="Task wording and limits">
+            {help&&room!=='sequence-demo'&&<Fold title="Task wording and limits">
               {!manipulationTask&&<>
                 <p className="hint">Push tasks use exact places on the board: {help.bounds}. Edges, obstacles and robot reach limit valid targets.</p>
                 <ul className="discover-patterns">{help.patterns.map(pattern=><li key={pattern}>{pattern}</li>)}</ul>
@@ -446,15 +450,15 @@ export default function Discovery(){
           </>}
         </div>
         {trace&&<CameraFeed trace={trace} time={time} onScrub={value=>playback({type:'scrub',time:value})}/>}
-        {frames.length>0&&<div className="player discover-replay">
+        {frames.length>0&&!(live&&run?.kind==='steps')&&<div className="player discover-replay">
           {canReplay(run,attempt)&&<>
             <button type="button" className={playing||started&&time<end?'':'primary'} onClick={()=>playback({type:'replay'})} disabled={playing}><RotateCcw size={16} aria-hidden="true"/>Replay</button>
             {(playing||started&&time<end)&&<button type="button" onClick={()=>playback(playing?{type:'pause'}:{type:'resume',end})}>
               {playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{playing?'Pause':'Resume'}</button>}
           </>}
-          <input aria-label="Scrub replay" type="range" min={0} max={end} step="any" value={time}
+          <input aria-label="Scrub replay" type="range" min={0} max={end} step="any" value={playhead}
             onChange={e=>playback({type:'scrub',time:e.currentTarget.valueAsNumber})}/>
-          <output>{time.toFixed(1)} / {end.toFixed(1)} s</output>
+          <output>{playhead.toFixed(1)} / {end.toFixed(1)} s</output>
           {!!run?.wrist_attempts?.length&&<div className="discover-track"><ReuiSelect id="discovery-track" aria-label="Replay track" value={attempt}
             onChange={e=>{setAttempt(Number(e.currentTarget.value));playback({type:'reset'});}}>
             <option value={-1}>Nominal result</option>

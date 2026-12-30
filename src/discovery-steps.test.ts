@@ -46,5 +46,6 @@ test('a run of steps counts only verified steps, and a failed one can still be r
   assert.equal(graspSourceSummary({...run,status:'passed',source:'saved_policy'}),'Reused the saved sequence');
   assert.equal(canReplay(run,-1),true);
   assert.equal(stepsSummary({...run,status:'refine',progress:{...run.progress,stage:'policy',phase:'lift'}}),'Step 2 of 2 · lifting');
+  assert.equal(stepsSummary({...run,status:'refine',progress:{...run.progress,stage:'policy',trial:1,phase:'retreat'}}),'Step 2 of 2 · checking the grasp');
   assert.match(stepsSummary({...run,status:'refine',progress:{...run.progress,stage:'look'}})!,/Nothing moves until/);
 });
