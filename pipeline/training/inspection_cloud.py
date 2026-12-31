@@ -30,6 +30,7 @@ _POINT = np.dtype(
     ]
 )
 _MAX = 8 * _LIMIT * _POINTS
+_GAP_M = 0.012  # Physical separation threshold shared with _separated.
 _TABLE = """CREATE TABLE IF NOT EXISTS inspection_cloud_v1 (
  room TEXT NOT NULL, digest TEXT NOT NULL, stamp NUMERIC NOT NULL,
  n INTEGER NOT NULL, checksum BLOB NOT NULL, data BLOB NOT NULL,
@@ -301,7 +302,7 @@ def _attached_tips(capture, sources, points, split):
         # witness depth tolerance locally and the physical gap limit in 3-D.
         keep[i] = np.any(
             (np.abs(depth[v, u] - depth[y, x]) <= 0.002)
-            & (np.linalg.norm(near["xyz"] - tip["xyz"], axis=1) < 0.012)
+            & (np.linalg.norm(near["xyz"] - tip["xyz"], axis=1) < _GAP_M)
         )
     return tips[keep]
 
@@ -434,6 +435,30 @@ def _coherent(view, xyz):
     return np.count_nonzero(np.bincount(labels[y, x]) >= 24) <= 1
 
 
+def _anchored_layers(points, sampled, core, tips):
+    """Reject height bands separated from every interior ray by a 12 mm gap."""
+    z = points["xyz"][sampled, 2]
+    if np.ptp(z) < _GAP_M:
+        return sampled, tips
+    # XY coherence cannot distinguish stacked surfaces in one silhouette.
+    # Split only at a physical gap, so a measured slope can span many layers.
+    heights = np.sort(z)
+    cuts = heights[1:][np.diff(heights) >= _GAP_M]
+    if not len(cuts):
+        return sampled, tips
+    band = np.searchsorted(cuts, z, side="right")
+    anchored = np.zeros(len(cuts) + 1, dtype=bool)
+    anchored[band[core[sampled]]] = True
+    attached = anchored[band]
+    if len(tips) and not attached.all():
+        # A tip could have relied on a discarded sample only within the
+        # 3-D attachment radius. Never let tips bridge an ordinary gap.
+        height = points["xyz"][tips, 2]
+        uncertain = np.any(np.abs(height[:, None] - z[~attached]) < _GAP_M, axis=1)
+        tips = tips[~uncertain]
+    return sampled[attached], tips
+
+
 def _connected_samples(points, view, *, core=None, supplements=()):
     """Require a coherent core before accepting any corroborated edges."""
     original = len(points)
@@ -455,11 +480,20 @@ def _connected_samples(points, view, *, core=None, supplements=()):
             view, points["xyz"][interior].astype(float)
         ):
             continue
-        if len(sampled) > len(interior) and not _coherent(
-            view, points["xyz"][sampled].astype(float)
-        ):
-            keep[interior] = True
-            continue
+        if len(sampled) > len(interior):
+            if not _coherent(view, points["xyz"][sampled].astype(float)):
+                keep[interior] = True
+                continue
+            attached, tips = _anchored_layers(
+                points, sampled, core, indices[len(sampled) :]
+            )
+            if len(attached) < len(sampled):
+                # Pruning an edge may expose a horizontal split.
+                if not _coherent(view, points["xyz"][attached].astype(float)):
+                    keep[interior] = True
+                    continue
+                sampled = attached
+                indices = np.concatenate((attached, tips))
         # An optional tip can neither rescue a vetoed surface nor displace
         # a previously accepted edge. Only affected IDs need a third check.
         if len(indices) > len(sampled) and not _coherent(
