@@ -688,12 +688,20 @@ def public_room(room, rooms=None, digest=None):
             place = room_manipulation.workplace(record,area=scene)
             if place.primitive_sequence and {"sink","table"} <= place.landmarks.keys():
                 from .task_primitives import color_matches
-                def compatible(label, shape, color):
-                    return sum(o["category"] == label and o["shape"] == shape and
-                               color_matches([[v * 255 for v in o["rgba"][:3]]], color)
-                               for o in place.items) == 1
-                if compatible("sponge","box","yellow") and compatible("blue mug","cylinder","blue"):
-                    steps.append(task_demo_room.PROMPT)
+                def compatible(labels, shape, color):
+                    # A reviewed mug may get its colour from its appearance.
+                    # Only suggest it when the name and visual cue pick the same unique item.
+                    named = [o for o in place.items if o["category"] in labels]
+                    visible = [o for o in place.items if o["shape"] == shape and
+                               color_matches([[v * 255 for v in o["rgba"][:3]]], color)]
+                    return len(named) == len(visible) == 1 and named[0] is visible[0]
+                if compatible(("sponge",),"box","yellow") and compatible(("mug","blue mug"),"cylinder","blue"):
+                    try:
+                        room_manipulation.require(place, task_demo_room.PROMPT, sequence=True)
+                    except ValueError:
+                        pass  # A visible prop can still be too wide or heavy to lift.
+                    else:
+                        steps.append(task_demo_room.PROMPT)
         return {"examples":area["examples"] if area else [],"actions":area["actions"] if area else [],"scene":dict(asdict(scene),scan=scan_room.scan_view(record,scene),solids=scan_room.solids(scene)) if area else None,"check":report,
                 "step_examples":steps,
                 "current":rooms.current_digest(room)==record["digest"],

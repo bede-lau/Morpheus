@@ -65,10 +65,15 @@ const message=(reason:unknown)=>reason instanceof Error?reason.message:String(re
 
 type Trial={scenario:number;task:string;robot:string;status:string;error?:string};
 type Report={
- id:string;status:string;results:Trial[];total?:number;error?:string;
+ id:string;status:string;results:Trial[];total?:number;error?:string;resumable?:boolean;errorCode?:string;
  generationExhausted?:number;generationRejections?:number;
  summary?:Record<string,{completed:number;evaluated:number;errors:number;wilson95?:number[]|null}>;
 };
+
+export function canResumeExperiment(report:Report){
+ return terminalStatuses.has(report.status)&&report.status!=='completed'&&report.resumable!==false&&
+  report.errorCode!=='storage_limit'&&report.error!=='Experiment storage limit reached';
+}
 
 export function trialPath(id:string,trial:Trial){
  if(!experimentId(id)||!Number.isInteger(trial.scenario)||trial.scenario<0||trial.scenario>9999||
@@ -281,7 +286,11 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
  }
  return <section ref={panel} className="experiment-panel" data-collapsed={collapsed} aria-label="Robustness experiments">
  <div className="experiment-heading">
-  <button aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>{collapsed?'Show experiments':'Hide panel'}</button>
+  <button aria-expanded={!collapsed} onClick={()=>{
+   // On phones and tablets the setup column scrolls with the page.
+   if(!collapsed&&window.matchMedia('(max-width:1180px)').matches)window.scrollTo({top:0});
+   setCollapsed(!collapsed);
+  }}>{collapsed?'Show experiments':'Hide panel'}</button>
   <button disabled={busy} onClick={onClose}>Close and restore room</button>
  </div>
  <div className="stack" hidden={collapsed}>
@@ -305,7 +314,7 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
   {report.error&&<p role="alert">{report.error}</p>}
   <p role="status">{report.results.length} {report.total!=null?'/ '+report.total:''} trials recorded</p>
   <p>Generation exhausted: {report.generationExhausted??'pending'} · rejected placements: {report.generationRejections??'pending'}</p>
-  {report.status!=='completed'&&report.status!=='cancelling'&&
+  {(report.status!=='cancelling'&&running||canResumeExperiment(report))&&
    <button disabled={busy} onClick={()=>void act(signal=>control(running?'cancel':'resume',signal))}>
     {running?'Cancel':'Resume pending trials'}
    </button>}

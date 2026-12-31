@@ -28,6 +28,7 @@ ROUTE = re.compile(PREFIX + r"/([0-9a-f]{24})(?:/(cancel|pause|resume))?")
 ROOM = "sequence-demo"
 LIBRARY = "sequence-demo-task-sequences.json"
 MAX_BYTES = 4_000_000
+MAX_LIVE_POSES = 128
 MIN_FREE = 64 * 1024 * 1024
 TIMEOUT = 480  # includes process startup and paused time
 TTL = 7 * 24 * 3600
@@ -146,7 +147,7 @@ def _remove(folder):
         folder.parent.rmdir()
 
 
-def _admit(base, owner):
+def _admit(base, owner, initial):
     now = time.time()
     finished, recent = [], []
     busy = False
@@ -157,6 +158,15 @@ def _admit(base, owner):
             if not ID.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
                 continue
             if _running(folder):
+                # A dropped launch response leaves the visitor without a URL.
+                # Reconnect only to their identical, still-live Chore. No new
+                # simulation, quota charge, pause change or cross-owner read.
+                if visitor.name == owner and not (folder / "cancel").exists():
+                    live = _read(folder / "run.json")
+                    fields = ("room", "task", "robot", "controller", "hosted_scene")
+                    if (live.get("id") == folder.name and live["status"] == "refine"
+                            and all(live.get(key) == initial[key] for key in fields)):
+                        return 202, {"id": folder.name, "status": "refine"}
                 busy = True
                 continue
             if not (folder / "run.json").is_file():
@@ -177,6 +187,10 @@ def _admit(base, owner):
         return 409, {"error": "The simulator is busy. Try again shortly."}
     if len(recent) >= STARTS or recent.count(owner) >= PERSONAL:
         return 429, {"error": "Discovery limit reached. Try again in 15 minutes."}
+    # Reclaim expired jobs above, but keep unexpired replays if a new run
+    # cannot be admitted. A rejected launch must not spend a visitor's slot.
+    if shutil.disk_usage(base).free < MIN_FREE:
+        return 503, {"error": "Insufficient storage for a new simulation."}
     personal = [row for row in finished if row[1].parent.name == owner]
     if len(personal) >= PER_OWNER:
         oldest = max(personal)
@@ -184,8 +198,6 @@ def _admit(base, owner):
         finished.remove(oldest)
     if len(finished) >= MAX_RUNS:
         _remove(max(finished)[1])
-    if shutil.disk_usage(base).free < MIN_FREE:
-        return 503, {"error": "Insufficient storage for a new simulation."}
     return None
 
 
@@ -253,8 +265,18 @@ def _supervise(folder, lease, initial):
                                 # the next deployment changes or lacks the simulator.
                                 update["hosted_scene"] = initial["hosted_scene"]
                                 if update["status"] == "refine":
-                                    run = dict(update, id=folder.name, paused=(folder / "pause").exists())
-                                    _save(folder, run)
+                                    # Before a nominal replay exists the simulator sends
+                                    # one measured pose at a time. Keep the observed
+                                    # motion for cancellation, timeout or a lost lease.
+                                    if update["progress"]["stage"] in ("look", "policy"):
+                                        poses = run["frames"]
+                                        for pose in update["frames"]:
+                                            if not poses or pose["time"] > poses[-1]["time"]:
+                                                poses = (poses + [pose])[-MAX_LIVE_POSES:]
+                                        update["frames"] = poses
+                                    snapshot = dict(update, id=folder.name, paused=(folder / "pause").exists())
+                                    _save(folder, snapshot)
+                                    run = snapshot
                                 elif code == 0:
                                     final = dict(update, id=folder.name, paused=False)
                                     if final["status"] == "passed":
@@ -288,9 +310,9 @@ def _supervise(folder, lease, initial):
 
 def _launch(base, owner, initial):
     with _locked(base):
-        refusal = _admit(base, owner)
-        if refusal:
-            return refusal
+        response = _admit(base, owner, initial)
+        if response:
+            return response
         ident = secrets.token_hex(12)
         folder = base / owner / ident
         folder.mkdir(mode=0o700, parents=True)
@@ -319,9 +341,12 @@ def _access(base, owner, ident, action, query):
             return missing
         run = _recover(folder)
         if not action:
-            if (query.get("have_replay") == "1" and run["status"] == "refine"
-                    and run["progress"]["stage"] == "revalidate"):
-                run["frames"] = []
+            if run["status"] == "refine":
+                stage = run["progress"]["stage"]
+                if stage in ("look", "policy"):
+                    run["frames"] = run["frames"][-1:]
+                elif stage == "revalidate" and query.get("have_replay") == "1":
+                    run["frames"] = []
             return 200, run
         if run["status"] != "refine" or run["progress"]["stage"] == "finalizing" or (folder / "cancel").exists():
             return missing

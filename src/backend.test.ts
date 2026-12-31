@@ -38,6 +38,18 @@ test('backend poses render without procedural movement and clear removes stale r
  scene.clearReplay();scene.update(.8);assert.equal(scene.root.visible,false);assert.deepEqual(scene.robot.position.toArray(),[2,1.5,.1]);scene.dispose();
 });
 
+test('large experiment downloads get a longer timeout without extending polling or retrying',async t=>{
+ const path='/api/experiments/'+'a'.repeat(32);
+ const deadlines:number[]=[];
+ t.mock.method(AbortSignal,'timeout',(ms:number)=>{deadlines.push(ms);return new AbortController().signal;});
+ const fetches=t.mock.method(globalThis,'fetch',async()=>{throw new DOMException('timed out','TimeoutError');});
+ for(const url of [path,path+'/export',path+'/preview']){
+  await assert.rejects(getJson(url),{name:'TimeoutError'});
+ }
+ assert.deepEqual(deadlines,[15000,90000,15000]);
+ assert.equal(fetches.mock.callCount(),3);
+});
+
 test('a cold reading-room request retries only once on timeout and respects cancellation',async t=>{
  let calls=0;
  const controller=new AbortController();

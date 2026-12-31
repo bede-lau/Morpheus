@@ -43,8 +43,10 @@ export async function getJson(path:string,signal?:AbortSignal):Promise<unknown>{
  // The first reading-room request can wake a cold planning service. Retry only
  // these read-only URLs, once, and never repeat a caller-cancelled request.
  const office=url==='/api/office'||url.startsWith('/api/office/tasks/');
+ // Large reports are validated on the worker before the first bytes arrive.
+ const experimentExport=/^\/api\/experiments\/[0-9a-f]{32}\/export$/.test(url);
  const read=async()=>{
-  const timeout=AbortSignal.timeout(15000);
+  const timeout=AbortSignal.timeout(experimentExport?90000:15000);
   const response=await fetch(url,{signal:signal?AbortSignal.any([signal,timeout]):timeout,cache:'no-store'});
   const data=await response.json().catch(error=>{
    if(timeout.aborted||signal?.aborted)throw error;

@@ -117,3 +117,24 @@ def test_reading_a_run_does_not_require_a_worker(call, run_path, monkeypatch):
     monkeypatch.setattr(discovery, "ready", lambda: False)
     assert call(path) == (200, snapshot)
     assert call("/" + "0" * 24, have_replay="1")[0] == 404
+
+
+def test_lost_launch_reply_recovers_live_owner_link_without_another_start(call, run_path):
+    # If POST succeeded but the response was lost, the browser has no id.
+    # A deliberate retry should reconnect even during a long pause.
+    assert call(run_path + "/pause", method="POST")[0] == 202
+    for _ in range(4):
+        code, reply = call(method="POST", body=START)
+        assert code == 202 and reply["id"] == run_path[1:] and reply["status"] == "refine"
+    assert call(run_path)[1]["paused"] is True
+    code, busy = call(method="POST", body=START, owner=OTHER)
+    assert code == 409 and run_path[1:] not in str(busy)
+    assert call(run_path + "/cancel", method="POST")[0] == 202
+    assert call(method="POST", body=START)[0] == 409
+
+
+def test_reconnect_never_relabels_an_older_task_or_work_cell(call, run_path, monkeypatch):
+    examples, plan, initial = describe()
+    examples["scene"] = {"cell": [2, 3]}
+    monkeypatch.setattr(discovery, "_describe", lambda: (examples, plan, initial))
+    assert call(method="POST", body=START)[0] == 409

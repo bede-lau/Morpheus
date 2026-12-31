@@ -119,7 +119,7 @@ def request(root, owner, snapshot, route, body=None):
     handler = SimpleNamespace(
         prepare_plan=lambda: True,
         _json=lambda code, data: responses.append((code, data)),
-        _send=lambda *args: pytest.fail("Expected JSON"),
+        _send=lambda code, data, mime: responses.append((code, json.loads(data[:]))),
     )
     hosted_experiments.dispatch(
         handler,

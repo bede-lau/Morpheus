@@ -29,7 +29,14 @@ def publish(run):
     temp = work / 'temp'
     temp.write_text(json.dumps(run))
     temp.replace(progress)
-if mode == 'bad':
+if mode == 'motion':
+    for i, instant in enumerate((0.1, 0.4, 0.4, 0.8)):
+        initial.update(frames=[{'time':instant}], progress={'stage':'policy', 'trial':i})
+        publish(initial)
+        while not (work / str(i)).exists():
+            time.sleep(.05)
+    sys.exit(1)
+elif mode == 'bad':
     progress.write_text('broken')
 elif mode == 'oversize':
     progress.write_bytes(b' ' * 4000001)
@@ -111,6 +118,31 @@ def test_pause_resume_busy_cancel_reap_and_replay(tmp_path, worker):
     assert not list(tmp_path.rglob(h.LIBRARY))
 
 
+@pytest.mark.parametrize("stop", ["cancel", "crash"])
+def test_replay_observed_motion_on_early_stop(tmp_path, worker, stop):
+    worker("motion")
+    path = launch(tmp_path)
+    folder = tmp_path / "discover" / OWNER / path[1:]
+    for i, instant in enumerate((0.1, 0.4, 0.4, 0.8)):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            live = call(tmp_path, path)[1]
+            if live["progress"].get("trial") == i:
+                break
+            time.sleep(.05)
+        assert live["frames"] == [{"time":instant}]
+        if i < 3 or stop == "crash":
+            (folder / "work" / str(i)).touch()
+    if stop == "cancel":
+        assert call(tmp_path, path + "/cancel", "POST")[0] == 202
+    run = wait(tmp_path, path)
+    assert run["status"] == "failed"
+    assert run["failure_code"] == ("cancelled" if stop == "cancel" else "worker_failed")
+    assert run["frames"] == [{"time":t} for t in (0.1, 0.4, 0.8)]
+    assert run == call(tmp_path, path, have_replay="1")[1]
+    assert not list(tmp_path.rglob(h.LIBRARY))
+
+
 @pytest.mark.parametrize("mode", ["bad", "oversize", "fail", "crash", "partial", "wait"])
 def test_worker_failure_never_promotes_a_skill(tmp_path, monkeypatch, worker, mode):
     worker(mode)
@@ -184,6 +216,7 @@ def test_storage_guard_runs_after_cleanup_and_allows_replay(tmp_path, worker, mo
 
     expired = archived(tmp_path, OTHER, 0, age=h.TTL + 1)
     keep = archived(tmp_path, OTHER, 1)
+    monkeypatch.setattr(h, "MAX_RUNS", 1)
     free = 64 * 1024 * 1024 - 1
 
     def disk_usage(base):
@@ -196,6 +229,7 @@ def test_storage_guard_runs_after_cleanup_and_allows_replay(tmp_path, worker, mo
     assert not (tmp_path / "discover" / OWNER).exists()
     free += 1
     assert wait(tmp_path, launch(tmp_path))["status"] == "passed"
+    assert not keep.exists()
 
 
 def test_corrupt_record_cannot_disable_unrelated_visitors(tmp_path, worker):

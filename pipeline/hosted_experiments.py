@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import mmap
 import re
 import shutil
 import tempfile
@@ -30,14 +31,23 @@ class Busy(Exception):
     pass
 
 
-def _completed(state):
+def _at_limit(data):
+    return data.get("status") == "error" and (
+        data.get("errorCode") == "storage_limit"
+        or data.get("error") == "Experiment storage limit reached"
+    )
+
+
+def _evictable(state):
     # A corrupt report must not break admission for every other owner or
-    # be mistaken for a completed run that is safe to evict.
+    # be mistaken for a terminal run that is safe to evict.
     try:
         if state.is_symlink() or state.stat().st_size > 16 * 1024:
             return False
         data = json.loads(state.read_bytes())
-        return isinstance(data, dict) and data.get("status") == "completed"
+        return isinstance(data, dict) and (
+            data.get("status") == "completed" or _at_limit(data)
+        )
     except (OSError, ValueError, RecursionError):
         return False
 
@@ -53,6 +63,63 @@ class HostedStore(experiments.Store):
         if folder.is_symlink():
             raise FileNotFoundError()
         return folder
+
+    def get(self, ident):
+        report = super().get(ident)
+        if report["status"] == "completed" and "generationExhausted" in report:
+            # Completed layouts that exhausted generation legitimately have no
+            # trial files. Every valid layout needs a row per task and robot.
+            trials = report["total"]
+            if report["generationExhausted"]:
+                config = json.loads((self.path(ident) / "config.json").read_bytes())
+                trials -= report["generationExhausted"] * len(config["tasks"]) * len(config["robots"])
+            if len(report["results"]) != trials:
+                raise ValueError("Saved experiment is incomplete. A trial record is missing or unexpected.")
+        return report
+
+    def send_export(self, handler, ident):
+        # Verify each record before publishing headers. The handler sends a
+        # bytes-like object synchronously, so the file can close immediately.
+        folder = self.path(ident)
+        remaining = MAX_EXPORT
+        with tempfile.TemporaryFile() as archive:
+
+            def record(path, index=None):
+                nonlocal remaining
+                remaining -= path.stat().st_size
+                if remaining < 0:
+                    raise ValueError("Experiment archive exceeds the export limit")
+                value = (
+                    json.loads(path.read_bytes())
+                    if index is None
+                    else experiments.read_scenario(path, index)
+                )
+                if not isinstance(value, dict):
+                    raise TypeError("Invalid experiment record")
+                archive.write(experiments.encode(value, compact=True))
+                return value.get("repetitions")
+
+            archive.write(b'{"config": ')
+            repetitions = record(folder / "config.json")
+            archive.write(b', "report": ')
+            report = self.get(ident)
+            archive.write(experiments.encode(report, compact=True))
+            archive.write(b', "scenarios": [')
+            paths = sorted(folder.glob("scenario-*.json"))
+            if report["status"] == "completed" and repetitions is not None and len(paths) != repetitions:
+                raise ValueError("Saved experiment is missing a scenario or has unexpected layouts.")
+            if report.get("sampledScenarios", 0) > len(paths) or any(
+                row["scenario"] >= len(paths) for row in report["results"]
+            ):
+                raise ValueError("Missing saved scenario")
+            for index, path in enumerate(paths):
+                if index:
+                    archive.write(b", ")
+                record(path, index)
+            archive.write(b"]}")
+            archive.flush()
+            with mmap.mmap(archive.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                handler._send(200, data, "application/json")
 
     @property
     def worker(self):
@@ -96,12 +163,12 @@ class HostedStore(experiments.Store):
                     continue
                 jobs.append(job)
                 state = job / "state.json"
-                if managed and _completed(state):
+                if managed and _evictable(state):
                     completed.append((state.stat().st_mtime, job))
             if not any(owner.iterdir()):
                 owner.rmdir()
 
-        # Retain resumable work in preference to completed reports. Enforce the
+        # Retain resumable work in preference to terminal reports. Enforce the
         # owner's cap first so another visitor does not pay for that limit.
         completed.sort()
         required = MAX_BYTES + RESERVE_BYTES
@@ -140,6 +207,13 @@ class HostedStore(experiments.Store):
         total = config["repetitions"] * len(config["tasks"]) * len(config["robots"])
         if total > MAX_TRIALS:
             raise ValueError(f"Hosted experiments allow at most {MAX_TRIALS} trials")
+        # Reject an unstoreable snapshot before admission can evict a report.
+        if not resume and len(experiments.encode(config, compact=True)) > min(
+            MAX_BYTES, MAX_EXPORT
+        ):
+            raise experiments.StorageLimit(
+                "The frozen configuration exceeds hosted storage. Reduce the saved scene."
+            )
         base = self.root.parent
         base.mkdir(parents=True, exist_ok=True)
         self.lease = self.worker.open("a+")
@@ -151,6 +225,8 @@ class HostedStore(experiments.Store):
             state = json.loads((root / "state.json").read_text())
             if state["status"] == "completed":
                 raise ValueError("Experiment already completed")
+            if _at_limit(state):
+                raise ValueError(state["error"])
             if "hash" in config and config["hash"] != experiments.digest(
                 {k: v for k, v in config.items() if k != "hash"}
             ):
@@ -159,10 +235,14 @@ class HostedStore(experiments.Store):
             experiments.verify_dependencies(config)
         elif root.exists():
             raise Busy("Experiment ID collision")
+        progress = super()._admit(root, config, resume=resume)
         self._capacity(root, resume=resume)
         self.remaining = MAX_BYTES
         self.export = MAX_EXPORT
         for file in root.glob("*.json"):
+            # Only immutable artifacts consume these budgets during a fresh run.
+            if file.name == "state.json":
+                continue
             size = file.stat().st_size
             self.remaining -= size
             if not file.name.startswith("trial-"):
@@ -170,11 +250,21 @@ class HostedStore(experiments.Store):
         self.lease.truncate(0)
         self.lease.write(f"{self.root.name}/{root.name}")
         self.lease.flush()
+        return progress
 
     def _artifact(self, path, value):
         trial = path.name.startswith("trial-")
         limit = min(self.remaining, 8 * 1024**2 if trial else self.export)
-        size = experiments.write(path, value, limit=limit)
+        try:
+            size = experiments.write(path, value, limit=limit, compact=True)
+        except experiments.StorageLimit as exc:
+            resource = "Trial" if trial else "Scenario"
+            if limit == self.remaining:
+                resource = "Campaign"
+            raise experiments.StorageLimit(
+                f"{resource} storage limit reached. Export saved results and start a new "
+                "experiment with fewer repetitions or objects."
+            ) from exc
         if path.name == "config.json":
             (path.parent / ".hosted").touch()
         self.remaining -= size

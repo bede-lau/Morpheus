@@ -2,9 +2,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import {
-  canImportReplay, checkReport, checkTrial, defaultAssetIds, destinationsAfterRemove,
+  canImportReplay, canResumeExperiment, checkReport, checkTrial, defaultAssetIds, destinationsAfterRemove,
   experimentConfig, experimentId, experimentKeys, followExperiment, postExperiment, restoreAssetSelection, trialPath,
 } from './robustness';
+
+test('resume is available only for recoverable experiment states', () => {
+  const base = {id:'a'.repeat(32),status:'error',results:[]};
+  for(const status of ['interrupted','cancelled','error','failed']){
+    assert.ok(canResumeExperiment({...base,status}));
+  }
+  for(const status of ['running','queued','completed','cancelling']){
+    assert.equal(canResumeExperiment({...base,status}),false);
+  }
+  for(const limit of [{resumable:false},{errorCode:'storage_limit'},{error:'Experiment storage limit reached'}]){
+    assert.equal(canResumeExperiment({...base,...limit}),false);
+  }
+});
 
 test('restored regions must be well formed and belong to the current room and scene', () => {
   const surface={id:'a',kind:'table',height:1,bounds:[0,0,1,1],reviewed:false};

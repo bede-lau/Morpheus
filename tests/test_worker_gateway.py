@@ -7,10 +7,35 @@ import test_railway_gateway
 from test_railway_gateway import A, B, MemoryBlob, call, enable
 
 import pipeline
-from pipeline import gateway, worker_routes
+from pipeline import gateway, railway_proxy, worker_routes
 
 backend_service = test_railway_gateway.service
 WORKER = {"HTTP_X_MORPHEUS_WORKER": "1"}
+
+
+def test_gateway_bounds_export_reads_and_rejects_short_download():
+    data = b"x" * 2_100_000
+    reads = []
+
+    def archive(size):
+        chunks = iter(data[i:i+size] for i in range(0, len(data), size))
+        return SimpleNamespace(
+            getheader=lambda _: str(len(data)),
+            read=lambda n: reads.append(n) or next(chunks, b""),
+        )
+
+    body = railway_proxy._experiment_download(archive(120_000))
+    try:
+        assert set(reads) == {railway_proxy.EXPORT_CHUNK}
+        assert b"".join(body) == data
+    finally:
+        body.close()
+    assert body.filelike.closed
+
+    truncated = archive(120_000)
+    truncated.read(120_000)
+    with pytest.raises(ValueError, match="Incomplete experiment export"):
+        railway_proxy._experiment_download(truncated)
 
 
 def test_without_railway_the_adapter_disables_workers(backend_service):

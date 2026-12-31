@@ -1,6 +1,7 @@
 .ws-main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;min-height:0;background:var(--stage)}
 .experiment-panel{position:fixed;z-index:50;inset:calc(var(--chrome) + 8px) 12px 12px auto;width:min(440px,calc(100vw - 24px));overflow:auto;overscroll-behavior:contain;padding:0 var(--s4) var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--lift);overflow-wrap:anywhere;scroll-padding-top:86px}
-.experiment-panel[data-collapsed=true]{width:fit-content;max-width:calc(100vw - 24px);bottom:auto;padding-bottom:0}
+.experiment-panel[data-collapsed=true]{position:static;flex:none;width:100%;padding-bottom:0;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none}
+@media(min-width:761px){.experiment-panel[data-collapsed=true] .experiment-heading{display:grid;grid-template-columns:minmax(0,1fr)}}
 .experiment-heading{position:sticky;top:0;z-index:1;display:flex;gap:var(--s2);justify-content:space-between;padding:var(--s3) 0;background:var(--panel)}
 .experiment-status::first-letter{text-transform:uppercase}
 .experiment-panel [role=alert]{color:var(--bad);display:grid;gap:var(--s2)}
@@ -14,7 +15,12 @@
 .experiment-summary{overflow:auto}
 .experiment-summary table{width:100%;border-collapse:collapse;font-size:14px}
 .experiment-summary :is(th,td){text-align:left;padding:6px;border-bottom:1px solid var(--line)}
-@media(max-width:760px){.experiment-panel{bottom:calc(68px + env(safe-area-inset-bottom))}}
+@media(max-width:760px){
+  .experiment-panel{bottom:calc(68px + env(safe-area-inset-bottom))}
+  .workspace .ws-setup:has(.experiment-panel){display:contents}
+  .workspace .ws-setup>.experiment-panel[data-collapsed=true]{order:-2}
+  .workspace .ws-setup:has(.experiment-panel)>.panel-body{order:1;flex:none}
+}
 .ws-viewport{position:absolute;inset:0}
 .ws-viewport:focus-visible{outline-offset:-4px!important}
 .task-list{display:grid;gap:2px}
@@ -68,3 +74,7 @@
   .app .replay-caption small{display:none}
   .app .stage .seg.push button{padding-inline:9px;font-size:13px}.workspace .event-caption{order:3}
   .comparison-grid{grid-template-columns:1fr}.comparison-card+.comparison-card{border-left:0;border-top:1px solid var(--line);padding:20px 0 0}}
+@media(max-width:760px) and (max-height:740px){
+  html:has(.workspace .studio){scroll-padding:calc(var(--chrome) + 8px) 0 calc(70px + env(safe-area-inset-bottom))}
+  .workspace .studio.three>.ws-main{position:relative;top:auto;z-index:auto}
+}

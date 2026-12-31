@@ -86,6 +86,29 @@ test('a dropped replay and a JSON gateway error reconnect to the same run withou
   assert.deepEqual(events,[['refine',frames,false],'offline','offline',['refine',frames,true],['passed',frames,false]]);
 });
 
+test('a saved Chore survives JSON 500s, backs off, and reconnects once when the network returns',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const online=new EventTarget();
+  const old=Object.getOwnPropertyDescriptor(globalThis,'window');
+  Object.defineProperty(globalThis,'window',{configurable:true,value:online});
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'window',old);else Reflect.deleteProperty(globalThis,'window');});
+  const id='b'.repeat(24),methods:string[]=[],events:string[]=[];
+  t.mock.method(globalThis,'fetch',async(path:string,options:RequestInit)=>{
+    methods.push((options.method??'GET')+' '+path);
+    return methods.length<=3?Response.json({error:'temporarily down'},{status:500}):Response.json({id,status:'passed'});
+  });
+  const stop=watchDiscoveryRun(id,{onRun:(_,recovered)=>events.push(recovered?'recovered':'run'),
+    onDisconnect:()=>events.push('lost'),onError:assert.fail});
+  t.after(stop);
+  await setImmediate();
+  for(const ms of [1500,1500,1500]){t.mock.timers.tick(ms);await setImmediate();}
+  assert.deepEqual(events,['lost','lost','lost']);
+  online.dispatchEvent(new Event('online'));await setImmediate();
+  online.dispatchEvent(new Event('online'));t.mock.timers.tick(60000);await setImmediate();
+  assert.deepEqual(events,['lost','lost','lost','recovered']);
+  assert.deepEqual(methods,Array(4).fill('GET /api/training/discovery/'+id));
+});
+
 test('a missing run ends reconnect attempts and reports the server error',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let calls=0;
