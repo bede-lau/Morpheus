@@ -6,6 +6,8 @@ from http import HTTPStatus
 import json
 import os
 import re
+from tempfile import SpooledTemporaryFile
+from wsgiref.util import FileWrapper
 
 from . import gateway, hosted_arm, landmarks, task_planner, worker_routes
 from .read_api import validate_replay
@@ -13,6 +15,23 @@ from .read_api import validate_replay
 # These routes use the Vercel-only Decisions credential.
 LOCAL_ROUTES = {"/api/objects/status", "/api/objects/match"}
 RESPONSE_HEADERS = {"content-type", "content-disposition", "x-morpheus-validation", "x-morpheus-revision"}
+EXPORT_CHUNK = 256_000
+
+
+def _experiment_download(response):
+    """Finish the upstream read before sending success, without buffering a campaign in RAM."""
+    expected = response.getheader("Content-Length")
+    archive = SpooledTemporaryFile(max_size=1_000_000)
+    try:
+        while chunk := response.read(EXPORT_CHUNK):
+            archive.write(chunk)
+        if not archive.tell() or (expected is not None and archive.tell() != int(expected)):
+            raise ValueError("Incomplete experiment export")
+        archive.seek(0)
+        return FileWrapper(archive, EXPORT_CHUNK)
+    except BaseException:
+        archive.close()
+        raise
 
 
 def connect(host):
@@ -131,13 +150,17 @@ def forward(req, host):
         response = connection.getresponse()
         if 300 <= response.status < 400 or not re.fullmatch(r"[a-f0-9]{40}", response.getheader("X-Morpheus-Revision", "")):
             raise ValueError("Unverified backend response")
-        payload = response.read()
-        if response.status == 200 and req.digest and req.command == "POST" and req.path in gateway.WRITE_ROUTES:
-            req.changes = _changes(req.path, json.loads(payload))
         req.status = f"{response.status} {HTTPStatus(response.status).phrase}"
         req.response_headers = [(k, v) for k, v in response.getheaders() if k.lower() in RESPONSE_HEADERS]
         req.response_headers.extend([("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-                                     ("Content-Length", str(len(payload))), ("X-Morpheus-Backend", "railway")])
+                                     ("X-Morpheus-Backend", "railway")])
+        if (response.status == 200 and req.command == "GET"
+                and re.fullmatch(r"/api/experiments/[a-f0-9]{32}/export", req.path)):
+            return _experiment_download(response)
+        payload = response.read()
+        if response.status == 200 and req.digest and req.command == "POST" and req.path in gateway.WRITE_ROUTES:
+            req.changes = _changes(req.path, json.loads(payload))
+        req.response_headers.append(("Content-Length", str(len(payload))))
         req.wfile.write(payload)
     finally:
         connection.close()

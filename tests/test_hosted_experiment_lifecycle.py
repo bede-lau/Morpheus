@@ -87,6 +87,9 @@ def _client(tmp_path, monkeypatch):
                 replies.append((code, value))
 
             def _send(self, code, data, content_type):
+                if content_type == "application/json":
+                    replies.append((code, json.loads(data[:])))
+                    return
                 assert content_type.split(";")[0] == "text/csv"
                 replies.append((code, list(csv.DictReader(io.StringIO(data.decode())))))
 
@@ -422,3 +425,245 @@ def test_occupied_lease_prevents_any_eviction(request_api, tmp_path, monkeypatch
         request_api(body=_config(), status=503)
         assert request_api("/" + active.name, owner=OTHER)["status"] == "running"
         assert active.exists()
+
+
+@pytest.mark.parametrize("budget", ["MAX_EXPORT", "MAX_BYTES"])
+def test_resuming_at_exact_budget_matches_fresh_run(
+    request_api, tmp_path, monkeypatch, budget
+):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    baseline = request_api(body=_config())["id"]
+    _wait_for_worker()
+    folder = tmp_path / "experiments" / OWNER / baseline
+    allowance = sum(
+        p.stat().st_size
+        for p in folder.glob("*.json")
+        if p.name != "state.json"
+        and (budget == "MAX_BYTES" or not p.name.startswith("trial-"))
+    )
+    monkeypatch.setattr(hosted_experiments, budget, allowance)
+    fresh = request_api(body=_config())["id"]
+    _wait_for_worker()
+    assert request_api("/" + fresh)["status"] == "completed"
+    restart = _stored(tmp_path, OWNER, 42, "running")
+    (restart / "config.json").write_bytes((folder / "config.json").read_bytes())
+    for p in folder.glob("*-0000*.json"):
+        (restart / p.name).write_bytes(p.read_bytes())
+    request_api(f"/{restart.name}/resume", body={})
+    _wait_for_worker()
+    result = request_api("/" + restart.name)
+    assert result["status"] == "completed"
+    assert result["results"] == request_api("/" + fresh)["results"]
+
+
+def test_partial_quota_failure_preserves_counts_and_does_not_retry(
+    request_api, tmp_path, monkeypatch
+):
+    cfg = _config()
+    calls = []
+
+    def evaluate(config, scenario, task, robot):
+        calls.append(scenario["index"])
+        return _trial(config, scenario, task, robot)
+
+    monkeypatch.setattr(experiments, "evaluate", evaluate)
+    limit = sum(
+        len(json.dumps(value, separators=(",", ":")))
+        for value in (cfg, _sample(cfg, 0))
+    )
+    monkeypatch.setattr(hosted_experiments, "MAX_EXPORT", limit)
+    monkeypatch.setattr(hosted_experiments, "MAX_PER_OWNER", 1)
+    job = request_api(body=cfg)["id"]
+    _wait_for_worker()
+    report = request_api("/" + job)
+    assert report["status"] == "error" and report["resumable"] is False
+    assert report["total"] == 2 and report["sampledScenarios"] == 1
+    assert report["summary"]["cup/stretch"]["completed"] == 1
+    assert "fewer" in report["error"] and "export" in report["error"].lower()
+    assert request_api(f"/{job}/export")["report"] == report
+    assert len(request_api(f"/{job}/csv")) == 1
+    error = request_api(f"/{job}/resume", body={}, status=400)
+    assert error["error"] == report["error"]
+    assert request_api("/" + job) == report and calls == [0]
+    # A terminal capacity failure cannot permanently consume the only slot.
+    replacement = request_api(body=dict(cfg, repetitions=1))["id"]
+    _wait_for_worker()
+    assert request_api("/" + replacement)["status"] == "completed"
+    assert not (tmp_path / "experiments" / OWNER / job).exists()
+
+
+def test_hosted_json_preserves_values_within_compact_budget(request_api, monkeypatch):
+    cfg = _config()
+    records = [cfg, _sample(cfg, 0), _sample(cfg, 1)]
+    budget = sum(
+        len(json.dumps(row, separators=(",", ":")).encode()) for row in records
+    )
+    monkeypatch.setattr(hosted_experiments, "MAX_EXPORT", budget)
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    job = request_api(body=cfg)["id"]
+    _wait_for_worker()
+    export = request_api(f"/{job}/export")
+    assert export["report"]["status"] == "completed"
+    assert export["config"] == cfg
+    assert export["scenarios"] == records[1:]
+
+
+def test_rejected_config_cannot_evict_an_existing_archive(
+    request_api, tmp_path, monkeypatch
+):
+    saved = _stored(tmp_path, OWNER, 1)
+    before = (saved / "state.json").read_bytes()
+    monkeypatch.setattr(hosted_experiments, "MAX_PER_OWNER", 1)
+    monkeypatch.setattr(
+        hosted_experiments, "MAX_EXPORT", (saved / "config.json").stat().st_size
+    )
+    oversized = _config()
+    oversized["source"]["note"] = "x" * 200
+    error = request_api(body=oversized, status=400)
+    assert "configuration" in error["error"]
+    assert (saved / "state.json").read_bytes() == before
+
+
+def test_interrupted_after_scenario_commit_recovers_exact_progress(
+    request_api, tmp_path, monkeypatch
+):
+    folder = _stored(tmp_path, OWNER, 7, "running")
+    cfg = dict(_config(), repetitions=3)
+    experiments.write(folder / "config.json", cfg)
+    first = dict(_sample(cfg, 0), rejections=7)
+    experiments.write(folder / "scenario-0000.json", first)
+    experiments.write(
+        folder / "trial-0000-cup-stretch.json", _trial(cfg, first, "cup", "stretch")
+    )
+    experiments.write(
+        folder / "state.json",
+        {
+            "id": folder.name,
+            "status": "running",
+            "total": 3,
+            "sampledScenarios": 1,
+            "generationExhausted": 0,
+            "generationRejections": 7,
+        },
+    )
+    # The worker died after publishing the second layout but before updating state.
+    experiments.write(
+        folder / "scenario-0001.json",
+        {
+            "index": 1,
+            "status": "generation_exhausted",
+            "rejections": 200,
+            "objects": [],
+        },
+    )
+    key = "/" + folder.name
+    interrupted = request_api(key)
+    assert interrupted["status"] == "interrupted"
+    assert interrupted["sampledScenarios"] == 2
+    assert interrupted["generationExhausted"] == 1
+    assert interrupted["generationRejections"] == 207
+    assert request_api(key + "/export")["report"] == interrupted
+
+    writes, evaluated = [], []
+    write = experiments.write
+
+    def record(path, data, **kwargs):
+        if path.name == "state.json" and data["status"] == "running":
+            writes.append(data.get("sampledScenarios"))
+        return write(path, data, **kwargs)
+
+    def evaluate(config, scenario, task, robot):
+        evaluated.append(scenario["index"])
+        return _trial(config, scenario, task, robot)
+
+    monkeypatch.setattr(experiments, "write", record)
+    monkeypatch.setattr(experiments, "evaluate", evaluate)
+    request_api(key + "/resume", body={})
+    _wait_for_worker()
+    assert writes == [2, 3]
+    assert evaluated == [2]
+    result = request_api(key)
+    assert result["generationExhausted"] == 1 and result["generationRejections"] == 207
+    assert result["summary"]["cup/stretch"]["evaluated"] == 2
+
+
+@pytest.mark.parametrize("damage", ["hash", "index", "missing"])
+def test_resume_rejects_damaged_layout_before_publishing_running(
+    request_api, tmp_path, monkeypatch, damage
+):
+    folder = _stored(tmp_path, OWNER, 8, "cancelled")
+    scenario = _sample(_config(), 0)
+    scenario["hash"] = experiments.digest(scenario)
+    if damage == "hash":
+        scenario["objects"].append({"id": "changed"})
+    elif damage == "index":
+        scenario["index"] = 1
+    if damage != "missing":
+        experiments.write(folder / "scenario-0000.json", scenario)
+    experiments.write(
+        folder / "trial-0000-cup-stretch.json",
+        _trial(_config(), _sample(_config(), 0), "cup", "stretch"),
+    )
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    error = request_api(f"/{folder.name}/resume", body={}, status=400)
+    assert "scenario" in error["error"].lower()
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+
+def test_missing_trial_cannot_produce_a_complete_report(request_api, tmp_path, monkeypatch):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    ident = request_api(body=_config())["id"]
+    _wait_for_worker()
+    folder = tmp_path / "experiments" / OWNER / ident
+    (folder / "trial-0001-cup-stretch.json").unlink()
+    for suffix in ("", "/csv", "/export"):
+        failure = request_api("/" + ident + suffix, status=400)
+        assert "incomplete" in failure["error"]
+
+
+def test_missing_exhausted_layout_in_legacy_export(request_api, tmp_path, monkeypatch):
+    def sample(config, index):
+        scene = _sample(config, index)
+        if index:
+            scene["status"] = "generation_exhausted"
+        return scene
+
+    monkeypatch.setattr(experiments, "sample", sample)
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    ident = request_api(body=_config())["id"]
+    _wait_for_worker()
+    folder = tmp_path / "experiments" / OWNER / ident
+    state = folder / "state.json"
+    previous = json.loads(state.read_bytes())
+    previous.pop("sampledScenarios")
+    experiments.write(state, previous)
+    path = "/" + ident + "/export"
+    assert len(request_api(path)["scenarios"]) == 2
+    (folder / "scenario-0001.json").unlink()
+    assert "scenario" in request_api(path, status=400)["error"]
+
+
+def test_damaged_frozen_scenario_blocks_replay_and_export_but_preserves_rows(
+    request_api, tmp_path, monkeypatch
+):
+    def sample(cfg, index):
+        scene = _sample(cfg, index)
+        return dict(scene, hash=experiments.digest(scene))
+
+    monkeypatch.setattr(experiments, "sample", sample)
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    ident = request_api(body=_config())["id"]
+    _wait_for_worker()
+    key = "/" + ident
+    replay = key + "/trial-0000-cup-stretch"
+    assert request_api(replay)["scenario"] == sample({}, 0)
+    assert len(request_api(key + "/export")["scenarios"]) == 2
+    corrupted = dict(sample({}, 0), objects=[{"id": "wrong"}])
+    experiments.write(
+        tmp_path / "experiments" / OWNER / ident / "scenario-0000.json", corrupted
+    )
+    for path in (replay, key + "/export"):
+        assert "scenario" in request_api(path, status=400)["error"].lower()
+    assert len(request_api(key + "/csv")) == 2
+    assert request_api(key)["summary"]["cup/stretch"]["evaluated"] == 2

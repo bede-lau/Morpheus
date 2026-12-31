@@ -78,6 +78,37 @@ def playback(page, control, timeline):
     )
 
 
+def check_replay_controls(page, *, experiment):
+    """Probe real hit targets without starting another run or changing playback."""
+    original = page.viewport_size
+    try:
+        for size in (original, {"width": 320, "height": 568}, {"width": 667, "height": 375}):
+            page.set_viewport_size(size)
+            page.evaluate("window.scrollTo(0, 0)")
+            if experiment:
+                expect(page.locator('.task-list [aria-selected="true"]')).to_have_count(0)
+                controls = page.get_by_role("region", name="Robustness experiments")
+                toolbar = page.get_by_role("group", name="Scene display")
+                a, b = controls.bounding_box(), toolbar.bounding_box()
+                require(
+                    a and b and (
+                        a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"]
+                        or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"]
+                    ),
+                    f"Experiment controls obscure the scene toolbar at {size}",
+                )
+                button(page, "Show experiments").click(trial=True, timeout=5000)
+                button(page, "Play replay").click(trial=True, timeout=5000)
+            else:
+                button(page, "Replay").click(trial=True, timeout=5000)
+                page.get_by_role("link", name="Link to this run").click(trial=True, timeout=5000)
+            require(page.evaluate("document.documentElement.scrollWidth <= innerWidth"),
+                    f"Replay overflows the viewport at {size}")
+    finally:
+        page.set_viewport_size(original)
+        page.evaluate("window.scrollTo(0, 0)")
+
+
 def open_panel(page, path):
     page.locator(".ws-setup summary").filter(has_text=re.compile("^Room")).click()
     return click_api(page, button(page, "Robustness"), path, "GET")
@@ -171,6 +202,7 @@ def experiments(page, args):
     expect(button(page, "Play replay")).to_be_enabled(timeout=60000)
     expect(panel.get_by_role("alert")).to_have_count(0)
     button(panel, "Hide panel").click()
+    check_replay_controls(page, experiment=True)
     playback(page, button(page, "Play replay"), "Replay timeline")
     page.screenshot(path=args.out / "trial.png")
     check_isolation(page, args.url + path)
@@ -266,6 +298,7 @@ def discovery(page, args):
     ).to_be_visible()
     expect(progress.locator("li[data-state=verified]")).to_have_count(2)
     page.locator(".discover-stage canvas").first.wait_for()
+    check_replay_controls(page, experiment=False)
     playback(page, button(page, "Replay"), "Scrub replay")
     button(page, "Pause").click()
     expect(button(page, "Resume")).to_be_visible()

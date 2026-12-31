@@ -72,10 +72,19 @@ def digest(value):
     ).hexdigest()
 
 
-def write(path, value, *, limit=None):
-    data = json.dumps(value, allow_nan=False).encode()
+class StorageLimit(ValueError):
+    """A fixed per-campaign limit that retrying the same trial cannot fix."""
+
+
+def encode(value, *, compact=False):
+    separators = (",", ":") if compact else None
+    return json.dumps(value, allow_nan=False, separators=separators).encode()
+
+
+def write(path, value, *, limit=None, compact=False):
+    data = encode(value, compact=compact)
     if limit is not None and len(data) > limit:
-        raise ValueError("Experiment storage limit reached")
+        raise StorageLimit("Experiment storage limit reached")
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(data)
@@ -858,6 +867,37 @@ def verify_dependencies(config):
             raise ValueError("Companion collider changed")
 
 
+def read_scenario(path, index):
+    if path.name != f"scenario-{index:04}.json":
+        raise ValueError("Missing saved scenario")
+    scenario = json.loads(path.read_bytes())
+    if not isinstance(scenario, dict) or scenario.get("index") != index:
+        raise ValueError("Saved scenario index does not match its file")
+    if "hash" in scenario and scenario["hash"] != digest(
+        {k: v for k, v in scenario.items() if k != "hash"}
+    ):
+        raise ValueError("Saved scenario changed. Start a new experiment.")
+    return scenario
+
+
+def saved_progress(root):
+    # Scenario files are committed before the progress report. An interrupted
+    # state can therefore lag the durable layouts by one or more records.
+    sampled = exhausted = rejected = 0
+    for path in sorted(root.glob("scenario-*.json")):
+        scenario = read_scenario(path, sampled)
+        sampled += 1
+        exhausted += scenario["status"] == "generation_exhausted"
+        rejected += scenario["rejections"]
+    if any(int(p.name.split("-")[1]) >= sampled for p in root.glob("trial-*.json")):
+        raise ValueError("Missing saved scenario for a recorded trial")
+    return {
+        "sampledScenarios": sampled,
+        "generationExhausted": exhausted,
+        "generationRejections": rejected,
+    }
+
+
 class Store:
     verify_replay_assets = False
 
@@ -886,6 +926,7 @@ class Store:
             state = json.loads((root / "state.json").read_text())
             if state.get("status") == "running" and not self._running(ident):
                 state["status"] = "interrupted"
+                state.update(saved_progress(root))
         results = []
         for p in sorted(root.glob("trial-*.json")):
             row = json.loads(p.read_text())
@@ -895,8 +936,23 @@ class Store:
         state["summary"] = summary(results)
         return state
 
+    def send_export(self, handler, ident):
+        folder = self.path(ident)
+        handler._json(
+            200,
+            {
+                "config": json.loads((folder / "config.json").read_text()),
+                "report": self.get(ident),
+                "scenarios": [
+                    read_scenario(path, index)
+                    for index, path in enumerate(sorted(folder.glob("scenario-*.json")))
+                ],
+            },
+        )
+
     def _admit(self, root, config, *, resume):
-        """Hosted stores reserve worker capacity before publishing a campaign."""
+        """Recover durable progress before publishing a running state."""
+        return saved_progress(root) if resume else {}
 
     def _artifact(self, path, value):
         write(path, value)
@@ -921,7 +977,7 @@ class Store:
                 config = freeze(body, self.scene_path)
                 ident = uuid.uuid4().hex
                 root = self.path(ident)
-            self._admit(root, config, resume=resume)
+            progress = self._admit(root, config, resume=resume)
             if not resume:
                 self._artifact(root / "config.json", config)
             (root / "cancel").unlink(missing_ok=True)
@@ -930,6 +986,7 @@ class Store:
                 {
                     "id": ident,
                     "status": "running",
+                    **progress,
                     "total": config["repetitions"]
                     * len(config["tasks"])
                     * len(config["robots"]),
@@ -937,7 +994,9 @@ class Store:
             )
             ACTIVE["root"] = str(self.root.resolve())
             ACTIVE["id"] = ident
-            threading.Thread(target=self.run, args=(ident, config), daemon=True).start()
+            threading.Thread(
+                target=self.run, args=(ident, config, progress), daemon=True
+            ).start()
             return {"id": ident}
         except Exception:
             if ACTIVE.get("id") == ident:
@@ -946,10 +1005,13 @@ class Store:
             self._release()
             raise
 
-    def run(self, ident, config):
+    def run(self, ident, config, progress=None):
         root = self.path(ident)
-        exhausted = 0
-        rejected = 0
+        total = config["repetitions"] * len(config["tasks"]) * len(config["robots"])
+        progress = progress or {}
+        sampled = progress.get("sampledScenarios", 0)
+        exhausted = progress.get("generationExhausted", 0)
+        rejected = progress.get("generationRejections", 0)
         status = "completed"
         try:
             verify_dependencies(config)
@@ -958,27 +1020,33 @@ class Store:
                     status = "cancelled"
                     break
                 scenario_path = root / f"scenario-{i:04}.json"
-                if scenario_path.exists():
-                    scenario = json.loads(scenario_path.read_text())
+                if i < sampled and all(
+                    (root / f"trial-{i:04}-{task}-{robot}.json").exists()
+                    for task in config["tasks"]
+                    for robot in config["robots"]
+                ):
+                    continue
+                if i < sampled or scenario_path.exists():
+                    scenario = read_scenario(scenario_path, i)
                 else:
                     scenario = sample(config, i)
                     self._artifact(scenario_path, scenario)
-                rejected += scenario["rejections"]
-                write(
-                    root / "state.json",
-                    {
-                        "id": ident,
-                        "status": "running",
-                        "total": config["repetitions"]
-                        * len(config["tasks"])
-                        * len(config["robots"]),
-                        "sampledScenarios": i + 1,
-                        "generationExhausted": exhausted,
-                        "generationRejections": rejected,
-                    },
-                )
+                if i >= sampled:
+                    sampled = i + 1
+                    rejected += scenario["rejections"]
+                    exhausted += scenario["status"] != "valid"
+                    write(
+                        root / "state.json",
+                        {
+                            "id": ident,
+                            "status": "running",
+                            "total": total,
+                            "sampledScenarios": sampled,
+                            "generationExhausted": exhausted,
+                            "generationRejections": rejected,
+                        },
+                    )
                 if scenario["status"] != "valid":
-                    exhausted += 1
                     continue
                 for task in config["tasks"]:
                     for robot in config["robots"]:
@@ -1004,17 +1072,23 @@ class Store:
                 {
                     "id": ident,
                     "status": status,
-                    "total": config["repetitions"]
-                    * len(config["tasks"])
-                    * len(config["robots"]),
+                    "total": total,
+                    "sampledScenarios": sampled,
                     "generationExhausted": exhausted,
                     "generationRejections": rejected,
                 },
             )
         except Exception as exc:  # noqa: BLE001 -- retain unexpected evaluator failures as explicit trial/job errors
-            write(
-                root / "state.json", {"id": ident, "status": "error", "error": str(exc)}
-            )
+            state = {"id": ident, "status": "error", "error": str(exc), "total": total}
+            if isinstance(exc, StorageLimit):
+                state.update(
+                    resumable=False,
+                    errorCode="storage_limit",
+                    sampledScenarios=sampled,
+                    generationExhausted=exhausted,
+                    generationRejections=rejected,
+                )
+            write(root / "state.json", state)
         finally:
             if ACTIVE.get("id") == ident and ACTIVE.get("root") == str(self.root.resolve()):
                 ACTIVE["root"] = None
@@ -1095,14 +1169,8 @@ def handle(handler, method, path, body=None, *, store=None):
                 handler._send(200, stream.getvalue().encode(), "text/csv")
                 return True
             elif len(parts) == 4 and parts[3] == "export" and method == "GET":
-                result = {
-                    "config": json.loads((folder / "config.json").read_text()),
-                    "report": store.get(ident),
-                    "scenarios": [
-                        json.loads(p.read_text())
-                        for p in sorted(folder.glob("scenario-*.json"))
-                    ],
-                }
+                store.send_export(handler, ident)
+                return True
             elif (
                 len(parts) == 4
                 and re.fullmatch(
@@ -1116,8 +1184,9 @@ def handle(handler, method, path, body=None, *, store=None):
                     verify_assets(config)
                 result = {
                     "trial": trial,
-                    "scenario": json.loads(
-                        (folder / f"scenario-{trial['scenario']:04}.json").read_text()
+                    "scenario": read_scenario(
+                        folder / f"scenario-{trial['scenario']:04}.json",
+                        trial["scenario"],
                     ),
                     "source": config["source"],
                 }

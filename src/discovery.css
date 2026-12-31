@@ -95,11 +95,28 @@
   .with-camera .discover-camera{order:3;border-left:0;border-top:1px solid var(--line)}.with-camera .discover-replay{order:2}.discover-camera-body{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){
   .discover-grid>.discover-stage{order:-1;display:contents}
+  .discover-grid .panel-foot{bottom:calc(62px + env(safe-area-inset-bottom))}
   .discover-stage>.stage{order:-3;position:sticky;top:var(--chrome);z-index:20;height:40dvh;min-height:260px}
   .discover-stage>.discover-replay{order:-2;position:sticky;top:calc(var(--chrome) + max(40dvh,260px));z-index:20;flex-wrap:wrap}
   .discover-camera{order:3;border:0;border-top:1px solid var(--line);overflow:visible}
   .discover-preview{padding:20px}
   .app .stage-bottom small.float{display:none}
+}
+/* A pinned scene and replay bar can leave no space for results on short phones. */
+@media(min-width:761px){
+  .studio.discover-grid{min-height:0}
+}
+@media(max-width:760px) and (max-height:740px){
+  html:has(.studio.discover-grid){scroll-padding-top:calc(var(--chrome) + 8px)}
+  .discover-stage>.stage,.discover-stage>.discover-replay{position:relative;top:auto;z-index:auto}
+  .discover-stage>.stage{min-height:min(260px,calc(100dvh - var(--chrome) - 138px))}
+}
+@media(max-width:760px) and (max-height:480px){
+  html:has(.studio.discover-grid){scroll-padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+  html:has(.discover-grid .panel-foot .primary){scroll-padding-bottom:calc(158px + env(safe-area-inset-bottom))}
+  .discover-grid .panel-foot{position:static}
+  .discover-grid .panel-foot:has(.primary){position:fixed;inset-inline:0}
+  .discover-grid .panel-body:has(+ .panel-foot .primary){padding-bottom:116px}
 }
 .app .discover-own{display:grid;gap:8px}
 .app .discover-own h3{margin:0}

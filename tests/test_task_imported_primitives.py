@@ -16,7 +16,8 @@ from pipeline.training.discovery_service import DiscoveryJobs, register_discover
 from pipeline.training.task_demo_room import PROMPT
 
 
-def import_room(folder, *, visible_table=True, mug="blue mug", color=(0.18, 0.39, 0.83)):
+def import_room(folder, *, visible_table=True, mug="blue mug", color=(0.18, 0.39, 0.83),
+                second_blue_cylinder=False, diameter=0.058):
     if not (Path(__file__).resolve().parents[1] / ".morpheus/assets/g1/robot/g1_12dof.xml").is_file():
         pytest.skip("needs the G1 simulation model")
     jobs = DiscoveryJobs(folder)
@@ -104,7 +105,7 @@ def import_room(folder, *, visible_table=True, mug="blue mug", color=(0.18, 0.39
                     mug,
                     (0.05, -0.31),
                     "cylinder",
-                    (0.058, 0.058, 0.061),
+                    (diameter, diameter, 0.061),
                     0.10,
                     color,
                 ),
@@ -119,10 +120,10 @@ def import_room(folder, *, visible_table=True, mug="blue mug", color=(0.18, 0.39
                 prop(
                     "distractor",
                     (-0.17, 0.29),
-                    "box",
-                    (0.050, 0.044, 0.046),
+                    "cylinder" if second_blue_cylinder else "box",
+                    (0.050, 0.050 if second_blue_cylinder else 0.044, 0.046),
                     0.065,
-                    (0.20, 0.66, 0.31),
+                    color if second_blue_cylinder else (0.20, 0.66, 0.31),
                 ),
             ],
         }
@@ -203,6 +204,9 @@ def test_imported_primitives_persist_and_replay(tmp_path):
     ("mug", (.8, .2, .2), False),
     ("blue mug", (.8, .2, .2), False),
     ("blue mug", (.18, .39, .83), True),
+    ("mug", (.18, .39, .83), True),
+    ("cup", (.18, .39, .83), False),
+    ("red mug", (.18, .39, .83), False),
 ])
 def test_example_needs_a_compatible_blue_mug(tmp_path, label, color, suggested):
     from pipeline.training.discovery_service import public_room
@@ -210,6 +214,21 @@ def test_example_needs_a_compatible_blue_mug(tmp_path, label, color, suggested):
     record = import_room(tmp_path, mug=label, color=color)
     examples = public_room(record["id"], DiscoveryJobs(tmp_path).rooms)["step_examples"]
     assert (PROMPT in examples) == suggested
+
+
+def test_example_withheld_if_the_reviewed_mug_does_not_fit_the_gripper(tmp_path):
+    from pipeline.training.discovery_service import public_room
+
+    record = import_room(tmp_path, mug="mug", diameter=0.096)
+    room = public_room(record["id"], DiscoveryJobs(tmp_path).rooms)
+    assert room["check"]["ready"] and PROMPT not in room["step_examples"]
+
+
+def test_example_withheld_if_the_camera_cannot_distinguish_two_blue_cylinders(tmp_path):
+    from pipeline.training.discovery_service import public_room
+
+    record = import_room(tmp_path, mug="mug", second_blue_cylinder=True)
+    assert PROMPT not in public_room(record["id"], DiscoveryJobs(tmp_path).rooms)["step_examples"]
 
 
 def test_landmark_names_alone_cannot_select_indistinguishable_objects(tmp_path):

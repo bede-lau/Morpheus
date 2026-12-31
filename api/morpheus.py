@@ -120,7 +120,15 @@ def app(environ, start_response):
                 except (ValueError, OSError, EOFError, zlib.error):
                     return failure(start_response, "400 Bad Request", "Invalid compressed request")
             if remote:
-                railway_proxy.forward(req, host)
+                download = railway_proxy.forward(req, host)
+                if download is not None:
+                    try:
+                        start_response(req.status, req.response_headers)
+                    except BaseException:
+                        download.close()
+                        raise
+                    # WSGI owns the response file, including on client disconnect.
+                    return download
             elif method in {"GET", "HEAD"}:
                 req.do_GET()
             elif method == "OPTIONS":

@@ -206,7 +206,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
     }catch(e){
       const message=e instanceof Error?e.message:'Discovery could not start.';
       setError(hostedChore&&e instanceof ServiceDown
-        ?message+' The run may have started. Trying again could start a second run.':message);
+        ?message+' Try again to reconnect if the chore is still running. If it has finished, trying again starts a new run.':message);
     }
     finally{setSubmitting(false);}
   }
@@ -284,7 +284,9 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
           {!hostedChore&&!run&&!live&&<div className="panel-head"><h1>Discover skills</h1>
             <p>Describe one job for the G1. It works out how to do it in simulation, then proves it from starts it has not seen.</p></div>}
           {offline&&<Offline onRetry={()=>setRetry(n=>n+1)}/>}
-          {reconnecting&&<Notice tone="warn" role="status">Reconnecting to the simulator. What you see here may be out of date.</Notice>}
+          {reconnecting&&<Notice tone="warn" role="status">Reconnecting to the simulator. What you see here may be out of date.
+            <button type="button" className="link" onClick={()=>setReadRetry(n=>n+1)}>Retry now</button>
+          </Notice>}
           {error&&<p role="alert">{error}</p>}
           {hostedChore&&choreError&&<Notice tone="warn" role="alert"><p>{choreError}</p>
             <button type="button" className="link" onClick={()=>{setSetupError('');setLayout(undefined);setRetry(n=>n+1);}}>Retry setup</button>
@@ -441,7 +443,10 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
           </div>
           </>}
         </div>
-        <div className="panel-foot">
+        <div className="panel-foot" onClickCapture={event=>{
+          // A fast response can replace Discover with Stop or Retry between clicks.
+          if(hostedChore&&event.detail>1){event.preventDefault();event.stopPropagation();}
+        }}>
           {hostedChore&&id&&error?<div className="row">
             <button className="primary grow" type="button" onClick={()=>{setError('');setReadRetry(n=>n+1);}}>Retry loading run</button>
             <a href={choreHref} className="btn">Open Chore</a>
@@ -512,7 +517,10 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
         {trace&&<CameraFeed trace={trace} time={time} onScrub={value=>playback({type:'scrub',time:value})}/>}
         {frames.length>0&&(!live||run?.kind!=='steps'||canReplay(run,attempt))&&<div className="player discover-replay">
           {canReplay(run,attempt)&&<>
-            <button type="button" className={playing||started&&time<end?'':'primary'} onClick={()=>playback({type:'replay'})} disabled={playing}><RotateCcw size={16} aria-hidden="true"/>Replay</button>
+            <button type="button" className={playing||started&&time<end?'':'primary'} onClick={()=>{
+              if(window.matchMedia('(max-width:760px) and (max-height:740px)').matches)window.scrollTo({top:0});
+              playback({type:'replay'});
+            }} disabled={playing}><RotateCcw size={16} aria-hidden="true"/>Replay</button>
             {(playing||started&&time<end)&&<button type="button" onClick={()=>playback(playing?{type:'pause'}:{type:'resume',end})}>
               {playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{playing?'Pause':'Resume'}</button>}
           </>}

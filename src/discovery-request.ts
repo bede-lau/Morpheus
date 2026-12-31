@@ -72,7 +72,7 @@ export async function request<T>(path:string,options?:RequestInit):Promise<T>{
     if(!response.ok){
       const failure=await response.json().catch(()=>null) as {error?:string}|null;
       const message=failure?.error??`The discovery service returned ${response.status}.`;
-      if([502,503,504].includes(response.status)||response.status>=500&&(!failure||path===''))throw new ServiceDown(message);
+      if([502,503,504].includes(response.status)||response.status>=500&&(!failure||path===''||choreRead.test(path)))throw new ServiceDown(message);
       throw new Error(message);
     }
     // A connection can drop after fetch resolves, while a large replay is streaming.
@@ -99,8 +99,13 @@ export function watchDiscoveryRun(id:string,events:{
   onError:(message:string)=>void;
 }){
   const abort=new AbortController();
-  let timer:ReturnType<typeof setTimeout>|undefined, lost=false;
+  let timer:ReturnType<typeof setTimeout>|undefined, failures=0;
   let nominal:Run['frames']|undefined;
+  function retry(){
+    clearTimeout(timer);
+    if(typeof window!=='undefined')window.removeEventListener('online',retry);
+    if(!abort.signal.aborted)void poll();
+  }
   async function poll(){
     try{
       const result=await request<Run>('/'+id+(nominal?'?have_replay=1':''),{cache:'no-store',signal:abort.signal});
@@ -109,18 +114,24 @@ export function watchDiscoveryRun(id:string,events:{
         if(result.frames.length>1)nominal=result.frames;
         else if(nominal)result.frames=nominal;
       }
-      events.onRun(result,lost);
-      lost=false;
+      events.onRun(result,failures>0);
+      failures=0;
       if(result.status==='refine')timer=setTimeout(poll,nominal?1200:400);
     }catch(error){
       if(abort.signal.aborted)return;
       if(error instanceof ServiceDown){
-        lost=true;
+        failures++;
         events.onDisconnect();
-        timer=setTimeout(poll,1500);
+        // Keep brief interruptions responsive, then back off during a prolonged outage.
+        if(typeof window!=='undefined')window.addEventListener('online',retry);
+        const delay=1500*2**Math.min(4,Math.max(0,failures-2));
+        timer=setTimeout(retry,typeof navigator!=='undefined'&&navigator.onLine===false?30000:delay);
       }else events.onError(error instanceof Error?error.message:'Could not read the run.');
     }
   }
   void poll();
-  return ()=>{abort.abort();clearTimeout(timer);};
+  return ()=>{
+    abort.abort();clearTimeout(timer);
+    if(typeof window!=='undefined')window.removeEventListener('online',retry);
+  };
 }
