@@ -118,6 +118,10 @@ const id = 'a'.repeat(32);
 const trial = { scenario: 7, task: 'bowl', robot: 'stretch', status: 'completed' };
 
 function useStorage(t:TestContext){
+  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const locks={request:(_key:string,_options:unknown,claim:()=>unknown)=>claim()};
+  Object.defineProperty(globalThis,'navigator',{value:{locks},configurable:true});
+  t.after(()=>{if(original)Object.defineProperty(globalThis,'navigator',original);else Reflect.deleteProperty(globalThis,'navigator')});
   const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   const entries=new Map<string,string>();
   const storage={
@@ -129,6 +133,23 @@ function useStorage(t:TestContext){
   t.after(()=>{if(previous)Object.defineProperty(globalThis,'localStorage',previous);else Reflect.deleteProperty(globalThis,'localStorage')});
   return storage;
 }
+
+test('missing or denied Web Locks leave existing hosted experiment receipts intact',async t=>{
+  const storage=useStorage(t),key=experimentKeys('owner').run,signal=new AbortController().signal;
+  const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({id,status:'completed'}));
+  storage.setItem(key,id);
+  for(const locks of [undefined,{request(){throw new DOMException('Blocked','SecurityError')}}]){
+    Object.defineProperty(globalThis,'navigator',{value:{locks},configurable:true});
+    await assert.rejects(startExperiment(key,id,{},signal,true),/Web Locks/);
+    assert.equal(storage.getItem(key),id);
+    assert.equal(pendingExperiment(key),'');
+  }
+  assert.equal(fetch.mock.calls.length,0);
+  const receipt='b'.repeat(32);
+  storage.setItem(key+':pending',receipt);
+  assert.equal((await recoverExperiment(key,receipt,signal)).id,id);
+  assert.equal(fetch.mock.calls.length,1);
+});
 
 test('a hosted start saves a separate owner-scoped request key before POST and recovers by GET only',async t=>{
   const storage=useStorage(t),key=experimentKeys('a').run,signal=new AbortController().signal;

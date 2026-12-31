@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { choreRequestAllowed, request, ServiceDown, verifyChoreResponse, watchDiscoveryRun } from './discovery-request';
+import { choreRequestAllowed, lastChoreLaunch, launchChore, recoverChore, request, ServiceDown, UnconfirmedChore, verifyChoreResponse, watchDiscoveryRun } from './discovery-request';
 import { CHORE_TASK, choreLaunch } from './hosted';
 
 test('hosted Chore accepts only scene, plan, explicit G1 launch, replay and cancel',()=>{
@@ -12,6 +12,16 @@ test('hosted Chore accepts only scene, plan, explicit G1 launch, replay and canc
     assert.equal(choreRequestAllowed(read,post({})),false);
   }
   assert.ok(choreRequestAllowed('',post(choreLaunch)));
+  const key='a'.repeat(32);
+  assert.ok(choreRequestAllowed('',post({...choreLaunch,clientRequestId:key})));
+  assert.ok(choreRequestAllowed('/requests/'+key));
+  assert.equal(choreRequestAllowed('/requests/'+key,post({})),false);
+  assert.equal(choreRequestAllowed('',post({...choreLaunch,clientRequestId:key,room:'kitchen'})),false);
+  assert.equal(choreRequestAllowed('',post({...choreLaunch,clientRequestId:key,seed:1})),false);
+  for(const clientRequestId of [null,[key],key.slice(1),key+'1',key.toUpperCase(),key+'?x=1','../'+key]){
+    assert.equal(choreRequestAllowed('',post({...choreLaunch,clientRequestId})),false);
+    if(!Array.isArray(clientRequestId))assert.equal(choreRequestAllowed('/requests/'+clientRequestId),false);
+  }
   assert.ok(choreRequestAllowed('/steps',post({task:CHORE_TASK})));
   assert.ok(choreRequestAllowed(path+'/cancel',post({})));
   for(const extra of [{room:'kitchen'},{task:'Pick up the cup'},{robot:'go2'},{controller:'vision'},{seed:42}]){
@@ -37,6 +47,11 @@ test('hosted replays remain bound to the requested ID, room, task and robot',()=
   assert.throws(()=>verifyChoreResponse('/'+id,{...recording,hosted_scene:{...scene,name:'kitchen'}}),/does not match/);
   verifyChoreResponse('/'+id+'?have_replay=1',{...recording,frames:[]});
   verifyChoreResponse('',{id,status:'refine'});
+  const receipt='/requests/'+'a'.repeat(32);
+  for(const status of ['refine','passed','failed'])verifyChoreResponse(receipt,{id,status});
+  for(const data of [{id},{id:'bad',status:'passed'},{id,status:'done'},{id,status:['passed']}]){
+    assert.throws(()=>verifyChoreResponse(receipt,data),/confirm/);
+  }
   for(const change of [{id:'e'.repeat(24)},{room:'workshop'},{robot:'go2'},{task:'other'},{kind:'push'},
     {controller:'vision'},{status:'done'},{frames:null},{steps:[null]},
     {frames:[{time:0,geoms:[],objects:[{asset:'unavailable'}]}]},
@@ -46,6 +61,124 @@ test('hosted replays remain bound to the requested ID, room, task and robot',()=
   assert.throws(()=>verifyChoreResponse('',{id:'wrong'}),/run link/);
   assert.throws(()=>verifyChoreResponse('/steps',{steps:[null]}),/plan/);
   assert.throws(()=>verifyChoreResponse('/examples?room=sequence-demo',{scene:{name:'kitchen'}}),/scene/);
+});
+
+function useStorage(t:TestContext,browser:object={locks:{request:(_key:string,start:()=>Promise<unknown>)=>start()}}){
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:browser});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'navigator',previous);else Reflect.deleteProperty(globalThis,'navigator');});
+  const storage=new Map<string,string>();
+  const old=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>storage.set(key,value),
+  }});
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'localStorage',old);else Reflect.deleteProperty(globalThis,'localStorage');});
+}
+
+test('a stale Chore tab follows a confirmed launch or warns about a newer lost reply without posting',async t=>{
+  useStorage(t);
+  const first={id:'1'.repeat(24)},next={id:'2'.repeat(24)};
+  const lost=async()=>{throw new ServiceDown('Missing reply');};
+  await launchChore('owner','',async()=>first);
+  assert.equal(lastChoreLaunch('other'),'');
+  assert.deepEqual(await launchChore('owner','',assert.fail),first);
+  await assert.rejects(launchChore('owner',first.id,async()=>{throw new Error('Busy');}),/Busy/);
+  assert.equal(lastChoreLaunch('owner'),first.id);
+  await assert.rejects(launchChore('owner',first.id,lost),/Missing reply/);
+  const pending=lastChoreLaunch('owner');
+  assert.match(pending,/^[0-9a-f]{32}$/);
+  await assert.rejects(launchChore('owner',first.id,assert.fail),/Another tab/);
+  await assert.rejects(launchChore('owner',pending,lost),/Missing reply/);
+  await assert.rejects(launchChore('owner',pending,assert.fail),/Another tab/);
+  assert.deepEqual(await launchChore('owner',lastChoreLaunch('owner'),async()=>next),next);
+  assert.equal(lastChoreLaunch('owner'),next.id);
+});
+
+test('an interrupted launch persists the key before posting and recovers by GET only',async t=>{
+  useStorage(t);
+  const id='a'.repeat(24),calls:string[]=[],signal=new AbortController().signal;
+  let key='';
+  t.mock.method(globalThis,'fetch',async(path:string,options:RequestInit)=>{
+    calls.push((options.method??'GET')+' '+path);
+    if(options.method==='POST'){
+      key=JSON.parse(String(options.body)).clientRequestId;
+      assert.match(key,/^[a-f0-9]{32}$/);
+      assert.equal(lastChoreLaunch('owner'),key);
+      assert.equal(lastChoreLaunch('other'),'');
+      assert.deepEqual(JSON.parse(String(options.body)),{...choreLaunch,clientRequestId:key});
+      throw new TypeError('Dropped reply');
+    }
+    if(calls.length===2)return Response.json({error:'Unknown'},{status:404});
+    return Response.json({id,status:'passed'});
+  });
+  await assert.rejects(launchChore('owner',''),e=>e instanceof UnconfirmedChore&&e.requestId===key);
+  await assert.rejects(recoverChore('owner','../'+key,signal),/Invalid/);
+  await assert.rejects(recoverChore('owner',key,signal),/Unknown/);
+  assert.equal(lastChoreLaunch('owner'),key);
+  assert.equal(await recoverChore('owner',key,signal),id);
+  assert.equal(lastChoreLaunch('owner'),id);
+  const newer='e'.repeat(24);
+  await launchChore('owner',id,async()=>({id:newer}));
+  await recoverChore('owner',key,signal);
+  assert.equal(lastChoreLaunch('owner'),newer);
+  const read='GET /api/training/discovery/requests/'+key;
+  assert.deepEqual(calls,['POST /api/training/discovery',read,read,read]);
+});
+
+test('a 408 preserves the launch receipt for read-only recovery',async t=>{
+  useStorage(t);
+  const id='f'.repeat(24);
+  const calls=t.mock.method(globalThis,'fetch',async(_:string,options:RequestInit)=>options.method==='POST'
+    ?Response.json({error:'Request timed out'},{status:408}):Response.json({id,status:'failed'}));
+  await assert.rejects(launchChore('owner',''),UnconfirmedChore);
+  const key=lastChoreLaunch('owner');
+  assert.match(key,/^[0-9a-f]{32}$/);
+  assert.equal(await recoverChore('owner',key,new AbortController().signal),id);
+  assert.equal(calls.mock.calls.length,2);
+});
+
+test('a full or silently blocked store stops the launch and leaves the saved run accessible',async t=>{
+  useStorage(t);
+  const id='1'.repeat(24);
+  await launchChore('owner','',async()=>({id}));
+  const calls=t.mock.method(globalThis,'fetch',async()=>Response.json({id}));
+  localStorage.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};
+  await assert.rejects(launchChore('owner',id),/Check browser storage/);
+  localStorage.setItem=()=>{};
+  await assert.rejects(launchChore('owner',id),/Check browser storage/);
+  assert.equal(calls.mock.calls.length,0);
+  assert.equal(lastChoreLaunch('owner'),id);
+});
+
+for(const mode of ['missing','denied','blocked getter']){
+  test(`Web Locks ${mode} prevent Chore writes and POSTs but allow replay and receipt recovery`,async t=>{
+    const denied=new DOMException('Storage blocked','SecurityError');
+    useStorage(t,mode==='missing'?{}:mode==='denied'?{locks:{request:async()=>{throw denied;}}}:{get locks(){throw denied;}});
+    const key='morpheus-chore-launch:locked',id='3'.repeat(24),receipt='4'.repeat(32);
+    localStorage.setItem(key,receipt);
+    const writes=t.mock.method(localStorage,'setItem');
+    const calls:string[]=[];
+    t.mock.method(globalThis,'fetch',async(path:string,options?:RequestInit)=>{
+      calls.push((options?.method??'GET')+' '+path);
+      return Response.json({id,status:'passed'});
+    });
+    await assert.rejects(launchChore('locked',receipt),/Open Morpheus directly.*allow site storage/);
+    assert.equal(writes.mock.calls.length,0);
+    assert.equal(lastChoreLaunch('locked'),receipt);
+    assert.deepEqual(calls,[]);
+    assert.equal(await recoverChore('locked',receipt,new AbortController().signal),id);
+    assert.equal(lastChoreLaunch('locked'),id);
+    await request('/'+id);
+    assert.deepEqual(calls,['GET /api/training/discovery/requests/'+receipt,'GET /api/training/discovery/'+id]);
+  });
+}
+
+test('a security error inside the Web Lock does not retry a submitted launch',async t=>{
+  useStorage(t);
+  const denied=new DOMException('Storage blocked','SecurityError');
+  let posts=0;
+  await assert.rejects(launchChore('locked','',async()=>{posts++;throw denied;}),error=>error===denied);
+  assert.equal(posts,1);
 });
 
 test('a missing launch confirmation is distinct from an explicit rejection and never retried',async t=>{

@@ -170,7 +170,14 @@ def archived(root, owner, number, age=0, status="passed"):
     folder = root / "discover" / owner / f"{number:024x}"
     folder.mkdir(parents=True)
     (folder / "lease").touch()
-    h._save(folder, dict(INITIAL, id=folder.name, status=status))
+    run = dict(INITIAL, id=folder.name, status=status)
+    if status == "passed":
+        run.update(progress={"stage": "done"}, frames=[{"time": 0}], commanded_control_steps=1,
+                   steps=[{"state": "verified"}] * 2,
+                   revalidation={"passed": 3, "total": 3, "cases": [
+                       {"pose_seed": seed, "success": True, "mode": "frozen"} for seed in range(3)
+                   ]})
+    h._save(folder, run)
     for file in folder.iterdir():
         stamp = time.time() - age
         os.utime(file, (stamp, stamp))
@@ -232,11 +239,51 @@ def test_storage_guard_runs_after_cleanup_and_allows_replay(tmp_path, worker, mo
     assert not keep.exists()
 
 
+@pytest.mark.parametrize("damage", [{"passed": 2}, {"cases": [None] * 3}, {"cases": [{}] * 3}])
+def test_saved_success_requires_the_same_evidence_as_skill_reuse(tmp_path, damage):
+    folder = archived(tmp_path, OWNER, 1)
+    path = "/" + folder.name
+    code, run = call(tmp_path, path)
+    assert code == 200 and run["status"] == "passed"
+    run["revalidation"].update(damage)
+    h._save(folder, run)
+    assert call(tmp_path, path)[0] == 422
+    assert call(tmp_path, path, have_replay="1")[0] == 422
+    assert call(tmp_path, path, owner=OTHER)[0] == 404
+    assert json.loads((folder / "run.json").read_bytes()) == run
+
+
 def test_corrupt_record_cannot_disable_unrelated_visitors(tmp_path, worker):
     folder = archived(tmp_path, OTHER, 1)
-    (folder / "run.json").write_bytes(b"{")
-    assert call(tmp_path, "/" + folder.name, owner=OTHER)[0] == 503
+    archive = folder / "run.json"
+    archive.write_bytes(b"{")
+    path = "/" + folder.name
+    assert call(tmp_path, path)[0] == 404
+    for query in ({}, {"have_replay": "1"}):
+        assert call(tmp_path, path, owner=OTHER, **query) == (
+            422, {"error": "This saved Chore recording cannot be opened. Start a new run."}
+        )
+    assert archive.read_bytes() == b"{"
     assert wait(tmp_path, launch(tmp_path))["status"] == "passed"
+
+
+def test_replay_read_retries_while_a_writer_is_live_or_storage_is_unavailable(tmp_path, monkeypatch):
+    folder = archived(tmp_path, OWNER, 1)
+    path = "/" + folder.name
+    archive = folder / "run.json"
+    original = archive.read_bytes()
+    with (folder / "lease").open("a") as lease:
+        h.fcntl.flock(lease, h.fcntl.LOCK_EX)
+        archive.write_bytes(b"{")
+        assert call(tmp_path, path)[0] == 503
+        h._write(archive, original)
+    with monkeypatch.context() as patch:
+        def unreadable(path):
+            raise OSError("Storage unavailable")
+
+        patch.setattr(h, "_read", unreadable)
+        assert call(tmp_path, path)[0] == 503
+    assert call(tmp_path, path) == (200, json.loads(original))
 
 
 @pytest.mark.skipif(not os.getenv("MORPHEUS_DISCOVERY_PYTHON"), reason="needs offline G1 worker")

@@ -1,7 +1,8 @@
 import { ArrowUpRight } from 'lucide-react';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { choreHref, hostedChoreLocation, LOCAL_CHORE, LOCAL_VIEW_INFO, supportsHostedChore, type LocalView } from './hosted';
 import { useWorker } from './use-worker';
+import { isChoreRequestId, lastChoreLaunch, launchChore, recoverChore, UnconfirmedChore } from './discovery-request';
 import { Shell } from './ui/shell';
 import './local-worker.css';
 
@@ -9,15 +10,51 @@ import './local-worker.css';
 const Discovery = lazy(() => import('./discovery-view'));
 
 export function HostedDiscovery({ ownerKey }: { ownerKey?: string }) {
+  const [seen,setSeen]=useState(()=>ownerKey?lastChoreLaunch(ownerKey):'');
+  const [checking,setChecking]=useState(()=>isChoreRequestId(seen));
+  const [launchError,setLaunchError]=useState('');
   if (!supportsHostedChore(location.search)) return <WorkerHandoff kind="discover" unsupported/>;
   // An archived recording is readable even while the simulator is unavailable.
   if (hostedChoreLocation(location.search).run) {
     return <Suspense fallback={<p role="status">Opening saved Chore…</p>}><Discovery hostedChore ownerKey={ownerKey}/></Suspense>;
   }
-  return <ChoreSetup ownerKey={ownerKey}/>;
+  if (!ownerKey) return <WorkerHandoff kind="discover" offline/>;
+  if (checking) return <ChoreReceipt owner={ownerKey} requestId={seen} reason={launchError}
+    onDone={()=>{setLaunchError('');setChecking(false);}}/>;
+  return <ChoreSetup ownerKey={ownerKey} launch={async()=>{
+    try{return await launchChore(ownerKey,seen);}
+    catch(error){
+      if(error instanceof UnconfirmedChore){setSeen(error.requestId);setLaunchError(error.message);setChecking(true);}
+      throw error;
+    }
+  }}/>;
 }
 
-function ChoreSetup({ ownerKey }: { ownerKey?: string }) {
+/** Check an interrupted launch before requesting a new scene, even if the worker is offline. */
+function ChoreReceipt({owner,requestId,reason,onDone}:{owner:string;requestId:string;reason:string;onDone:()=>void}){
+  const [failed,setFailed]=useState(false),[attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    const abort=new AbortController();
+    void recoverChore(owner,requestId,abort.signal).then(id=>{
+      if(abort.signal.aborted)return;
+      history.replaceState(null,'',choreHref+'&run='+id);
+      onDone();
+    }).catch(()=>{if(!abort.signal.aborted)setFailed(true);});
+    return ()=>abort.abort();
+  },[owner,requestId,attempt]);
+  return <Shell section="teach" page="discover" title="Discover skills" className="worker-page">
+    <section className="worker-card"><h1>G1 tabletop chore</h1>
+      {failed?<><p role="alert">{reason&&<strong>{reason} </strong>}We couldn’t confirm your last run. It may still be running or may have finished.
+        Starting another chore could run it twice.</p>
+        <div className="worker-actions">
+          <button className="primary" onClick={()=>{setFailed(false);setAttempt(n=>n+1);}}>Check again</button>
+          <button onClick={onDone}>Set up a new run</button>
+        </div></>:<p role="status">Checking for your last run…</p>}
+    </section>
+  </Shell>;
+}
+
+function ChoreSetup({ ownerKey,launch }: { ownerKey: string; launch:()=>Promise<{id:string}> }) {
   const { state, retry } = useWorker('discovery');
   const waiting = <Shell section="teach" page="discover" title="Discover skills" className="worker-page">
     <section className="worker-card"><h1>G1 tabletop chore</h1>
@@ -26,7 +63,7 @@ function ChoreSetup({ ownerKey }: { ownerKey?: string }) {
   </Shell>;
   if (state === 'checking') return waiting;
   if (state !== 'ready') return <WorkerHandoff kind="discover" retry={retry} offline={state === 'offline'}/>;
-  return <Suspense fallback={waiting}><Discovery hostedChore ownerKey={ownerKey}/></Suspense>;
+  return <Suspense fallback={waiting}><Discovery hostedChore ownerKey={ownerKey} launchHosted={launch}/></Suspense>;
 }
 
 export function WorkerHandoff({ kind, retry, offline, unsupported }: {

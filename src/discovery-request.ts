@@ -4,12 +4,76 @@ import { CHORE_TASK, choreLaunch, HOSTED, isChoreRunId } from './hosted';
 const api='/api/training/discovery';
 export class ServiceDown extends Error{}
 
+const launchKey=(owner:string)=>'morpheus-chore-launch:'+owner;
+export const isChoreRequestId=(id:unknown):id is string=>typeof id==='string'&&/^[0-9a-f]{32}$/.test(id);
+const receiptRead=/^\/requests\/[0-9a-f]{32}$/;
+export class UnconfirmedChore extends ServiceDown{
+  constructor(readonly requestId:string,message:string){super(message);}
+}
+function remember(owner:string,value:string){
+  try{localStorage.setItem(launchKey(owner),value);}catch{/* Check the recovery key before sending. */}
+}
+export function lastChoreLaunch(owner:string){
+  try{
+    const value=localStorage.getItem(launchKey(owner));
+    return isChoreRequestId(value)||isChoreRunId(value)?value:'';
+  }catch{return '';}
+}
+
+/** An older tab must follow a newer launch even if the worker has already finished it. */
+export async function launchChore(owner:string,seen:string,launch=(clientRequestId:string)=>request<{id:string}>('',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...choreLaunch,clientRequestId}),
+})){
+  const key=launchKey(owner);
+  async function start(){
+    const current=lastChoreLaunch(owner);
+    if(current&&current!==seen){
+      if(isChoreRunId(current))return {id:current};
+      throw new UnconfirmedChore(current,'Another tab may have started this chore.');
+    }
+    const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+    remember(owner,requestId);
+    if(lastChoreLaunch(owner)!==requestId){
+      throw new Error('Cannot save a recovery key in this browser. Check browser storage before starting a chore.');
+    }
+    try{
+      const result=await launch(requestId);
+      if(!isChoreRunId(result.id))throw new ServiceDown('The simulator did not confirm a run link.');
+      if(lastChoreLaunch(owner)===requestId)remember(owner,result.id);
+      return result;
+    }catch(error){
+      if(error instanceof ServiceDown)throw new UnconfirmedChore(requestId,error.message);
+      if(lastChoreLaunch(owner)===requestId)remember(owner,current);
+      throw error;
+    }
+  }
+  // Only a cross-tab lock can protect the receipt check and reservation together.
+  const unavailable='This browser cannot coordinate Chore launches across tabs. Open Morpheus directly in an up-to-date browser and allow site storage.';
+  let entered=false;
+  try{
+    const locks=globalThis.navigator?.locks;
+    if(typeof locks?.request!=='function')throw new Error(unavailable);
+    return await locks.request(key,()=>{entered=true;return start();});
+  }catch(error){
+    if(!entered&&error instanceof DOMException&&error.name==='SecurityError')throw new Error(unavailable);
+    throw error;
+  }
+}
+
+export async function recoverChore(owner:string,requestId:string,signal:AbortSignal){
+  if(!isChoreRequestId(requestId))throw new Error('Invalid Chore request.');
+  const {id}=await request<{id:string}>('/requests/'+requestId,{signal});
+  signal.throwIfAborted();
+  if(lastChoreLaunch(owner)===requestId)remember(owner,id);
+  return id;
+}
+
 const choreRead = /^\/([a-f0-9]{24})(?:\?have_replay=1)?$/;
 
 /** Hosted discovery accepts only the built-in Chore. Never forward arbitrary URL fields. */
 export function choreRequestAllowed(path:string, options?:RequestInit){
   if(!options?.method || options.method==='GET'){
-    return path==='/examples?room=sequence-demo'||choreRead.test(path);
+    return path==='/examples?room=sequence-demo'||choreRead.test(path)||receiptRead.test(path);
   }
   if(options.method!=='POST'||typeof options.body!=='string')return false;
   const expected=path===''?choreLaunch:path==='/steps'?{task:CHORE_TASK}:
@@ -17,6 +81,7 @@ export function choreRequestAllowed(path:string, options?:RequestInit){
   if(!expected)return false;
   try{
     const body=JSON.parse(options.body);
+    if(path===''&&isChoreRequestId(body?.clientRequestId))delete body.clientRequestId;
     return body!==null&&typeof body==='object'&&!Array.isArray(body)&&
       Object.keys(body).length===Object.keys(expected).length&&
       Object.entries(expected).every(([key,value])=>body[key]===value);
@@ -49,6 +114,10 @@ export function verifyChoreResponse(path:string,data:unknown){
           ('asset' in obj&&(obj.asset!=null||!('dimensions' in obj)))))){
       throw new Error('This recording does not match the requested G1 Chore run.');
     }
+  }else if(receiptRead.test(path)){
+    const receipt=data as {id?:unknown;status?:unknown};
+    if(!isChoreRunId(receipt.id)||!['refine','passed','failed'].some(s=>s===receipt.status))
+      throw new Error('The simulator did not confirm a Chore run.');
   }else if(path===''&&(!('id' in data)||!isChoreRunId(data.id))){
     throw new Error('The simulator did not return a valid run link.');
   }else if(path==='/steps'&&(!('steps' in data)||!validSteps(data.steps))){
@@ -72,7 +141,8 @@ export async function request<T>(path:string,options?:RequestInit):Promise<T>{
     if(!response.ok){
       const failure=await response.json().catch(()=>null) as {error?:string}|null;
       const message=failure?.error??`The discovery service returned ${response.status}.`;
-      if([502,503,504].includes(response.status)||response.status>=500&&(!failure||path===''||choreRead.test(path)))throw new ServiceDown(message);
+      if((path===''&&response.status===408)||[502,503,504].includes(response.status)||
+        response.status>=500&&(!failure||path===''||choreRead.test(path)))throw new ServiceDown(message);
       throw new Error(message);
     }
     // A connection can drop after fetch resolves, while a large replay is streaming.

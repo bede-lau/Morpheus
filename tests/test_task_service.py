@@ -188,6 +188,33 @@ def test_the_run_says_which_step_stopped_and_why(tmp_path):
     assert len(World.made)==1 and not (tmp_path/task_service.LIBRARY_NAME).exists()
 
 
+@pytest.mark.parametrize("when", ["before", "after_step", "held"])
+def test_checkpoint_write_error_keeps_only_observed_nominal_motion(tmp_path, monkeypatch, when):
+    replace = task_sequence._replace
+
+    def mark_frames(world, attempt):
+        for frame in world.frames:
+            frame["attempt"] = attempt
+
+    def write(path, record):
+        if record.get("status") == "running" and len(World.made) == (2 if when == "held" else 1):
+            first_done = record["steps"][0]["state"] == "verified"
+            if first_done == (when != "before"):
+                raise OSError("Checkpoint write failed")
+        replace(path, record)
+
+    World.spoil = mark_frames
+    monkeypatch.setattr(task_sequence, "_replace", write)
+    _, done = run(tmp_path)
+    assert done["status"] == "failed" and done["error"]
+    assert len(World.made) == (2 if when == "held" else 1)
+    nominal = World.made[0]
+    assert bool(nominal.commands) == (when != "before")
+    assert done["frames"] == (nominal.frames if nominal.commands else [])
+    assert done.get("commanded_control_steps", 0) == nominal.commands
+    assert not (tmp_path / task_service.LIBRARY_NAME).exists()
+
+
 def test_a_refusal_before_motion_has_no_commands_and_no_replay(tmp_path):
     def spoil(world, n):
         world.unready = {"sponge":"ambiguous"}

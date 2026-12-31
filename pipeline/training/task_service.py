@@ -80,7 +80,14 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
         if shown:
             task.listen = lambda record:publish(steps=_public(record))
             publish(steps=_public(task.record))
-        final = task.go(check=check)
+        try:
+            final = task.go(check=check)
+        except OSError:
+            # A checkpoint can fail after motion, before go returns a record.
+            # Keep the nominal observations while the caller reports the error.
+            if shown and room.commands:
+                result.update(frames=room.frames, commanded_control_steps=room.commands)
+            raise
         truth = room.grader.finished(task.plan,room.data)
         return room,saved,final,final["status"]=="done" and all(truth)
 
