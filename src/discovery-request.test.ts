@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { request, watchDiscoveryRun } from './discovery-request';
+
+test('a dropped replay and a JSON gateway error reconnect to the same run without losing the recorded motion',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const frames=[{time:0},{time:1}];
+  const run={id:'job',kind:'steps',progress:{stage:'revalidate'},status:'refine',frames};
+  const reads:string[]=[];
+  t.mock.method(globalThis,'fetch',async(path:string,options:RequestInit)=>{
+    reads.push((options.method??'GET')+' '+path);
+    switch(reads.length){
+      case 1:return Response.json(run);
+      case 2:return new Response(new ReadableStream({start(c){c.error(new TypeError('connection reset'));}}));
+      case 3:return Response.json({error:'worker temporarily unavailable'},{status:503});
+      case 4:return Response.json({...run,frames:[]});
+      default:return Response.json({...run,status:'passed'});
+    }
+  });
+  const events:unknown[]=[];
+  const stop=watchDiscoveryRun('job',{
+    onRun:(r,recovered)=>events.push([r.status,r.frames,recovered]),
+    onDisconnect:()=>events.push('offline'),onError:message=>events.push(message),
+  });
+  t.after(stop);
+  await setImmediate();
+  for(const ms of [1200,1500,1500,1200,5000]){t.mock.timers.tick(ms);await setImmediate();}
+  const path='GET /api/training/discovery/job';
+  assert.deepEqual(reads,[path,...Array(4).fill(path+'?have_replay=1')]);
+  assert.deepEqual(events,[['refine',frames,false],'offline','offline',['refine',frames,true],['passed',frames,false]]);
+});
+
+test('a missing run ends reconnect attempts and reports the server error',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async()=>{
+    if(++calls===1)throw new TypeError('disconnected');
+    return Response.json({error:'Run no longer available'},{status:404});
+  });
+  const events:string[]=[];
+  const stop=watchDiscoveryRun('job',{
+    onRun:()=>events.push('run'),onDisconnect:()=>events.push('offline'),onError:m=>events.push(m),
+  });
+  t.after(stop);
+  await setImmediate();
+  t.mock.timers.tick(1500);await setImmediate();
+  t.mock.timers.tick(5000);await setImmediate();
+  assert.deepEqual(events,['offline','Run no longer available']);
+  assert.equal(calls,2);
+});
+
+test('switching away cancels a queued retry and an interrupted launch is never repeated',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const calls:string[]=[];
+  t.mock.method(globalThis,'fetch',async(_:string,options:RequestInit)=>{
+    calls.push(options.method??'GET');
+    return Response.json({error:'Gateway unavailable'},{status:502});
+  });
+  const stop=watchDiscoveryRun('job',{onRun:assert.fail,onDisconnect:()=>{},onError:assert.fail});
+  await setImmediate();
+  stop();
+  await assert.rejects(request('',{method:'POST'}),/Gateway unavailable/);
+  t.mock.timers.tick(5000);await setImmediate();
+  assert.deepEqual(calls,['GET','POST']);
+});

@@ -57,6 +57,28 @@ def test_failed_row_skips_rays_but_still_consumes_the_entire_budget(survey):
     assert result == [(4, 5)]
 
 
+@pytest.mark.parametrize("retry", [False, True])
+def test_ambiguous_destination_preserves_both_competition_budgets(survey, retry):
+    search, current, profiles, vectors = survey
+    vectors = vectors.copy()
+    vectors[1] = vectors[0]  # An occupied copy still rules out destination 0.
+    scene = search, current, profiles, vectors
+    scores = {(0, 0): 0.8}
+    retries = {}
+    if retry:
+        retries[4, 5] = np.array([2.0, 0.0, 0.0]), 0.85, np.ones(6), np.zeros(6)
+    else:
+        scores[4, 5] = 0.8
+
+    # The first candidate costs four reservations, the second another three.
+    # A retry also depends on the number of actual alignments already made.
+    result, calls = _run(scene, scores, [0, 4], {1}, 6, retries=retries)
+    assert not result
+    assert len(calls) == (5 if retry else 2)
+    result, _ = _run(scene, scores, [0, 4], {1}, 7, retries=retries)
+    assert result == [(4, 5)]
+
+
 @pytest.mark.parametrize("rival", [(0, 1), (0, 2), (1, 0)])
 def test_occupied_off_height_and_unlisted_rivals_still_veto(survey, rival):
     scores = {(0, 0): 0.8, rival: 0.49}

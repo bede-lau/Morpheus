@@ -10,7 +10,7 @@ import zipfile
 import pytest
 
 from api import morpheus
-from pipeline import gateway, hosted, railway_proxy
+from pipeline import experiments, gateway, hosted, railway_proxy, room_mesh
 from pipeline.visitor_blob import SnapshotConflict
 from test_vercel_adapter import MemoryBlob
 
@@ -72,6 +72,46 @@ def call(path, visitor=A, body=None, compressed=False, method=None, **headers):
 
 def enable(monkeypatch):
     monkeypatch.setenv("MORPHEUS_RAILWAY_HOST", "test.up.railway.app")
+
+
+def test_experiment_preview_uses_the_local_visitor_scene(service, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    # Clean checkouts lack the optional build-time collider. Never download it here.
+    monkeypatch.setattr(hosted, "prepare_collider", lambda: None)
+    scene = call("objects/scene")[2]
+    scene["baseRevision"] = scene["revision"]
+    scene["source"]["fileName"] = "experiment.spz"
+    saved = call("objects/scene", body=scene)[2]
+    enable(monkeypatch)
+    assert call("experiments/defaults", visitor=None)[0] == 401
+    status, _, config = call("experiments/defaults")
+    assert status == 200 and config["source"] == saved
+    assert call("experiments/defaults", B)[2]["source"] != saved
+    for surface in config["surfaces"]:
+        surface["reviewed"] = True
+    status, _, error = call("experiments/preview", B, body=config, compressed=True)
+    assert status == 400 and "Saved object scene changed" in error["error"]
+    if room_mesh.GLB.is_file():
+        status, _, preview = call("experiments/preview", body=config, compressed=True)
+        assert status == 200 and preview["config"]["source"] == saved
+    assert not service
+    assert [tag for _, tag in MemoryBlob.sessions.values()] == [1]
+
+
+@pytest.mark.parametrize("vercel", [True, False])
+def test_function_refuses_background_experiments_with_gateway_enabled(service, monkeypatch, vercel):
+    if vercel:
+        monkeypatch.setenv("VERCEL", "1")
+    else:
+        monkeypatch.delenv("VERCEL", raising=False)
+        monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    enable(monkeypatch)
+    run = "experiments/" + "a" * 32
+    for route in ("experiments", f"{run}/resume", f"{run}/cancel"):
+        status, _, result = call(route, body={})
+        assert status == 503 and result["error"] == experiments.SERVERLESS_ERROR
+    assert call(run)[0] == 404
+    assert not service and not MemoryBlob.sessions
 
 
 def test_legacy_snapshot_survives_switch_and_round_trip(service, monkeypatch):

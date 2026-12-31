@@ -25,6 +25,10 @@ LOG = logging.getLogger("morpheus.api")
 
 
 class FunctionRequest(HostedHandler):
+    # This adapter always discards its visitor directory after the response,
+    # even when a deployment does not expose a platform environment variable.
+    supports_background_work = False
+
     def __init__(self, environ, path, visitor_directory):
         self.path = path
         self.command = environ["REQUEST_METHOD"]
@@ -99,7 +103,10 @@ def app(environ, start_response):
         with TemporaryDirectory(prefix="morpheus-visitor-") as directory:
             req = FunctionRequest(environ, path, directory)
             host = os.environ.get("MORPHEUS_RAILWAY_HOST")
-            remote = host and path not in railway_proxy.LOCAL_ROUTES and method != "OPTIONS"
+            # Experiment previews need the visitor's local Blob snapshot. Railway
+            # does not receive the visitor token or a persistent experiment store.
+            experiment = path == "/api/experiments" or path.startswith("/api/experiments/")
+            remote = host and not experiment and path not in railway_proxy.LOCAL_ROUTES and method != "OPTIONS"
             if method == "POST":
                 try:
                     req.unpack_body()

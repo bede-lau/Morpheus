@@ -11,23 +11,12 @@ import { isStepsTask, stopText, usePlan, type Plan } from './discovery-steps';
 import { StepsList } from './discovery-steps-list';
 import { discoveryScene } from './discovery-scene';
 import { CameraFeed } from './discovery-camera';
+import { request, ServiceDown, watchDiscoveryRun } from './discovery-request';
 import './discovery.css';
 
-const api='/api/training/discovery';
-class ServiceDown extends Error{}
 const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio','sequence-demo':'Chore'};
 type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_colors:[number,number,number][];
   camera_backdrop?:CameraBackdrop};
-
-async function request<T>(path:string,options?:RequestInit):Promise<T>{
-  const response=await fetch(api+path,options).catch(e=>{if(e instanceof TypeError)throw new ServiceDown('The simulator could not be reached.');throw e;});
-  if(!response.ok){
-    const failure=await response.json().catch(()=>null) as {error?:string}|null;
-    if(!failure&&response.status>=500)throw new ServiceDown(`The discovery service returned ${response.status}.`);
-    throw new Error(failure?.error??`The discovery service returned ${response.status}.`);
-  }
-  return response.json();
-}
 
 const readPlan=(task:string,signal:AbortSignal)=>request<Omit<Plan,'task'>>('/steps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task}),signal});
 
@@ -90,18 +79,10 @@ export default function Discovery(){
 
   useEffect(()=>{
     if(!id)return;
-    const abort=new AbortController();
-    let timer:number|undefined, lost=false;
-    let nominal:Run['frames']|undefined;
-    async function poll(){
-      try{
-        const result=await request<Run>('/'+id+(nominal?'?have_replay=1':''),{cache:'no-store',signal:abort.signal});
-        if(abort.signal.aborted||activeRun.current!==id)return;
-        if(result.kind==='steps'&&result.status==='refine'&&result.progress.stage==='revalidate'){
-          if(result.frames.length>1)nominal=result.frames;
-          else if(nominal)result.frames=nominal;
-        }
-        if(lost){lost=false;setReconnecting(false);setRetry(n=>n+1);}
+    const stop=watchDiscoveryRun(id,{
+      onRun(result,reconnected){
+        if(activeRun.current!==id)return;
+        if(reconnected){setReconnecting(false);setRetry(n=>n+1);}
         if(result.room!==room){
           setLayout(undefined);setExamples([]);setExperimental([]);setRoom(result.room);
           history.replaceState(null,'',discoveryUrl(result.room,result.id));
@@ -109,17 +90,15 @@ export default function Discovery(){
         setRun(result);setTask(result.task);setLanguageLayout(result.layout??'tabletop');
         setController(result.controller??'search');setStation(result.station??'kitchen');
         if(result.props){setCustom(true);setProps(result.props);setSeed(String(result.seed??0));}
-        if(result.status==='refine')timer=window.setTimeout(poll,nominal?1200:400);
-        else setRecent(saveRecent(result));
-      }catch(e){
-        if(abort.signal.aborted||activeRun.current!==id)return;
-        // The worker keeps going when a request is lost, so keep asking instead of giving the run up.
-        if(e instanceof ServiceDown){lost=true;setReconnecting(true);timer=window.setTimeout(poll,1500);}
-        else setError(e instanceof Error?e.message:'Could not read the run.');
-      }
-    }
-    void poll();
-    return ()=>{abort.abort();setReconnecting(false);if(timer!==undefined)clearTimeout(timer);};
+        if(result.status!=='refine')setRecent(saveRecent(result));
+      },
+      onDisconnect(){if(activeRun.current===id)setReconnecting(true);},
+      onError(message){
+        if(activeRun.current!==id)return;
+        setReconnecting(false);setError(message);
+      },
+    });
+    return ()=>{stop();setReconnecting(false);};
   },[id,room]);
 
   useEffect(()=>{
