@@ -30,6 +30,7 @@ _POINT = np.dtype(
     ]
 )
 _MAX = 8 * _LIMIT * _POINTS
+_GAP_M = 0.012  # Physical separation threshold shared with _separated.
 _TABLE = """CREATE TABLE IF NOT EXISTS inspection_cloud_v1 (
  room TEXT NOT NULL, digest TEXT NOT NULL, stamp NUMERIC NOT NULL,
  n INTEGER NOT NULL, checksum BLOB NOT NULL, data BLOB NOT NULL,
@@ -62,17 +63,12 @@ def _project(view, xyz):
     cam = (xyz - view.origin) @ view.rotation
     uv = cam @ view.k.T
     with np.errstate(divide="ignore", invalid="ignore"):
-        xy = np.rint(uv[:, :2] / uv[:, 2:])
+        # Keep each axis contiguous for the visibility mask and indexed reads.
+        x = np.rint(uv[:, 0] / uv[:, 2])
+        y = np.rint(uv[:, 1] / uv[:, 2])
     h, w = view.depth.shape
-    take = np.flatnonzero(
-        (cam[:, 2] > 0)
-        & (xy[:, 0] >= 0)
-        & (xy[:, 0] < w)
-        & (xy[:, 1] >= 0)
-        & (xy[:, 1] < h)
-    )
-    x, y = xy[take].astype(np.intp).T
-    return take, x, y, cam[take, 2]
+    take = np.flatnonzero((cam[:, 2] > 0) & (x >= 0) & (x < w) & (y >= 0) & (y < h))
+    return take, x[take].astype(np.intp), y[take].astype(np.intp), cam[take, 2]
 
 
 @dataclass(frozen=True)
@@ -193,6 +189,42 @@ class InspectionCloud:
         return cls(*scope, np.frombuffer(data, dtype=_POINT))
 
 
+def _include_missing_sides(capture):
+    """Offer one measured pixel per lateral extreme skipped by the survey cap.
+
+    Row-major sampling always includes the first and last occupied scanlines.
+    A curved or protruding side, however, can fall entirely between samples.
+    Only extend the private archive capture, leaving its sampling offsets as
+    the boundary between the original rays and these optional candidates.
+    """
+    extra = []
+    for i in np.flatnonzero(np.diff(capture.offsets) == _POINTS):
+        start, end = capture.offsets[i : i + 2]
+        sampled = capture.pixels[start:end, 0]
+        left, top, right, bottom = capture.rows[i]["box"]
+        for x in (left, right - 1):
+            if np.any(sampled == x):
+                continue
+            rows = np.flatnonzero(capture.labels[top:bottom, x] == i)
+            if len(rows):
+                extra.append((x, top + rows[len(rows) // 2]))
+    if not extra or len(capture.pixels) + len(extra) > _LIMIT * _POINTS:
+        return False
+    pixels = np.asarray(extra, dtype=np.intp)
+    x, y = pixels.T
+    view = capture.view
+    depth = view.depth[y, x]
+    valid = np.isfinite(depth) & (depth > 0)
+    if not valid.any():
+        return False
+    rays = np.column_stack((x, y, np.ones(len(x)))) @ view.rays.T
+    world = view.origin + rays[valid] * depth[valid, None]
+    capture.pixels = np.concatenate((capture.pixels, pixels[valid]))
+    capture.world = np.concatenate((capture.world, world))
+    capture.colors = np.concatenate((capture.colors, capture.rgb[y, x][valid]))
+    return True
+
+
 def _owners(capture, rows, active, side):
     field = "relocated_side_box" if side else "box"
     entries = [
@@ -214,8 +246,8 @@ def _owners(capture, rows, active, side):
     lookup = np.array(
         [accepted.get(tuple(r["box"]), 0) for r in capture.rows] + [0, 0], np.int32
     )
-    # Labels -2 and -1 denote overlaps and background. Keep boundary pixels
-    # out of the source cloud even if their measured depth looks plausible.
+    # Labels -2 and -1 denote overlaps and background. Check the original
+    # proposal labels for rivals, including those without a live preview ID.
     labels = lookup[capture.labels]
     x, y = capture.pixels.T
     ids = labels[y, x]
@@ -226,18 +258,64 @@ def _owners(capture, rows, active, side):
         & (cv2.erode(grid, kernel)[y, x] == ids)
         & (cv2.dilate(grid, kernel)[y, x] == ids)
     )
-    return labels, np.flatnonzero(inside)
+    edge = np.flatnonzero((ids > 0) & ~inside)
+    if len(edge):
+        proposals = np.pad(capture.labels, 1, constant_values=-1)
+        ex, ey = x[edge] + 1, y[edge] + 1
+        owner = proposals[ey, ex]
+        support = np.ones(len(edge), np.uint8)
+        rival = np.zeros(len(edge), bool)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx == dy == 0:
+                    continue
+                neighbor = proposals[ey + dy, ex + dx]
+                same = neighbor == owner
+                support += same
+                rival |= ~same & (neighbor != -1)
+        boundary = inside.copy()
+        boundary[edge] = (support >= 4) & ~rival
+        src = np.flatnonzero(boundary)
+    else:
+        src = np.flatnonzero(inside)
+    return labels, src, inside[src]
 
 
-def _points(views, index):
-    a, labels, src = views[index]
+def _attached_tips(capture, sources, points, split):
+    """Require local 3-D continuity to an original corroborated source ray."""
+    body, tips = points[:split], points[split:]
+    keep = np.zeros(len(tips), bool)
+    depth = capture.view.depth
+    for i, tip in enumerate(tips):
+        x, y = tip["pixel"]
+        proposal = capture.labels[y, x]
+        # Only the original samples in this proposal and camera can anchor
+        # a tip. Other supplements must never support one another.
+        start, end = np.searchsorted(
+            sources[:split], capture.offsets[proposal : proposal + 2]
+        )
+        patch = body[start:end]
+        adjacent = np.all(np.abs(patch["pixel"] - tip["pixel"]) <= 1, axis=1)
+        near = patch[adjacent & (patch["preview_id"] == tip["preview_id"])]
+        u, v = near["pixel"].T
+        # A matching silhouette can hide a second surface. Require the
+        # witness depth tolerance locally and the physical gap limit in 3-D.
+        keep[i] = np.any(
+            (np.abs(depth[v, u] - depth[y, x]) <= 0.002)
+            & (np.linalg.norm(near["xyz"] - tip["xyz"], axis=1) < _GAP_M)
+        )
+    return tips[keep]
+
+
+def _points(views, index, *, supplements=None):
+    a, labels, src, core = views[index]
     x, y = a.pixels[src].T
     ids = labels[y, x]
     xyz = a.world[src]
     colors = a.colors[src]
     confirmed = np.full(len(src), -1, np.int16)
     conflict = np.zeros(len(src), bool)
-    for j, (b, other, _) in enumerate(views):
+    for j, (b, other, _, _) in enumerate(views):
         if j == index or np.linalg.norm(a.view.origin - b.view.origin) < 0.001:
             continue
         take, u, v, z = _project(b.view, xyz)
@@ -245,19 +323,34 @@ def _points(views, index):
         valid = np.isfinite(seen) & (seen > 0)
         delta = seen - z
         agrees = valid & (np.abs(delta) <= 0.002)
-        match = other[v, u] == ids[take]
-        similar = np.max(np.abs(b.rgb[v, u] - colors[take]), axis=1) <= 25
+        target_ids = other[v, u]
+        match = target_ids == ids[take]
+        # Gather contiguous RGB triples, keeping the signed source colours.
+        pixels = v * b.rgb.shape[1] + u
+        observed = b.rgb.reshape(-1, 3).take(pixels, axis=0)
+        difference = observed - colors.take(take, axis=0)
+        red, green, blue = np.abs(difference).T
+        similar = (red <= 25) & (green <= 25) & (blue <= 25)
         # A nearer object may occlude this sample. Measured free space or a
         # conflicting ID at the same depth contradicts it.
         conflict[take] |= (valid & (delta > 0.003)) | (
-            agrees & ~match & (other[v, u] > 0)
+            agrees & ~match & (target_ids > 0)
         )
         confirmed[take[agrees & match & similar]] = j
     valid = (confirmed >= 0) & ~conflict
     p = np.empty(valid.sum(), dtype=_POINT)
     p["preview_id"], p["xyz"], p["rgb"] = ids[valid], xyz[valid], colors[valid]
     p["view"], p["pixel"], p["witness"] = index, a.pixels[src[valid]], confirmed[valid]
-    return p
+    if supplements is not None and len(a.pixels) > a.offsets[-1]:
+        # Appended rays stay last through the two stable source filters.
+        sources = src[valid]
+        split = np.searchsorted(sources, a.offsets[-1])
+        if split < len(p):
+            tips = _attached_tips(a, sources, p, split)
+            if len(tips):
+                supplements.append(tips)
+            return p[:split], core[valid][:split]
+    return p, core[valid]
 
 
 def reconstruct(frames, reports, inventory, *, sides=()):
@@ -279,6 +372,7 @@ def reconstruct(frames, reports, inventory, *, sides=()):
         if r["current"] and r["last_seen"] == scope[2]
     }
     views = []
+    extended = False
     last = None
     for i, (frame, r) in enumerate(zip(frames, [*reports, *sides], strict=True)):
         f = _frame(frame, snapshot=False)
@@ -299,11 +393,19 @@ def reconstruct(frames, reports, inventory, *, sides=()):
             raise ValueError("Mismatched side observation")
         last = stamp
         capture = _Capture(f, geometry_only=True)
+        extended |= _include_missing_sides(capture)
         views.append((capture, *_owners(capture, r["regions"], active, side)))
-    points = np.concatenate([_points(views, i) for i in range(len(views))])
-    return InspectionCloud(
-        *scope, _connected_samples(points, views[primary - 1][0].view)
+    options = {"supplements": []} if extended else {}
+    points, core = zip(
+        *(_points(views, i, **options) for i in range(len(views))), strict=True
     )
+    kept = _connected_samples(
+        np.concatenate(points),
+        views[primary - 1][0].view,
+        core=np.concatenate(core),
+        **options,
+    )
+    return InspectionCloud(*scope, kept)
 
 
 def _coherent(view, xyz):
@@ -316,11 +418,12 @@ def _coherent(view, xyz):
     # This mask is only a veto. It cannot introduce interpolated points.
     depth = (xyz - view.origin) @ view.rotation[:, 2]
     pitch = depth.max() / min(view.k[0, 0], view.k[1, 1])
-    xy = xyz[:, :2]
-    cells = np.rint((xy - xy.min(axis=0)) / max(0.001, pitch / 4))
+    # Reduce over contiguous coordinate rows in both core and edge checks.
+    xy = xyz[:, :2].T.copy()
+    cells = np.rint((xy - xy.min(axis=1, keepdims=True)) / max(0.001, pitch / 4))
     if cells.max() > 2048:
         return False
-    x, y = cells.astype(np.int32).T
+    x, y = cells.astype(np.int32)
     grid = np.zeros((y.max() + 1, x.max() + 1), np.uint8)
     grid[y, x] = 1
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
@@ -332,21 +435,71 @@ def _coherent(view, xyz):
     return np.count_nonzero(np.bincount(labels[y, x]) >= 24) <= 1
 
 
-def _connected_samples(points, view):
-    """Veto the entire preview when two surfaces survive in one mask.
+def _anchored_layers(points, sampled, core, tips):
+    """Reject height bands separated from every interior ray by a 12 mm gap."""
+    z = points["xyz"][sampled, 2]
+    if np.ptp(z) < _GAP_M:
+        return sampled, tips
+    # XY coherence cannot distinguish stacked surfaces in one silhouette.
+    # Split only at a physical gap, so a measured slope can span many layers.
+    heights = np.sort(z)
+    cuts = heights[1:][np.diff(heights) >= _GAP_M]
+    if not len(cuts):
+        return sampled, tips
+    band = np.searchsorted(cuts, z, side="right")
+    anchored = np.zeros(len(cuts) + 1, dtype=bool)
+    anchored[band[core[sampled]]] = True
+    attached = anchored[band]
+    if len(tips) and not attached.all():
+        # A tip could have relied on a discarded sample only within the
+        # 3-D attachment radius. Never let tips bridge an ordinary gap.
+        height = points["xyz"][tips, 2]
+        uncertain = np.any(np.abs(height[:, None] - z[~attached]) < _GAP_M, axis=1)
+        tips = tips[~uncertain]
+    return sampled[attached], tips
 
-    The same split as a size estimate applies to the combined cloud. A small
-    lobe can be a neighbour even below the enrollment support threshold.
-    Never assign its points to the larger patch by majority vote.
-    """
+
+def _connected_samples(points, view, *, core=None, supplements=()):
+    """Require a coherent core before accepting any corroborated edges."""
+    original = len(points)
+    if supplements:
+        # Stable grouping leaves optional extrema last within each ID.
+        points = np.concatenate((points, *supplements))
     order = np.argsort(points["preview_id"], kind="stable")
-    ids, first, counts = np.unique(
+    first, counts = np.unique(
         points["preview_id"][order], return_index=True, return_counts=True
-    )
-    keep = [
-        key
-        for key, start, count in zip(ids, first, counts, strict=True)
-        if count >= 24
-        and _coherent(view, points["xyz"][order[start : start + count]].astype(float))
-    ]
-    return points[np.isin(points["preview_id"], keep)]
+    )[1:]
+    keep = np.zeros(len(points), bool)
+    for start, count in zip(first, counts, strict=True):
+        indices = order[start : start + count]
+        sampled = indices
+        if supplements and indices[-1] >= original:
+            sampled = indices[: np.searchsorted(indices, original)]
+        interior = sampled if core is None else sampled[core[sampled]]
+        if len(interior) < 24 or not _coherent(
+            view, points["xyz"][interior].astype(float)
+        ):
+            continue
+        if len(sampled) > len(interior):
+            if not _coherent(view, points["xyz"][sampled].astype(float)):
+                keep[interior] = True
+                continue
+            attached, tips = _anchored_layers(
+                points, sampled, core, indices[len(sampled) :]
+            )
+            if len(attached) < len(sampled):
+                # Pruning an edge may expose a horizontal split.
+                if not _coherent(view, points["xyz"][attached].astype(float)):
+                    keep[interior] = True
+                    continue
+                sampled = attached
+                indices = np.concatenate((attached, tips))
+        # An optional tip can neither rescue a vetoed surface nor displace
+        # a previously accepted edge. Only affected IDs need a third check.
+        if len(indices) > len(sampled) and not _coherent(
+            view, points["xyz"][indices].astype(float)
+        ):
+            keep[sampled] = True
+        else:
+            keep[indices] = True
+    return points[keep]

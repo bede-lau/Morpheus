@@ -3,6 +3,10 @@
 Each sensor consumes one seed and a fresh SQLite room. One warmed SigLIP 2
 encoder is shared. Scores refer only to preview identities verified by both
 box and measured ray. Elapsed time includes rendering and both restarts.
+
+With --archive NEW --baseline-archive OLD, independently regrade the earlier
+SQLite cloud against the same held-out pixels and bounds. The paired report
+identifies verified owners whose center error grew by more than 3 mm.
 """
 
 import argparse
@@ -122,30 +126,44 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
     pts = cloud.points
     views = samples[3:] + optical
     owners = np.full(len(pts), -1, dtype=int)
+    measured = np.empty((len(pts), 3), dtype=float)
+    source_rays = np.empty(len(pts), dtype=np.int64)
+    pixel_offset = 0
+    origins = np.array([f["world_from_camera"][:3, 3] for f, _, _ in views], float)
     if len(pts) and max(pts["view"].max(), pts["witness"].max()) >= len(views):
         raise ValueError("Invalid reconstruction provenance")
     for i, (f, _, pixels) in enumerate(views):
         which = pts["view"] == i
         p = pts[which]
         x, y = p["pixel"].T
+        h, w = pixels.shape
+        if np.any((x >= w) | (y >= h)):
+            raise ValueError("Source outside frame")
+        source_rays[which] = pixel_offset + y * w + x
+        pixel_offset += pixels.size
         if not np.array_equal(f["rgb"][y, x], p["rgb"]):
             raise ValueError("Unobserved reconstructed colour")
-        rays = (
-            np.column_stack([x, y, np.ones(len(x))]) @ np.linalg.inv(f["intrinsics"]).T
-        )
-        pose = f["world_from_camera"]
-        xyz = (rays * f["depth"][y, x, None]) @ pose[:3, :3].T + pose[:3, 3]
+        depth = f["depth"][y, x]
+        if not np.all(np.isfinite(depth) & (depth > 0)):
+            raise ValueError("Invalid source depth")
+        # Recreate the measured ray before float32 archive rounding. At a
+        # half-pixel boundary that rounding can change the witness pixel.
+        pose = np.asarray(f["world_from_camera"], dtype=float)
+        rays = pose[:3, :3] @ np.linalg.inv(np.asarray(f["intrinsics"], dtype=float))
+        xyz = np.column_stack([x, y, np.ones(len(x))]) @ rays.T
+        xyz = xyz * depth[:, None] + pose[:3, 3]
         if not np.allclose(xyz, p["xyz"], rtol=0, atol=2e-6):
             raise ValueError("Unobserved reconstructed geometry")
+        measured[which] = xyz
         owners[which] = pixels[y, x]
     # Reproject each saved ray into its claimed independent witness.
     # Simulator labels never enter the inspection or its persistence layer.
-    witness_conflicts = 0
+    bad_witness = np.zeros(len(pts), dtype=bool)
     for j, (f, _, pixels) in enumerate(views):
         selected = pts["witness"] == j
         p = pts[selected]
-        pose = f["world_from_camera"]
-        cam = (p["xyz"] - pose[:3, 3]) @ pose[:3, :3]
+        pose = np.asarray(f["world_from_camera"], dtype=float)
+        cam = (measured[selected] - pose[:3, 3]) @ pose[:3, :3]
         uv = cam @ f["intrinsics"].T
         if np.any(cam[:, 2] <= 0):
             raise ValueError("Witness behind camera")
@@ -153,11 +171,27 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
         h, w = pixels.shape
         if np.any((x < 0) | (x >= w) | (y < 0) | (y >= h)):
             raise ValueError("Witness outside frame")
-        witness_conflicts += int(np.count_nonzero(pixels[y, x] != owners[selected]))
+        # A matching owner map alone cannot corroborate a measured ray.
+        independent = np.linalg.norm(origins - pose[:3, 3], axis=1) >= 0.001
+        depth = f["depth"][y, x]
+        color_delta = f["rgb"][y, x].astype(np.int16) - p["rgb"]
+        bad_witness[selected] = ~(
+            independent[p["view"]]
+            & np.isfinite(depth)
+            & (depth > 0)
+            & (np.abs(depth - cam[:, 2]) <= 0.002)
+            & np.all(np.abs(color_delta) <= 25, axis=1)
+            & (pixels[y, x] == owners[selected])
+        )
+    witness_conflicts = int(np.count_nonzero(bad_witness))
+    insufficient = []
     wrong = []
     distinct = set()
     unverified = []
     errors = []
+    center_errors = []
+    center_measurements = []
+    span_axis_errors = []
     movers = 0
     conflicts = []
     order = np.argsort(pts["preview_id"])
@@ -165,12 +199,17 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
     for item in cloud.surfaces():
         k = item["preview_id"]
         end = start + item["samples"]
-        slots = np.unique(owners[order[start:end]])
+        indices = order[start:end]
+        slots = np.unique(owners[indices])
         start = end
         if len(slots) != 1 or slots[0] < 0 or int(slots[0]) in changed:
             conflicts.append(k)
         else:
             distinct.add(int(slots[0]))
+        # Repeating the same source pixel cannot establish a 24-ray surface.
+        enough = len(np.unique(source_rays[indices])) >= 24
+        if not enough:
+            insufficient.append(k)
         if k not in eligible:
             unverified.append(k)
             continue
@@ -178,24 +217,120 @@ def grade_cloud(cloud, samples, reports, bounds, optical, changed):
         if len(slots) != 1 or slots[0] != slot:
             wrong.append(k)
             continue
+        if not enough or bad_witness[indices].any():
+            unverified.append(k)
+            continue
         lo, hi = bounds[slot]
         errors.append(float(1000 * np.max(np.abs((hi - lo) - item["visible_span_m"]))))
+        span_axis_errors.append(
+            (1000 * np.abs((hi - lo) - item["visible_span_m"])).tolist()
+        )
+        center = 0.5 * (np.array(item["lower_m"]) + item["upper_m"])
+        offset = center - 0.5 * (lo + hi)
+        center_errors.append(float(1000 * np.linalg.norm(offset)))
+        center_measurements.append(
+            {
+                "owner_slot": int(slot),
+                "preview_id": int(k),
+                "error_mm": center_errors[-1],
+                "offset_mm": (1000 * offset).tolist(),
+            }
+        )
         movers += int(slot < 80)
     return {
         "points": len(pts),
         "physical_owners": len(distinct),
         "witness_conflicts": witness_conflicts,
+        "insufficient_ray_ids": insufficient,
         "verified": len(errors),
         "moved": movers,
         "wrong_ids": wrong,
         "mixed_or_invalid": conflicts,
         "unverified_ids": unverified,
         "errors_mm": errors,
+        "center_errors_mm": center_errors,
+        "center_measurements": center_measurements,
+        "span_axis_errors_mm": span_axis_errors,
         "passed": bool(errors)
+        and not insufficient
         and not wrong
         and not conflicts
         and not witness_conflicts,
     }
+
+
+def compare_centers(baseline, candidate):
+    """Pair verified owner and preview identities, independent of report order."""
+
+    def index(score):
+        measurements = score["center_measurements"]
+        count = len(measurements)
+        if (
+            count != score["verified"]
+            or len({m["owner_slot"] for m in measurements}) != count
+            or len({m["preview_id"] for m in measurements}) != count
+        ):
+            raise ValueError("Incomplete or duplicate center measurements")
+        return {(m["owner_slot"], m["preview_id"]): m for m in measurements}
+
+    before, after = index(baseline), index(candidate)
+    paired = before.keys() & after.keys()
+    regressions = 0
+    outliers = []
+    for key in sorted(paired):
+        a, b = before[key], after[key]
+        delta = b["error_mm"] - a["error_mm"]
+        regressions += int(delta > 0)
+        if delta > 3.0:
+            outliers.append(
+                {
+                    "owner_slot": key[0],
+                    "preview_id": key[1],
+                    "baseline_mm": a["error_mm"],
+                    "candidate_mm": b["error_mm"],
+                    "delta_mm": delta,
+                    "baseline_offset_mm": a["offset_mm"],
+                    "candidate_offset_mm": b["offset_mm"],
+                }
+            )
+    return {
+        "paired": len(paired),
+        "baseline_only": [before[k] for k in sorted(before.keys() - paired)],
+        "candidate_only": [after[k] for k in sorted(after.keys() - paired)],
+        "regressions": regressions,
+        "regressions_over_3mm": sorted(outliers, key=lambda r: -r["delta_mm"]),
+        "complete": bool(paired)
+        and baseline["passed"]
+        and candidate["passed"]
+        and before.keys() == after.keys(),
+    }
+
+
+def grade_baseline(path, cloud, grading_inputs):
+    """Read a matching historical cloud without modifying its archive."""
+    from pipeline.training.inspection_cloud import InspectionCloud
+
+    try:
+        baseline = InspectionCloud.load(
+            path,
+            room_id=cloud.room_id,
+            reference_digest=cloud.reference_digest,
+            stamp=cloud.stamp,
+        )
+    except KeyError as exc:
+        raise ValueError("No matching baseline room, reference and stamp") from exc
+    return grade_cloud(baseline, *grading_inputs), sha256(
+        baseline.points.tobytes()
+    ).hexdigest()
+
+
+def check_archives(archive, baseline):
+    if baseline is None:
+        return
+    if archive is None or not Path(baseline).is_file():
+        raise ValueError("Expected --archive and an existing --baseline-archive")
+    if Path(archive).exists() and Path(archive).samefile(baseline):
+        raise ValueError("Candidate and baseline archives must be separate files")
 
 
 def run(
@@ -208,11 +343,13 @@ def run(
     *,
     moved_views=0,
     archive=None,
+    baseline_archive=None,
     distinct=None,
     split_seed=None,
 ):
     if type(moved_views) is not int or not 0 <= moved_views <= 4:
         raise ValueError("Expected a moved view budget between zero and four")
+    check_archives(archive, baseline_archive)
     optical, bounds, inspections = [], [], []
     start = perf_counter()
     bank.encoder.clear_cache()
@@ -283,7 +420,6 @@ def run(
         result = room.inspect_inventory(*render(t, 0), capture_pair=capture, **options)
         if options.get("reconstruct"):
             cloud = result["reconstruction"]
-            cloud.save(archive)
         if options.get("moved_views"):
             inspections.extend(result["moved_inspections"])
             count = len(inspections)
@@ -336,6 +472,19 @@ def run(
     if archive is not None:
         from pipeline.training.inspection_cloud import InspectionCloud
 
+        grading_inputs = (
+            samples,
+            reports,
+            bounds[samples[-1][0]["stamp"]],
+            optical,
+            changed,
+        )
+        if baseline_archive is not None:
+            # Check the baseline scope and measured rays before appending any data.
+            started = perf_counter()
+            baseline, digest = grade_baseline(baseline_archive, cloud, grading_inputs)
+            baseline_seconds = perf_counter() - started
+        cloud.save(archive)
         restored_cloud = InspectionCloud.load(
             archive,
             room_id=final["room_id"],
@@ -352,15 +501,23 @@ def run(
             fixture="shelf",
             instances=len(samples[0][1]),
         )
-        summary["reconstruction"] = grade_cloud(
-            restored_cloud,
-            samples,
-            reports,
-            bounds[samples[-1][0]["stamp"]],
-            optical,
-            changed,
-        )
+        summary["reconstruction"] = grade_cloud(restored_cloud, *grading_inputs)
         summary["passed"] &= summary["reconstruction"]["passed"]
+        if baseline_archive is not None:
+            comparison = compare_centers(baseline, summary["reconstruction"])
+            comparison["baseline_points_sha256"] = digest
+            comparison["baseline_seconds"] = baseline_seconds
+            comparison["baseline_failures"] = {
+                k: baseline[k]
+                for k in (
+                    "wrong_ids",
+                    "mixed_or_invalid",
+                    "witness_conflicts",
+                    "insufficient_ray_ids",
+                )
+            }
+            summary["center_comparison"] = comparison
+            summary["passed"] &= comparison["complete"]
     if moved_views or distinct is not None:
         owners = [
             bench["_owner_evidence"](
@@ -454,6 +611,11 @@ def main(argv=None):
         help="Append immutable historical RGB-D reconstructions to this local SQLite file",
     )
     parser.add_argument(
+        "--baseline-archive",
+        type=Path,
+        help="Regrade an earlier SQLite archive against this replay and compare verified centers",
+    )
+    parser.add_argument(
         "--distinct-scans",
         type=Path,
         help="Manifest for 320 different scan geometries plus 12 reserves",
@@ -467,6 +629,7 @@ def main(argv=None):
     if args.split_seed is not None and (args.split_seed < 0 or not args.distinct_scans):
         parser.error("--split-seed requires --distinct-scans and a nonnegative seed")
     try:
+        check_archives(args.archive, args.baseline_archive)
         inputs = cameras(args.manifest, args.sensor)
         words = args.vocabulary.read_bytes()
         labels = words.decode("utf-8").splitlines()
@@ -514,6 +677,11 @@ def main(argv=None):
                         **(
                             {"archive": args.archive}
                             if args.archive is not None
+                            else {}
+                        ),
+                        **(
+                            {"baseline_archive": args.baseline_archive}
+                            if args.baseline_archive is not None
                             else {}
                         ),
                         **(
