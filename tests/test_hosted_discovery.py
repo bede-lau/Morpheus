@@ -15,7 +15,7 @@ SCENE = {"cell": [1, 2]}
 TASK = "Pick up the blue mug, place it beside the sink, then bring the sponge to the table."
 BODY = {"task": TASK, "room": h.ROOM, "controller": "steps", "robot": "g1"}
 INITIAL = {
-    **BODY, "kind": "steps", "status": "refine", "paused": False, "frames": [],
+    **BODY, "kind": "steps", "status": "refine", "paused": False, "frames": [], "seed": 0,
     "progress": {"stage": "look"}, "revalidation": {"passed": 0, "total": 3},
 }
 # A tiny isolated simulator exercises the same file/exit protocol without ML deps.
@@ -31,7 +31,7 @@ def publish(run):
     temp.replace(progress)
 if mode == 'motion':
     for i, instant in enumerate((0.1, 0.4, 0.4, 0.8)):
-        initial.update(frames=[{'time':instant}], progress={'stage':'policy', 'trial':i})
+        initial.update(frames=[{'time':instant,'geoms':[],'objects':[]}], progress={'stage':'policy', 'trial':i})
         publish(initial)
         while not (work / str(i)).exists():
             time.sleep(.05)
@@ -41,7 +41,7 @@ elif mode == 'bad':
 elif mode == 'oversize':
     progress.write_bytes(b' ' * 4000001)
 else:
-    initial.update(frames=[{'time':0}], progress={'stage':'revalidate'}, reused=library.exists())
+    initial.update(frames=[{'time':0,'geoms':[],'objects':[]}], progress={'stage':'revalidate'}, reused=library.exists())
     publish(initial)
     if mode == 'wait':
         time.sleep(30)
@@ -51,7 +51,7 @@ else:
     initial.update(status='passed',progress={'stage':'done'},commanded_control_steps=1,
                    steps=[{'state':'verified'}]*2)
     if mode != 'partial':
-        initial['revalidation'] = {'passed':3,'total':3,'cases':[
+        initial['revalidation'] = {'passed':3,'total':3,'as_is':3,'replanned':0,'cases':[
             {'pose_seed':s,'success':True,'mode':'frozen'} for s in range(907,910)]}
     publish(initial)
     if mode == 'crash':
@@ -130,7 +130,7 @@ def test_replay_observed_motion_on_early_stop(tmp_path, worker, stop):
             if live["progress"].get("trial") == i:
                 break
             time.sleep(.05)
-        assert live["frames"] == [{"time":instant}]
+        assert live["frames"] == [{"time": instant, "geoms": [], "objects": []}]
         if i < 3 or stop == "crash":
             (folder / "work" / str(i)).touch()
     if stop == "cancel":
@@ -138,7 +138,7 @@ def test_replay_observed_motion_on_early_stop(tmp_path, worker, stop):
     run = wait(tmp_path, path)
     assert run["status"] == "failed"
     assert run["failure_code"] == ("cancelled" if stop == "cancel" else "worker_failed")
-    assert run["frames"] == [{"time":t} for t in (0.1, 0.4, 0.8)]
+    assert run["frames"] == [{"time": t, "geoms": [], "objects": []} for t in (0.1, 0.4, 0.8)]
     assert run == call(tmp_path, path, have_replay="1")[1]
     assert not list(tmp_path.rglob(h.LIBRARY))
 
@@ -172,10 +172,11 @@ def archived(root, owner, number, age=0, status="passed"):
     (folder / "lease").touch()
     run = dict(INITIAL, id=folder.name, status=status)
     if status == "passed":
-        run.update(progress={"stage": "done"}, frames=[{"time": 0}], commanded_control_steps=1,
+        run.update(progress={"stage": "done"}, frames=[{"time": 0, "geoms": [], "objects": []}],
+                   commanded_control_steps=1,
                    steps=[{"state": "verified"}] * 2,
-                   revalidation={"passed": 3, "total": 3, "cases": [
-                       {"pose_seed": seed, "success": True, "mode": "frozen"} for seed in range(3)
+                   revalidation={"passed": 3, "total": 3, "as_is": 3, "replanned": 0, "cases": [
+                       {"pose_seed": seed, "success": True, "mode": "frozen"} for seed in range(1, 4)
                    ]})
     h._save(folder, run)
     for file in folder.iterdir():
@@ -239,6 +240,44 @@ def test_storage_guard_runs_after_cleanup_and_allows_replay(tmp_path, worker, mo
     assert not keep.exists()
 
 
+@pytest.mark.parametrize(
+    "case, counts",
+    [
+        ({"pose_seed": 0}, {}),  # repeated the original start
+        ({"pose_seed": "2"}, {}),
+        ({"pose_seed": None}, {}),
+        ({"pose_seed": False}, {}),
+        ({"pose_seed": -1}, {}),
+        ({"pose_seed": 2**32}, {}),
+        ({"failure_code": "grasp_miss"}, {}),
+        ({"reason": "The mug slipped."}, {}),
+        ({}, {"as_is": 2}),
+        ({}, {"replanned": 1}),
+    ],
+)
+def test_three_unseen_starts_must_agree_with_frozen_evidence(tmp_path, case, counts):
+    folder = archived(tmp_path, OWNER, 1)
+    path = "/" + folder.name
+    (folder / h.LIBRARY).write_text("{}")
+    work = tmp_path / "work"
+    work.mkdir()
+    code, run = call(tmp_path, path)
+    assert code == 200 and run["status"] == "passed"
+    h._restore_skill(folder, work, INITIAL)
+    (work / h.LIBRARY).unlink()
+
+    run["revalidation"]["cases"][-1].update(case)
+    run["revalidation"].update(counts)
+    h._save(folder, run)
+    record = folder / "run.json"
+    original = record.read_bytes()
+    assert call(tmp_path, path)[0] == 422
+    assert call(tmp_path, path, owner=OTHER)[0] == 404
+    h._restore_skill(folder, work, INITIAL)
+    assert not (work / h.LIBRARY).exists()
+    assert record.read_bytes() == original
+
+
 @pytest.mark.parametrize("damage", [{"passed": 2}, {"cases": [None] * 3}, {"cases": [{}] * 3}])
 def test_saved_success_requires_the_same_evidence_as_skill_reuse(tmp_path, damage):
     folder = archived(tmp_path, OWNER, 1)
@@ -251,6 +290,43 @@ def test_saved_success_requires_the_same_evidence_as_skill_reuse(tmp_path, damag
     assert call(tmp_path, path, have_replay="1")[0] == 422
     assert call(tmp_path, path, owner=OTHER)[0] == 404
     assert json.loads((folder / "run.json").read_bytes()) == run
+
+
+@pytest.mark.parametrize("damage", ["position", "quaternion", "geometry", "size", "time"])
+def test_damaged_middle_frame_cannot_blank_replay_or_restore_a_skill(tmp_path, damage):
+    folder = archived(tmp_path, OWNER, 1)
+    path = "/" + folder.name
+    run = call(tmp_path, path)[1]
+    pose = {"pos": [0, 0, 0.8], "quat": [1, 0, 0, 0]}
+    mug = dict(pose, name="mug", type="cylinder", size=[0.03] * 3, rgba=[0, 0, 1, 1])
+    run["frames"] = [
+        {"time": t, "geoms": [dict(pose, mesh="pelvis")], "objects": [mug.copy()]}
+        for t in (0, 0.2, 0.4)
+    ]
+    h._save(folder, run)
+    assert call(tmp_path, path) == (200, run)
+
+    middle = run["frames"][1]
+    if damage == "position":
+        middle["objects"][0]["pos"] = None
+    elif damage == "quaternion":
+        del middle["objects"][0]["quat"]
+    elif damage == "geometry":
+        middle["geoms"] = [None]
+    elif damage == "size":
+        middle["objects"][0]["size"] = None
+    else:
+        middle["time"] = 1
+    h._save(folder, run)
+    (folder / h.LIBRARY).write_text("{}")
+    original = (folder / "run.json").read_bytes()
+    assert call(tmp_path, path)[0] == 422
+    assert call(tmp_path, path, owner=OTHER)[0] == 404
+    assert (folder / "run.json").read_bytes() == original
+    work = tmp_path / "work"
+    work.mkdir()
+    h._restore_skill(folder, work, INITIAL)
+    assert not (work / h.LIBRARY).exists()
 
 
 def test_corrupt_record_cannot_disable_unrelated_visitors(tmp_path, worker):

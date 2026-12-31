@@ -29,19 +29,41 @@
     const appOrigin = 'https://morpheus-swart.vercel.app';
     const visitorKey = 'morpheus-visitor-v1';
     const randomVisitor = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
-    let visitor;
-    try {
+    function savedVisitor() {
       const saved = localStorage.getItem(visitorKey);
-      visitor = saved && /^[0-9a-f]{64}$/.test(saved) ? saved : randomVisitor();
-      localStorage.setItem(visitorKey, visitor);
-    } catch { visitor = randomVisitor(); }
-    const frame = document.getElementById('morpheus');
-    window.addEventListener('message', event => {
-      if (event.source === frame.contentWindow && event.origin === appOrigin && event.data?.type === 'morpheus-visitor-request') {
-        frame.contentWindow.postMessage({type: 'morpheus-visitor', visitor}, appOrigin);
-      }
+      return saved && /^[0-9a-f]{64}$/.test(saved) ? saved : undefined;
+    }
+    function readOrCreate() {
+      try {
+        const saved = savedVisitor();
+        if (saved) return saved;
+        const id = randomVisitor();
+        localStorage.setItem(visitorKey, id);
+        return id;
+      } catch { return randomVisitor(); }
+    }
+    async function localVisitor() {
+      try {
+        const saved = savedVisitor();
+        if (saved) return saved;
+        const locks = navigator.locks;
+        if (locks) return await locks.request(visitorKey, readOrCreate);
+      } catch { /* Keep the existing fallback when Web Locks are unavailable. */ }
+      return readOrCreate();
+    }
+    // Resolve the shared owner before the embedded app starts its handshake timeout.
+    localVisitor().then(visitor => {
+      const frame = document.getElementById('morpheus');
+      let choreLinks = false;
+      try { choreLinks = savedVisitor() === visitor; } catch { /* This visit is temporary. */ }
+      window.addEventListener('message', event => {
+        if (event.source === frame.contentWindow && event.origin === appOrigin && event.data?.type === 'morpheus-visitor-request') {
+          frame.contentWindow.postMessage({type: 'morpheus-visitor', visitor, choreLinks}, appOrigin);
+        }
+      });
+      const saved = /^\?chore=([a-f0-9]{24})$/.exec(location.search);
+      frame.src = appOrigin + (saved ? '/?view=discover&room=sequence-demo&run=' + saved[1] : '/?release=visitor-v2-vercel');
     });
-    frame.src = appOrigin + '/?release=visitor-v2-vercel';
   </script>
   <noscript>JavaScript is required. <a href="https://morpheus-swart.vercel.app/">Open Morpheus</a>.</noscript>
 </body>

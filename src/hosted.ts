@@ -21,6 +21,35 @@ export function serverlessBuild(env: unknown): boolean {
 export const HOSTED = hostedBuild(import.meta.env);
 export const SERVERLESS = serverlessBuild(import.meta.env);
 
+const visitorKey = 'morpheus-visitor-v1';
+export const randomVisitor = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
+
+function savedVisitor() {
+  const id = localStorage.getItem(visitorKey);
+  return id && /^[0-9a-f]{64}$/.test(id) ? id : undefined;
+}
+
+/** First visits must agree on an owner before taking any visitor-specific launch lock. */
+export async function localVisitor(hosted = HOSTED): Promise<string> {
+  function readOrCreate() {
+    try {
+      const existing = savedVisitor();
+      if (existing) return existing;
+      const id = randomVisitor();
+      localStorage.setItem(visitorKey, id);
+      return id;
+    } catch { return randomVisitor(); }
+  }
+  if (!hosted) return readOrCreate();
+  try {
+    const existing = savedVisitor();
+    if (existing) return existing;
+    const locks = navigator.locks;
+    if (locks) return await locks.request(visitorKey, readOrCreate);
+  } catch { /* Hosted launches independently require Web Locks. */ }
+  return readOrCreate();
+}
+
 // Use the documented example only. Hosted tasks and saved run IDs stay on their original site.
 export const CHORE_TASK = 'Pick up the blue mug, place it beside the sink, then bring the sponge to the table.';
 export const choreLaunch = { room: 'sequence-demo', task: CHORE_TASK, controller: 'steps', robot: 'g1' } as const;

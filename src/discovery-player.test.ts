@@ -388,6 +388,18 @@ test('resume keeps the paused timeline position and completed replay restarts',(
   assert.equal(playbackStart(1,1),0);
 });
 
+test('interrupted replay starts and restarts at the first retained timestamp',()=>{
+  const start=4.4, end=29.8;
+  const playing=updatePlayback(initialPlayback,{type:'replay',start});
+  assert.equal(playing.time,start);
+  const advanced=updatePlayback(playing,{type:'tick',epoch:playing.epoch,elapsed:.5,end});
+  assert.equal(advanced.time,start+.5);
+  const paused=updatePlayback(advanced,{type:'pause'});
+  assert.equal(updatePlayback(paused,{type:'resume',end}).origin,start+.5);
+  assert.equal(updatePlayback(paused,{type:'replay',start}).origin,start);
+  assert.equal(updatePlayback(paused,{type:'replay'}).origin,0);
+});
+
 test('pause, scrub and resume start the clock at the scrubbed position',()=>{
   const end=2;
   const playing=updatePlayback(initialPlayback,{type:'replay'});

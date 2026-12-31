@@ -1,12 +1,13 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { Box, Hand, Pause, Play, Plus, RotateCcw, Square, X } from 'lucide-react';
 import { Shell } from './ui/shell';
+import { useActionGuard } from './ui/action-guard';
 import { Facts, Fold, Notice, Offline, type Tone } from './ui/kit';
 import { readRecent, recentVerdict, saveRecent, type Recent } from './ui/recent';
 import { ReuiSelect } from './reui-dropdown';
 import { RoomProblems } from './room-review';
 import { listRooms, type RoomCheck, type RoomSummary } from './rooms';
-import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, fillCounter, kitchenStarters, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, triedActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
+import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, fillCounter, kitchenStarters, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, triedActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type DiscoveryFrame, type Room, type Run, type Scene } from './discovery-player';
 import { interruptedSteps, isStepsTask, stopText, usePlan, type Plan } from './discovery-steps';
 import { StepsList } from './discovery-steps-list';
 import { discoveryScene } from './discovery-scene';
@@ -21,7 +22,12 @@ type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_color
 
 const readPlan=(task:string,signal:AbortSignal)=>request<Omit<Plan,'task'>>('/steps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task}),signal});
 
-export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hostedChore?:boolean;ownerKey?:string;launchHosted?:()=>Promise<{id:string}>}){
+// On short screens the pinned action bar can cover a newly mounted message.
+function revealChoreMessage(message:HTMLElement|null){
+  message?.scrollIntoView({block:'nearest'});
+}
+
+export default function Discovery({hostedChore=false,ownerKey,launchHosted,replayOrigin}:{hostedChore?:boolean;ownerKey?:string;launchHosted?:()=>Promise<{id:string}>;replayOrigin?:string|false}){
   const [initial]=useState(()=>hostedChore?hostedChoreLocation(location.search):discoveryLocation(location.search));
   const [setupError,setSetupError]=useState(''),[readRetry,setReadRetry]=useState(0);
   const [room,setRoom]=useState<Room>(initial.room),[id,setId]=useState<string|undefined>(initial.run);
@@ -40,10 +46,12 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
   const [custom,setCustom]=useState(false),[seed,setSeed]=useState('0'),[attempt,setAttempt]=useState(-1);
   const [preview,setPreview]=useState<(Preview&{key:string})|null>(null),[previewing,setPreviewing]=useState(false);
   const [error,setError]=useState(''),[sceneError,setSceneError]=useState(''),[submitting,setSubmitting]=useState(false);
+  const [rendererFailed,setRendererFailed]=useState(false);
   const [{playback:{playing,time,origin,epoch,started},camera},playback]=useReducer(updateDiscoveryPlayer,initialDiscoveryPlayer);
-  const [changingPause,setChangingPause]=useState(false),[offline,setOffline]=useState(false),[reconnecting,setReconnecting]=useState(false),[retry,setRetry]=useState(0),[pauseError,setPauseError]=useState('');
+  const [changingPause,setChangingPause]=useState(false),[offline,setOffline]=useState(false),[reconnecting,setReconnecting]=useState<false|(()=>void)>(false),[retry,setRetry]=useState(0),[pauseError,setPauseError]=useState('');
   const [recent,setRecent]=useState<Recent[]>(()=>hostedChore&&!ownerKey?[]:readRecent(ownerKey)),[canceling,setCanceling]=useState(false);
   const activeRun=useRef(initial.run), panel=useRef<HTMLDivElement>(null);
+  const guardAction=useActionGuard();
   const host=useRef<HTMLDivElement>(null), stage=useRef<ReturnType<typeof discoveryScene>>(null);
   const live=submitting||!!id&&(!run||run.status==='refine')&&!error&&!(offline&&!run);
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift'||run?.kind==='steps';
@@ -66,8 +74,22 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
   const readyPreview=preview?.key===previewKey?preview:null;
   const sceneControlsLocked=live||previewing;
   const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1);
+  // An interrupted hosted run can retain only the last part of the recording.
+  const start=hostedChore?frameTime(frames,0):0;
   const playhead=run?.kind==='steps'&&!started?end:time, index=frameIndex(frames,playhead);
+  const showReplay=frames.length>0&&(!live||run?.kind!=='steps'||canReplay(run,attempt));
+  const positionsOnly=hostedChore&&rendererFailed&&!!layout&&showReplay;
   const drawScene=hostedChore||showDiscoveryScene(customEnabled||!!run?.props,frames);
+  const replayControl=useRef<HTMLButtonElement>(null);
+  const inReplay=playing||started&&time<end;
+  const ReplayIcon=playing?Pause:inReplay?Play:RotateCcw;
+
+  function replay(){
+    if(window.matchMedia('(max-width:760px) and (max-height:740px)').matches)window.scrollTo({top:0});
+    // Restarting from a paused frame disables the separate restart button.
+    replayControl.current?.focus({preventScroll:true});
+    playback({type:'replay',start});
+  }
 
   // A run keeps the version of the room it used, so its replay stays true after later edits.
   const ownRoom=isOwnRoom(room), ranOn=ownRoom&&run?.room===room?run.room_revision?.digest:undefined;
@@ -122,7 +144,9 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
         if(result.props){setCustom(true);setProps(result.props);setSeed(String(result.seed??0));}
         if(result.status!=='refine')setRecent(saveRecent(result));
       },
-      onDisconnect(){if(activeRun.current===id)setReconnecting(true);},
+      onDisconnect(retryNow){
+        if(activeRun.current===id)setReconnecting(()=>retryNow);
+      },
       onError(message){
         if(activeRun.current!==id)return;
         if(hostedChore){setRun(null);playback({type:'reset'});}
@@ -134,13 +158,13 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
 
   useEffect(()=>{
     if(!drawScene||!layout||!host.current)return;
-    setSceneError('');
+    setSceneError('');setRendererFailed(false);
     try{
-      const renderer=discoveryScene(host.current,layout,setSceneError,counterView);
+      const renderer=discoveryScene(host.current,layout,setSceneError,counterView,hostedChore?setRendererFailed:undefined);
       stage.current=renderer;
       return ()=>{stage.current=null;renderer.dispose();};
-    }catch{setSceneError('WebGL is unavailable. Discovery can still run without the scene.');}
-  },[drawScene,layout,counterView]);
+    }catch{setRendererFailed(true);setSceneError('WebGL is unavailable. Discovery can still run without the scene.');}
+  },[drawScene,layout,counterView,hostedChore]);
   useEffect(()=>{stage.current?.setSolid(solid);},[drawScene,layout,counterView,solid]);
 
   const goals=run?.goals;
@@ -162,6 +186,14 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
   useEffect(()=>{stage.current?.draw(index>=0?frames[index]:undefined);},[drawScene,frames,index,layout,counterView]);
   useEffect(()=>{stage.current?.setGoals(goals);},[drawScene,goals,layout,counterView]);
   useEffect(()=>{if(counterView)stage.current?.setCamera(camera,hingeSide);},[drawScene,layout,counterView,camera,hingeSide]);
+  useEffect(()=>{
+    if(!hostedChore||!playing)return;
+    // A background tab can stop drawing while the replay clock keeps running.
+    const pauseWhenHidden=()=>{if(document.hidden)playback({type:'pause'});};
+    document.addEventListener('visibilitychange',pauseWhenHidden);
+    pauseWhenHidden();
+    return ()=>document.removeEventListener('visibilitychange',pauseWhenHidden);
+  },[hostedChore,playing]);
   useEffect(()=>{
     if(!playing)return;
     const started=performance.now();
@@ -277,6 +309,8 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
     :customEnabled&&!configuration?'Choose every object and a whole-number seed.':customEnabled&&!readyPreview?'Check the robot’s view first, then Discover.':'';
 
   const title=hostedChore?'G1 tabletop chore':'Discover skills';
+  const replayError=hostedChore&&id&&!layout&&error;
+  const openingChore=hostedChore&&id&&!run&&!error;
   return <Shell section="teach" page="discover" title={title} next={!hostedChore&&run?.status==='passed'?{label:'Compare robots',href:'/?view=workspace'}:undefined}>
     <div className={'studio discover-grid'+(trace?' with-camera':'')}>
       <section className="panel discover-controls" aria-label="Task and result">
@@ -287,12 +321,10 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
             <p>Describe one job for the G1. It works out how to do it in simulation, then proves it from starts it has not seen.</p></div>}
           {offline&&<Offline onRetry={()=>setRetry(n=>n+1)}/>}
           {reconnecting&&<Notice tone="warn" role="status">Reconnecting to the simulator. What you see here may be out of date.
-            <button type="button" className="link" onClick={()=>setReadRetry(n=>n+1)}>Retry now</button>
+            <button type="button" className="link" ref={openingChore?revealChoreMessage:undefined} onClick={hostedChore?reconnecting:()=>setReadRetry(n=>n+1)}>Retry now</button>
           </Notice>}
-          {error&&<p role="alert">{error}</p>}
-          {hostedChore&&choreError&&<Notice tone="warn" role="alert"><p>{choreError}</p>
-            <button type="button" className="link" onClick={()=>{setSetupError('');setLayout(undefined);setRetry(n=>n+1);}}>Retry setup</button>
-          </Notice>}
+          {error&&!replayError&&<p role="alert" ref={hostedChore?revealChoreMessage:undefined}>{error}</p>}
+          {hostedChore&&choreError&&<Notice tone="warn" role="alert"><p ref={revealChoreMessage}>{choreError}</p></Notice>}
           {!hostedChore&&(run||live)&&<h1 className="sr-only">Discover skills</h1>}
           {live&&!run&&<div role="status" className="discover-verdict" data-tone="live"><h2><span className="dot" data-tone="live"/>{task&&!(hostedChore&&id)?'Starting the run':'Opening the run'}</h2>{task&&<p>“{task}”</p>}</div>}
           {run&&<section aria-label="Discovery progress" className="section">
@@ -326,7 +358,11 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
             {ownRoom&&run.kind==='manipulation'&&run.frames.length>0&&<p className="hint">The scan is a still picture, so the scanned front of the door stays in place behind the door that opens.</p>}
             {recognition&&!recognition.refused&&<p className="hint" aria-label="Camera recognition">{recognition.text}</p>}
             {backdropSummary&&!unverifiedBackdrop&&<p className="hint">Camera backdrop: {backdropSummary}</p>}
-            <a className="hint" href={discoveryUrl(room,run.id)}>Link to this run</a>
+            {hostedChore&&replayOrigin===false
+              ?<p className="hint">Site storage is unavailable. Keep this tab open to view your run.</p>
+              :hostedChore&&replayOrigin
+              ?<a className="hint" href={replayOrigin+'/?chore='+run.id} target="_blank" rel="noopener noreferrer">Link to this run</a>
+              :<a className="hint" href={discoveryUrl(room,run.id)}>Link to this run</a>}
           </section>}
           {hostedChore?<form id="discovery-form" className="section" onSubmit={discover}>
             {!id&&!submitting&&choreReady&&plan&&<div className="discover-plan">
@@ -446,20 +482,18 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
           </div>
           </>}
         </div>
-        <div className="panel-foot" onClickCapture={event=>{
-          // A fast response can replace Discover with Stop or Retry between clicks.
-          if(hostedChore&&event.detail>1){event.preventDefault();event.stopPropagation();}
-        }}>
+        <div className="panel-foot" onClickCapture={hostedChore?guardAction:undefined}>
           {hostedChore&&id&&error?<div className="row">
             <button className="primary grow" type="button" onClick={()=>{setError('');setReadRetry(n=>n+1);}}>Retry loading run</button>
             <a href={choreHref} className="btn">Open Chore</a>
-          </div>:live?<div className="row">
+          </div>:openingChore?null:live?<div className="row">
               {!hostedChore&&<button type="button" className="grow" disabled={!run||changingPause||run.progress.stage==='finalizing'} onClick={()=>void togglePause()}>
                 {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?run?.progress.stage==='revalidate'?' checks':'':' search')}</button>}
-              <button type="button" disabled={!run||canceling||run.progress.stage==='finalizing'} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':run?.progress.stage==='finalizing'?'Saving run…':'Stop run'}</button>
+              <button type="button" data-cancel="" disabled={!run||canceling||run.progress.stage==='finalizing'} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':run?.progress.stage==='finalizing'?'Saving run…':'Stop run'}</button>
             </div>
-            :hostedChore?run?<a className="btn" href={choreHref}>Set up another run</a>:<>
-              {!choreReady&&<p className="hint" role="status">{choreError?'Retry setup before starting the chore.':layout?'Reading the steps…':'Loading the tabletop…'}</p>}
+            :hostedChore?run?<a className="btn" href={choreHref}>Set up another run</a>
+            :choreError?<button type="button" className="primary" onClick={()=>{setSetupError('');setLayout(undefined);setRetry(n=>n+1);}}>Retry setup</button>:<>
+              {!choreReady&&<p className="hint" role="status">{layout?'Reading the steps…':'Loading the tabletop…'}</p>}
               <button type="submit" form="discovery-form" className="primary" disabled={!choreReady}>
                 {error?'Try starting again':'Discover'}
               </button>
@@ -474,7 +508,7 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
         </div>
       </section>
       <section className="discover-stage" aria-label={roomName+' discovery replay'}>
-        <div className="stage">
+        <div className={positionsOnly?"stage positions-only":"stage"}>
           {!drawScene&&<section aria-label="First-person preview" className="discover-preview">
             <div className="between"><h2>First-person preview · before motion</h2><span className="tape">Simulation</span></div>
             <p>Scene props: {(run?.props??configuration?.props??props.filter(Boolean)).map(name=>propLabels[name]??name).join(', ')||'None selected'}
@@ -493,14 +527,18 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
               :live?<><RotateCcw className="spin" size={26} aria-hidden="true"/><p>The replay appears here when the run finishes.</p></>
               :<><Box size={30} aria-hidden="true"/><p>Choose the objects, then look through the robot’s camera before it starts.</p></>}</div>}
           </section>}
-          {hostedChore&&!layout&&<div className="stage-message"><Box size={32} aria-hidden="true"/>
-            <p>{setupError||error?'The tabletop could not load.':reconnecting?'Waiting for the saved run…':'Loading the tabletop…'}</p>
+          {hostedChore&&!layout&&<div className="stage-message">
+            {replayError?<p role="alert">{replayError}</p>:<>
+              <Box size={32} aria-hidden="true"/>
+              <p>{setupError||error?'The tabletop could not load.':reconnecting?'Waiting for the saved run…':'Loading the tabletop…'}</p>
+            </>}
           </div>}
           {ownRoom&&!layout&&!offline&&<div className="stage-message"><Box size={36} aria-hidden="true"/><h2>{own?'This room is not ready yet':'Checking your room'}</h2><p>{own?'The list on the left says what to fix.':'Sizes, contact and stability are tested in simulation first.'}</p></div>}
-          {drawScene&&<>
+          {drawScene&&!replayError&&<>
             <div ref={host} className="discover-canvas"/>
             <div className="stage-top">
               <span className="tape">Simulation</span>
+              {positionsOnly&&<span role="status">3D view unavailable</span>}
               {run?.status==='refine'&&<span className="float"><span className="dot" data-tone={run.paused?'warn':'live'}/> {run.paused?heading:several??policy??heading}</span>}
               {targets.length>0&&<span className="float discover-target">Target: {targets.join(', ')}
                 {relations.length>0&&` · ${relations.join(', ')}`}</span>}
@@ -509,27 +547,29 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
                 <button type="button" aria-pressed={camera==='close-up'} onClick={()=>playback({type:'camera',view:'close-up'})}>Gripper close-up</button>
               </nav>}
             </div>
-            <div className="stage-bottom">
+            {positionsOnly?<RecordedPositions frame={frames[index]}/>:<div className="stage-bottom">
               {ownRoom&&layout&&<button type="button" aria-pressed={solid} onClick={()=>setSolid(on=>!on)}>Show what is solid</button>}
               {sceneError?<div className="float"><p role="status">{sceneError}</p></div>:
                 room==='kitchen'&&<small className="float"><Hand size={14} aria-hidden="true"/> Drag to look around. {counterView?'The manipulation counter uses estimated kitchen registration.':
                   'The orange push board uses estimated kitchen registration.'}</small>}
-            </div>
+            </div>}
           </>}
         </div>
         {trace&&<CameraFeed trace={trace} time={time} onScrub={value=>playback({type:'scrub',time:value})}/>}
-        {frames.length>0&&(!live||run?.kind!=='steps'||canReplay(run,attempt))&&<div className="player discover-replay">
+        {showReplay&&<div className="player discover-replay">
           {canReplay(run,attempt)&&<>
-            <button type="button" className={playing||started&&time<end?'':'primary'} onClick={()=>{
-              if(window.matchMedia('(max-width:760px) and (max-height:740px)').matches)window.scrollTo({top:0});
-              playback({type:'replay'});
-            }} disabled={playing}><RotateCcw size={16} aria-hidden="true"/>Replay</button>
-            {(playing||started&&time<end)&&<button type="button" onClick={()=>playback(playing?{type:'pause'}:{type:'resume',end})}>
-              {playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{playing?'Pause':'Resume'}</button>}
+            {inReplay&&<button type="button" onClick={replay} disabled={playing}>
+              <RotateCcw size={16} aria-hidden="true"/>Replay</button>}
+            <button ref={replayControl} type="button" className={inReplay?'':'primary'}
+              onClick={inReplay?()=>playback(playing?{type:'pause'}:{type:'resume',end}):replay}>
+              <ReplayIcon size={16} aria-hidden="true"/>{playing?'Pause':inReplay?'Resume':'Replay'}</button>
           </>}
-          <input aria-label="Scrub replay" type="range" min={0} max={end} step="any" value={playhead}
-            onChange={e=>playback({type:'scrub',time:e.currentTarget.valueAsNumber})}/>
-          <output>{playhead.toFixed(1)} / {end.toFixed(1)} s</output>
+          {hostedChore&&frames.length===1?<span>One pose recorded at {end.toFixed(1)} s</span>:<>
+            <input aria-label="Scrub replay" type="range" min={start} max={end} step="any" value={playhead}
+              aria-description="Playback position in seconds"
+              onChange={e=>playback({type:'scrub',time:e.currentTarget.valueAsNumber})}/>
+            <output aria-live="off">{playhead.toFixed(1)} / {end.toFixed(1)} s</output>
+          </>}
           {!hostedChore&&!!run?.wrist_attempts?.length&&<div className="discover-track"><ReuiSelect id="discovery-track" aria-label="Replay track" value={attempt}
             onChange={e=>{setAttempt(Number(e.currentTarget.value));playback({type:'reset'});}}>
             <option value={-1}>Nominal result</option>
@@ -539,6 +579,20 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
       </section>
     </div>
   </Shell>;
+}
+
+/** Read only the selected frame, including on interrupted runs. */
+function RecordedPositions({frame}:{frame:DiscoveryFrame}){
+  return <table className="discover-positions">
+    <caption>Recorded object positions (m)</caption>
+    <thead><tr><th scope="col">Object</th>{['X','Y','Z'].map(axis=><th key={axis} scope="col">{axis}</th>)}</tr></thead>
+    <tbody>{frame.objects.length?frame.objects.map(({name,pos},i)=><tr key={i}>
+      <th scope="row">{typeof name==='string'&&name||'Unnamed'}</th>
+      {Array.isArray(pos)&&pos.length===3&&pos.every(Number.isFinite)
+        ?pos.map((value,j)=><td key={j}>{value.toFixed(3)}</td>)
+        :<td colSpan={3}>Unavailable</td>}
+    </tr>):<tr><td colSpan={4}>No positions in this frame.</td></tr>}</tbody>
+  </table>;
 }
 
 /** One mark for each unseen start, so 2 of 3 never reads like a pass. */

@@ -10,7 +10,7 @@ function clearBox([west,south,east,north]:Rect,low:number,high:number):SplatClea
   return {center:[(west+east)/2,(south+north)/2,(low+high)/2],half:[(east-west)/2,(north-south)/2,(high-low)/2]};
 }
 
-export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)=>void,manipulating=false){
+export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)=>void,manipulating=false,onContextLost?:(lost:boolean)=>void){
   const scene=new THREE.Scene(), view=new THREE.WebGLRenderer({antialias:true});
   let disposed=false, queued=0, latest:DiscoveryFrame|undefined, kitchen:ReturnType<typeof kitchenLayer>|undefined;
   const camera=new THREE.PerspectiveCamera(45,1,.02,20);
@@ -37,6 +37,11 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
     if(!disposed&&!queued)queued=requestAnimationFrame(()=>{queued=0;view.render(scene,camera);});
   };
   controls.addEventListener('change',invalidate);
+  // A paused replay has no animation loop to redraw after the GPU context returns.
+  const lost=()=>onContextLost?.(true);
+  const restored=()=>{onContextLost?.(false);invalidate();};
+  view.domElement.addEventListener('webglcontextlost',lost);
+  view.domElement.addEventListener('webglcontextrestored',restored);
   function setCamera(view:ManipulationCamera,hingeSide?:string){
     const {eye,target}=manipulationCamera(view,hingeSide);
     controls.target.set(...target);camera.position.set(...eye);controls.update();invalidate();
@@ -214,6 +219,8 @@ export function discoveryScene(host:HTMLElement,data:Scene,fail:(message:string)
   draw();
   return {draw,setGoals,setCamera,setSolid(on:boolean){shell?.setSolid(on);},dispose(){
     disposed=true;shell?.dispose();kitchen?.dispose();observer.disconnect();controls.dispose();
+    view.domElement.removeEventListener('webglcontextlost',lost);
+    view.domElement.removeEventListener('webglcontextrestored',restored);
     if(queued)cancelAnimationFrame(queued);
     for(const mesh of localMeshes){mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();}
     clearGoals();ringMaterial.dispose();outlineMaterial.dispose();

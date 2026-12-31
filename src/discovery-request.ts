@@ -139,6 +139,9 @@ export async function request<T>(path:string,options?:RequestInit):Promise<T>{
       signal:options?.signal?AbortSignal.any([options.signal,timeout]):timeout,
     }:options);
     if(!response.ok){
+      if(HOSTED&&response.status===404&&choreRead.test(path)&&(!options?.method||options.method==='GET')){
+        throw new Error('Run not found. Try the browser where you started it. The replay may have expired.');
+      }
       const failure=await response.json().catch(()=>null) as {error?:string}|null;
       const message=failure?.error??`The discovery service returned ${response.status}.`;
       if((path===''&&response.status===408)||[502,503,504].includes(response.status)||
@@ -165,16 +168,19 @@ export async function request<T>(path:string,options?:RequestInit):Promise<T>{
 /** Retry only reads of this run. A lost reply never repeats a launch or a control command. */
 export function watchDiscoveryRun(id:string,events:{
   onRun:(run:Run,reconnected:boolean)=>void;
-  onDisconnect:()=>void;
+  onDisconnect:(retryNow:()=>void)=>void;
   onError:(message:string)=>void;
 }){
   const abort=new AbortController();
-  let timer:ReturnType<typeof setTimeout>|undefined, failures=0;
+  let timer:ReturnType<typeof setTimeout>|undefined, failures=0, waiting=false;
   let nominal:Run['frames']|undefined;
   function retry(){
+    // The button, timer and online event share one pending retry.
+    if(!waiting||abort.signal.aborted)return;
+    waiting=false;
     clearTimeout(timer);
     if(typeof window!=='undefined')window.removeEventListener('online',retry);
-    if(!abort.signal.aborted)void poll();
+    void poll();
   }
   async function poll(){
     try{
@@ -191,11 +197,12 @@ export function watchDiscoveryRun(id:string,events:{
       if(abort.signal.aborted)return;
       if(error instanceof ServiceDown){
         failures++;
-        events.onDisconnect();
+        waiting=true;
         // Keep brief interruptions responsive, then back off during a prolonged outage.
         if(typeof window!=='undefined')window.addEventListener('online',retry);
         const delay=1500*2**Math.min(4,Math.max(0,failures-2));
         timer=setTimeout(retry,typeof navigator!=='undefined'&&navigator.onLine===false?30000:delay);
+        events.onDisconnect(retry);
       }else events.onError(error instanceof Error?error.message:'Could not read the run.');
     }
   }
