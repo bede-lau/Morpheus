@@ -16,6 +16,14 @@ Use the [production release procedure](PRODUCTION.md) for gateway credentials, d
 - Missing or unwritable storage disables both workers. Missing G1 assets or interpreter disables new Discover runs independently. A failed status check keeps hosted launches unavailable. Discover needs 64 MiB free after cleanup. Check the saved job before retrying a lost response.
 - If the Discover launch response is lost, retrying from the same visitor reconnects to an identical active chore. After that job ends, another launch starts a new run. Reload a saved link to replay the original scene without launching again.
 
+## Recovering an experiment launch
+
+Before a hosted launch the browser saves a random 32-character hexadecimal `clientRequestId` for this visitor. If the launch reply is lost, reopen Robustness in the same browser. **Check start again** reads `GET /api/experiments/requests/<clientRequestId>` without resubmitting the experiment. A previous report can remain visible while the new launch is unconfirmed. **Allow a new experiment** discards the pending key. The original experiment may still be running.
+
+The receipt lives with the saved experiment. Until eviction, repeating the same request with the same key returns the original job. Changed settings with that key return 409. A different visitor cannot look up the receipt. A missing receipt cannot prove that the job never started. Export results you need before retention limits apply.
+
+An interrupted Discover run shows only checks that finished. If Robustness cannot generate any valid layout, it records zero trials. Change the seed or support regions and preview the layout again.
+
 ## Release checks
 
 Use an isolated staging visitor and the same browser origin throughout.
@@ -29,3 +37,5 @@ For an isolated loopback build with Playwright and Chromium installed, run the [
 ```sh
 python scripts/verify-hosted-workers.py --url http://127.0.0.1:5391 --out .morpheus/qa/hosted-workers-01
 ```
+
+Add `--drop-experiment-reply` to discard a successful experiment launch reply and interrupt the first lookup in Chromium. The check reloads the page, verifies the original job ID and requires exactly one launch. It also checks visitor isolation, replay and both exports. Restart the worker separately to test volume persistence.

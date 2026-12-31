@@ -2,12 +2,12 @@ import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { Box, Hand, Pause, Play, Plus, RotateCcw, Square, X } from 'lucide-react';
 import { Shell } from './ui/shell';
 import { Facts, Fold, Notice, Offline, type Tone } from './ui/kit';
-import { readRecent, saveRecent, type Recent } from './ui/recent';
+import { readRecent, recentVerdict, saveRecent, type Recent } from './ui/recent';
 import { ReuiSelect } from './reui-dropdown';
 import { RoomProblems } from './room-review';
 import { listRooms, type RoomCheck, type RoomSummary } from './rooms';
 import { cameraBackdrop, cameraBackdropSummary, cameraTrace, canReplay, customPropRevision, customScene, fillCounter, kitchenStarters, discoveryLocation, discoveryUrl, draft, evidenceRows, frameIndex, frameTime, graspSourceSummary, initialDiscoveryPlayer, refusedActions, suggestActions, triedActions, type RoomAction, isManipulationTask, isOwnRoom, isPlacementTask, policySummary, recognitionSummary, replayFrames, rooms, showDiscoveryScene, stepsSummary, stoppedBeforeMotion, taskHelp, updateDiscoveryPlayer, type CameraBackdrop, type Room, type Run, type Scene } from './discovery-player';
-import { isStepsTask, stopText, usePlan, type Plan } from './discovery-steps';
+import { interruptedSteps, isStepsTask, stopText, usePlan, type Plan } from './discovery-steps';
 import { StepsList } from './discovery-steps-list';
 import { discoveryScene } from './discovery-scene';
 import { CameraFeed } from './discovery-camera';
@@ -150,6 +150,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
   const graspSource=run&&graspSourceSummary(run);
   const policy=run&&policySummary(run);
   const several=run&&stepsSummary(run);
+  const interruption=run&&interruptedSteps(run);
   const stopped=run&&stoppedBeforeMotion(run);
   const help=!hostedChore&&layout&&taskHelp(layout);
   const targets=[...new Set((goals??[]).flatMap(g=>[g.obj,g.object,g.type==='open'&&g.min_angle_deg!==undefined?`door ≥ ${g.min_angle_deg}°`:undefined,g.a,g.b,...(g.objs??[])].filter(Boolean)))];
@@ -235,7 +236,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
   }
 
   async function cancel(){
-    if(!run||run.status!=='refine'||canceling)return;
+    if(!run||run.status!=='refine'||run.progress.stage==='finalizing'||canceling)return;
     setCanceling(true);setPauseError('');
     try{await request('/'+run.id+'/cancel',hostedChore
       ?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}
@@ -266,7 +267,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
   const example=(text:string)=><li key={text}><button type="button" aria-pressed={text===task} disabled={sceneControlsLocked} onClick={()=>{if(starter){setStarter(false);setCustom(false);setPreview(null);}editTask(text);}}>{text}{(experimental.includes(text)||stepExamples.includes(text))&&' (experimental)'}</button></li>;
   const unverifiedBackdrop=needsScan&&!backdrop?.registered_kitchen;
   const archived=run?.kind==='semantic-lift'&&unverifiedBackdrop;
-  const heading=!run?'':run.status==='passed'?(archived?'Archived lift · camera backdrop unverified':'Verified')
+  const heading=!run?'':interruption?interruption.heading:run.status==='passed'?(archived?'Archived lift · camera backdrop unverified':'Verified')
     :run.status==='failed'?(stopped?'Stopped before moving':run.progress.stage==='blind'?'Not verified: camera stopped':run.failure_code==='held_starts_failed'?'Not qualified: unseen starts':several&&run.stop?.step?`Stopped at step ${run.stop.step}`:'Not verified')
     :run.paused?several?'Paused':'Search paused':run.progress.stage==='revalidate'?'Checking unseen starts':several?'Carrying out the steps':policy?'Running the vision policy':'Exploring controls';
   const tone:Tone=!run||run.status==='refine'?'live':run.status==='passed'?archived?'warn':'ok':'bad';
@@ -297,7 +298,8 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
             <div className="discover-verdict" data-tone={tone}>
               <h2>{run.status==='refine'&&<span className="dot" data-tone={run.paused?'warn':'live'}/>}{heading}</h2>
               <p>“{run.task}”</p>
-              {run.status!=='refine'&&(several&&!run.revalidation.cases?.length?<p className="hint">No unseen starts were tried. The steps have to work here first.</p>:<Starts passed={run.revalidation.passed} total={run.revalidation.total}/>)}
+              {run.status!=='refine'&&(interruption?<p className="hint">{interruption.checks}</p>
+                :several&&!run.revalidation.cases?.length?<p className="hint">No unseen starts were tried. The steps have to work here first.</p>:<Starts passed={run.revalidation.passed} total={run.revalidation.total}/>)}
             </div>
             {run.status==='refine'&&<progress max={run.progress.budget} value={several?run.steps?.filter(x=>x.state==='verified').length:run.progress.trial} aria-label={several?'Steps':policy?'Grasp attempts':'Discovery trials'}/>}
             <p role="status">{several??policy??`${run.progress.trial} / ${run.progress.budget} trials`}
@@ -305,7 +307,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
               {graspSource&&` · ${graspSource}`}
               {run.progress.segments!=null&&` · ${run.progress.segments} control segments`}
               {run.status!=='refine'&&!several&&` · ${run.revalidation.passed}/${run.revalidation.total} unseen starts`}</p>
-            {run.error&&!recognition?.refused&&<p role="alert">{(several&&run.failure_code!=='held_starts_failed'&&stopText(run.steps??[],run.stop))||run.error}</p>}
+            {run.error&&!recognition?.refused&&<p role="alert">{(several&&!interruption&&run.failure_code!=='held_starts_failed'&&stopText(run.steps??[],run.stop))||run.error}</p>}
             {run.steps&&<StepsList steps={run.steps} ended={run.status!=='refine'}/>}
             {recognition?.refused&&<div className="notice" data-tone="bad"><p aria-label="Request refusal">{recognition.text}</p></div>}
             {backdropSummary&&unverifiedBackdrop&&<p role="alert">Camera backdrop: {backdropSummary}</p>}
@@ -314,7 +316,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
             {(run.kind==='semantic-lift'||several)&&run.revalidation.cases?.some(c=>!c.success)&&
               <ul aria-label="Unseen-start failures" className="discover-failures">{run.revalidation.cases.filter(c=>!c.success).map(c=>
                 <li key={c.pose_seed}>Seed {c.pose_seed}: {c.reason??c.failure_code?.replaceAll('_',' ')??'not verified'}</li>)}
-                {several&&run.revalidation.cases.length<run.revalidation.total&&<li>{run.revalidation.total-run.revalidation.cases.length} not tried, because an unsafe or unproven move ends the check.</li>}</ul>}
+                {several&&!interruption&&run.revalidation.cases.length<run.revalidation.total&&<li>{run.revalidation.total-run.revalidation.cases.length} not tried, because an unsafe or unproven move ends the check.</li>}</ul>}
             {pauseError&&<p role="alert">{pauseError}</p>}
             {run.evidence&&<section aria-label="Manipulation evidence">
               <h3>{run.evidence.partial?'Partial physics evidence · before camera stop':'Physics evidence'}</h3>
@@ -342,7 +344,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
             {recent.length>0&&<Fold title="Your recent runs" value={String(recent.length)}>
               <ul className="discover-recent">{recent.map(r=><li key={r.id}>
                 <a href={discoveryUrl(choreLaunch.room,r.id)}>{new Date(r.at).toLocaleString()}</a>
-                <span className="badge" data-tone={r.status==='passed'?'ok':'bad'}>{r.passed}/{r.total} unseen starts</span>
+                <span className="badge" data-tone={r.status==='passed'?'ok':'bad'}>{recentVerdict(r)}</span>
               </li>)}</ul>
             </Fold>}
           </form>:<>
@@ -428,7 +430,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
             {ownRoom&&!live&&refused.length>0&&<Fold title="Unavailable single actions" value={String(refused.length)}><ul className="room-problems">{refused.map(r=><li key={r.reason}>{r.reason}</li>)}</ul></Fold>}
             {!allExamples.length&&!offline&&layout&&<p className="hint">No verified examples for this room yet.</p>}
             {recent.length>0&&<Fold title="Your recent runs" value={String(recent.length)}><ul className="discover-recent">{recent.map(r=><li key={r.id}><a href={discoveryUrl(r.room,r.id)}>{r.task}</a>
-              <span className="badge" data-tone={r.status==='passed'?undefined:'bad'}>{r.passed}/{r.total} unseen starts</span></li>)}</ul></Fold>}
+              <span className="badge" data-tone={r.status==='passed'?undefined:'bad'}>{recentVerdict(r)}</span></li>)}</ul></Fold>}
             {help&&room!=='sequence-demo'&&<Fold title="Task wording and limits">
               {!manipulationTask&&<>
                 <p className="hint">Push tasks use exact places on the board: {help.bounds}. Edges, obstacles and robot reach limit valid targets.</p>
@@ -453,7 +455,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
           </div>:live?<div className="row">
               {!hostedChore&&<button type="button" className="grow" disabled={!run||changingPause||run.progress.stage==='finalizing'} onClick={()=>void togglePause()}>
                 {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?run?.progress.stage==='revalidate'?' checks':'':' search')}</button>}
-              <button type="button" disabled={!run||canceling} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':'Stop run'}</button>
+              <button type="button" disabled={!run||canceling||run.progress.stage==='finalizing'} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':run?.progress.stage==='finalizing'?'Saving run…':'Stop run'}</button>
             </div>
             :hostedChore?run?<a className="btn" href={choreHref}>Set up another run</a>:<>
               {!choreReady&&<p className="hint" role="status">{choreError?'Retry setup before starting the chore.':layout?'Reading the steps…':'Loading the tabletop…'}</p>}

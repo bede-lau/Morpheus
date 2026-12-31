@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import {
   canImportReplay, canResumeExperiment, checkReport, checkTrial, defaultAssetIds, destinationsAfterRemove,
   experimentConfig, experimentId, experimentKeys, followExperiment, postExperiment, restoreAssetSelection, trialPath,
+  experimentHeading, forgetStart, pendingExperiment, recoverExperiment, startExperiment, storageLimitReached,
 } from './robustness';
+
+test('a completed campaign without any valid layouts is distinct from a completed trial',()=>{
+  const empty={id:'a'.repeat(32),status:'completed',generationExhausted:1,results:[]};
+  assert.equal(experimentHeading(empty),'No valid layouts');
+  assert.equal(experimentHeading({...empty,status:'running'}),'running');
+  assert.equal(experimentHeading({...empty,results:[{scenario:1,task:'cup',robot:'stretch',status:'partial'}]}),'completed');
+  assert.equal(experimentHeading({...empty,errorCode:'storage_limit'}),'Storage limit reached');
+});
 
 test('resume is available only for recoverable experiment states', () => {
   const base = {id:'a'.repeat(32),status:'error',results:[]};
@@ -107,6 +116,134 @@ test('import replay stays blocked while Robustness owns the scene', () => {
 
 const id = 'a'.repeat(32);
 const trial = { scenario: 7, task: 'bowl', robot: 'stretch', status: 'completed' };
+
+function useStorage(t:TestContext){
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  const entries=new Map<string,string>();
+  const storage={
+    getItem:(key:string)=>entries.get(key)??null,
+    setItem:(key:string,value:string)=>{entries.set(key,value)},
+    removeItem:(key:string)=>{entries.delete(key)},
+  };
+  Object.defineProperty(globalThis,'localStorage',{value:storage,configurable:true});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'localStorage',previous);else Reflect.deleteProperty(globalThis,'localStorage')});
+  return storage;
+}
+
+test('a hosted start saves a separate owner-scoped request key before POST and recovers by GET only',async t=>{
+  const storage=useStorage(t),key=experimentKeys('a').run,signal=new AbortController().signal;
+  const config={seed:5},calls:string[]=[];
+  let requestId='',storedAtStart='',otherOwner='';
+  t.mock.method(globalThis,'fetch',async(path:string,options:RequestInit)=>{
+    calls.push((options.method??'GET')+' '+path);
+    if(options.method==='POST'){
+      requestId=JSON.parse(String(options.body)).clientRequestId;
+      storedAtStart=pendingExperiment(key);
+      otherOwner=pendingExperiment(experimentKeys('b').run);
+      throw new TypeError('Lost acknowledgement');
+    }
+    return Response.json({id,status:'completed'});
+  });
+  assert.deepEqual(await startExperiment(key,'',config,signal,true),{pending:requestId});
+  assert.match(requestId,/^[a-f0-9]{32}$/);
+  assert.equal(storedAtStart,requestId);
+  assert.equal(otherOwner,'');
+  assert.deepEqual(config,{seed:5});
+  assert.deepEqual(await startExperiment(key,'',config,signal,true),{pending:requestId});
+  assert.deepEqual(await recoverExperiment(key,requestId,signal),{id});
+  assert.equal(pendingExperiment(key),'');
+  assert.equal(storage.getItem(key),id);
+  assert.equal('id' in await startExperiment(key,'',config,signal,true),true);
+  assert.deepEqual(calls,['POST /api/experiments','GET /api/experiments/requests/'+requestId]);
+});
+
+test('a busy worker keeps its explanation and receipt until the new run can be confirmed',async t=>{
+  const storage=useStorage(t),key=experimentKeys('visitor').run,signal=new AbortController().signal;
+  const previous='b'.repeat(32),reason='An experiment is already running';
+  storage.setItem(key,previous);
+  const methods:string[]=[];
+  t.mock.method(globalThis,'fetch',async(_path:string,options:RequestInit)=>{
+    methods.push(options.method??'GET');
+    if(methods.length===1)return Response.json({error:reason},{status:503});
+    if(methods.length===2)return Response.json({error:'Experiment request not found'},{status:404});
+    return Response.json({id,status:'running'});
+  });
+  const launch=await startExperiment(key,previous,{seed:42},signal,true);
+  assert.ok('pending' in launch);
+  assert.equal(launch.notice,reason);
+  await assert.rejects(recoverExperiment(key,launch.pending,signal),/request not found/);
+  assert.equal(storage.getItem(key),previous);
+  assert.equal(pendingExperiment(key),launch.pending);
+  assert.deepEqual(await recoverExperiment(key,launch.pending,signal),{id});
+  assert.equal(storage.getItem(key),id);
+  assert.equal(pendingExperiment(key),'');
+  assert.deepEqual(methods,['POST','GET','GET']);
+});
+
+test('missing or invalid lookups retain the receipt until an explicit new start',async t=>{
+  const storage=useStorage(t),key=experimentKeys('a').run,signal=new AbortController().signal;
+  const prior='b'.repeat(32);
+  storage.setItem(key,prior);
+  const replies=[new Response('{'),Response.json({error:'Not found'},{status:404}),Response.json({id:'bad',status:'running'}),
+    Response.json({id,status:'completed'})];
+  const keys:string[]=[];
+  t.mock.method(globalThis,'fetch',async(_path:string,options:RequestInit)=>{
+    if(options.method==='POST')keys.push(JSON.parse(String(options.body)).clientRequestId);
+    return replies.shift()!;
+  });
+  await startExperiment(key,prior,{},signal,true);
+  await assert.rejects(recoverExperiment(key,keys[0],signal),/Not found/);
+  await assert.rejects(recoverExperiment(key,keys[0],signal),/did not confirm/);
+  assert.equal(pendingExperiment(key),keys[0]);
+  assert.equal(storage.getItem(key),prior);
+  forgetStart(key,keys[0]);
+  assert.deepEqual(await startExperiment(key,prior,{},signal,true),{id});
+  assert.equal(keys.length,2);
+  assert.notEqual(keys[0],keys[1]);
+});
+
+test('definitive rejection clears the receipt and unavailable storage blocks hosted submission only',async t=>{
+  const storage=useStorage(t),key=experimentKeys('a').run,signal=new AbortController().signal;
+  const calls:unknown[]=[];
+  t.mock.method(globalThis,'fetch',async(_path:string,options:RequestInit)=>{
+    calls.push(JSON.parse(String(options.body)));
+    return calls.length===1?Response.json({error:'Invalid layout'},{status:400}):Response.json({id});
+  });
+  await assert.rejects(startExperiment(key,'',{},signal,true),/Invalid layout/);
+  assert.equal(pendingExperiment(key),'');
+  t.mock.method(storage,'setItem',()=>{throw new Error('Quota exceeded')});
+  await assert.rejects(startExperiment(key,'',{},signal,true),/recovery key/);
+  await startExperiment(experimentKeys().run,'',{seed:7},signal,false);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1],{seed:7});
+});
+
+test('late lookups cannot clear or replace a newer receipt and aborting a launch preserves recovery',async t=>{
+  const storage=useStorage(t),key=experimentKeys('a').run;
+  const abort=new AbortController();
+  const newer='f'.repeat(32);
+  t.mock.method(globalThis,'fetch',async(_path:string,options:RequestInit)=>{
+    if(options.method==='POST'){
+      abort.abort();
+      throw abort.signal.reason;
+    }
+    storage.setItem(key+':pending',newer);
+    return Response.json({id,status:'running'});
+  });
+  await assert.rejects(startExperiment(key,'',{},abort.signal,true),{name:'AbortError'});
+  const requestId=pendingExperiment(key);
+  assert.match(requestId,/^[0-9a-f]{32}$/);
+  await recoverExperiment(key,requestId,new AbortController().signal);
+  assert.equal(storage.getItem(key),null);
+  assert.equal(pendingExperiment(key),newer);
+});
+
+test('a storage-limited report retains its recorded trials and cannot resume',()=>{
+  const report=checkReport({id,status:'error',resumable:false,errorCode:'storage_limit',results:[trial],total:8},id);
+  assert.ok(storageLimitReached(report));
+  assert.equal(canResumeExperiment(report),false);
+  assert.equal(trialPath(report.id,report.results[0]),'/api/experiments/'+id+'/trial-0007-bowl-stretch');
+});
 
 test('hosted visitors have separate run and configuration keys, and local saves keep their keys', () => {
   const local = experimentKeys();

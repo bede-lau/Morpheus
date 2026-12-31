@@ -1,7 +1,8 @@
 """Exercise a loopback hosted build backed by real simulation and experiment workers.
 
 Run against an isolated local adapter with prepared sample assets. This submits one
-Stretch cup trial and one G1 chore through the UI. No remote hosts or mock responses.
+Stretch cup trial and one G1 chore through the UI. No remote hosts. The optional
+recovery check drops a real launch reply and interrupts the first receipt lookup.
 Example: python scripts/verify-hosted-workers.py --url http://127.0.0.1:5391 --out .morpheus/qa/workers
 """
 
@@ -114,6 +115,33 @@ def open_panel(page, path):
     return click_api(page, button(page, "Robustness"), path, "GET")
 
 
+def recover_start(page, panel, start, url):
+    """Lose the acknowledgement, then let the browser recover across reload."""
+    accepted = []
+
+    def lose_reply(route):
+        # This is the only launch. Retain the worker's ID as independent evidence.
+        response = route.fetch(max_redirects=0, max_retries=0)
+        accepted.append((response, route.request.post_data_json))
+        route.abort("failed")
+
+    page.route(url + EXPERIMENTS, lose_reply, times=1)
+    page.route(url + EXPERIMENTS + "/requests/*", lambda route: route.abort("failed"), times=1)
+    start.click()
+    expect(button(panel, "Check start again")).to_be_visible(timeout=60000)
+    expect(start).to_be_disabled()
+    (response, payload), = accepted
+    ident = read(response)["id"]
+    key = payload["clientRequestId"]
+    require(re.fullmatch("[a-f0-9]{32}", key), "Missing experiment recovery key")
+    lookup = EXPERIMENTS + "/requests/" + key
+    check_isolation(page, url + lookup)
+    page.reload(wait_until="domcontentloaded")
+    receipt = open_panel(page, lookup)
+    require(receipt["id"] == ident, "Recovered a different experiment")
+    return ident
+
+
 def experiments(page, args):
     open_worker(page, args.url + "/?view=workspace", "experiments")
     defaults = open_panel(page, EXPERIMENTS + "/defaults")
@@ -153,7 +181,15 @@ def experiments(page, args):
     expect(start).to_be_enabled(timeout=60000)
     expect(panel.get_by_role("alert")).to_have_count(0)
     page.screenshot(path=args.out / "preview.png")
-    ident = click_api(page, start, EXPERIMENTS)["id"]
+    launches = []
+
+    def track_launch(request):
+        if request.method == "POST" and urlsplit(request.url).path == EXPERIMENTS:
+            launches.append(request)
+
+    page.on("request", track_launch)
+    recover = getattr(args, "drop_experiment_reply", False)
+    ident = recover_start(page, panel, start, args.url) if recover else click_api(page, start, EXPERIMENTS)["id"]
     path = f"{EXPERIMENTS}/{ident}"
     print("Started experiment", ident, flush=True)
     panel.get_by_role(
@@ -228,8 +264,12 @@ def experiments(page, args):
         all(line[k] == str(row[k]) for k in ("scenario", "task", "robot", "status")),
         "CSV disagrees with trial",
     )
+    require(len(launches) == 1, "Restoring the experiment repeated the launch")
+    require("clientRequestId" not in exported["config"], "Recovery key leaked into the export")
     return {
         "id": ident,
+        "launches": len(launches),
+        "recovered": recover,
         "seed": args.seed,
         "evidence": row["evidence"],
         "verdict": row["status"],
@@ -323,6 +363,8 @@ def main():
         "--only", choices=("experiments", "discovery", "both"), default="both"
     )
     parser.add_argument("--chromium")
+    parser.add_argument("--drop-experiment-reply", action="store_true",
+                        help="Lose a successful launch acknowledgement and recover on reload")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--timeout", type=int, default=480, help="Maximum worker run time in seconds"

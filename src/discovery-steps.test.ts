@@ -1,9 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isStepsTask, stepStatus, stopText, type Step } from './discovery-steps';
+import { addRecent, parseRecent, recentVerdict } from './ui/recent';
+import { interruptedSteps, isStepsTask, stepStatus, stopText, type Step } from './discovery-steps';
 import { canReplay, graspSourceSummary, stepsSummary, type Run } from './discovery-player';
 
 const step=(state:Step['state'],tries=1):Step=>({text:'Move the cup back',state,tries});
+
+test('interrupted chores count only completed checks and retain the interruption across reloads',()=>{
+  const run:Run={id:'a'.repeat(24),room:'sequence-demo',task:'x',kind:'steps',status:'failed',steps:[],frames:[],
+    failure_code:'timeout',progress:{trial:2,budget:2,stage:'done',best:null},
+    revalidation:{passed:1,total:3,cases:[{success:true,mode:'frozen'}]}};
+  assert.deepEqual(interruptedSteps(run),{heading:'Time limit reached',checks:'1 of 3 unseen-start checks finished. 1 passed.'});
+  for(const code of ['cancelled','interrupted','worker_failed']){
+    assert.equal(interruptedSteps({...run,failure_code:code,revalidation:{passed:0,total:3}})?.checks,'No unseen-start checks finished.');
+  }
+  const recent=parseRecent(JSON.stringify(addRecent([],run,42)));
+  assert.equal(recentVerdict(recent[0]),'Interrupted');
+  const failed={...run,failure_code:'held_starts_failed'};
+  assert.equal(interruptedSteps(failed),null);
+  assert.equal(recentVerdict(addRecent(recent,failed,43)[0]),'1/3 unseen starts');
+});
 
 test('requests with several steps or a named place use the step planner',()=>{
   for(const text of ['Pick up the blue mug, place it beside the sink, then bring the sponge to the table.',
