@@ -46,7 +46,9 @@ async def run(work, parent):
         # Only the supervisor may promote a completed run or its saved skill.
         if (done or snapshot["status"] == "refine") and snapshot != previous:
             temp = work / "progress.tmp"
-            temp.write_text(json.dumps(snapshot, allow_nan=False, separators=(",", ":")))
+            # Bind this checkpoint to the public job even if the supervisor exits first.
+            public = dict(snapshot, id=work.parent.name)
+            temp.write_text(json.dumps(public, allow_nan=False, separators=(",", ":")))
             temp.replace(work / "progress.json")
             previous = snapshot
         if done:
