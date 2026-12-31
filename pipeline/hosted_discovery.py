@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 
@@ -29,6 +29,7 @@ ROUTE = re.compile(PREFIX + r"/([0-9a-f]{24})(?:/(cancel|pause|resume))?")
 REQUEST = re.compile("[0-9a-f]{32}")
 ROOM = "sequence-demo"
 LIBRARY = "sequence-demo-task-sequences.json"
+SAVE_FAILED = "The simulation finished but its skill could not be saved. Start a new run."
 MAX_BYTES = 4_000_000
 MAX_LIVE_POSES = 128
 MIN_FREE = 64 * 1024 * 1024
@@ -168,6 +169,67 @@ def _running(folder, *, read_only=False):
     return False
 
 
+def _extend_poses(poses, frames):
+    for pose in frames:
+        if not poses or pose["time"] > poses[-1]["time"]:
+            poses = (poses + [pose])[-MAX_LIVE_POSES:]
+    return poses
+
+
+def _retire_work(folder):
+    # Admission cannot inspect other visitors' archives. Keep only their bounded
+    # atomic checkpoint until the owner opens the run or it expires.
+    work = folder / "work"
+    if work.is_symlink() or not work.is_dir():
+        return
+    progress = work / "progress.json"
+    if progress.is_file() and not progress.is_symlink() and progress.stat().st_size <= MAX_BYTES:
+        progress.replace(folder / "pending.json")
+    shutil.rmtree(work, ignore_errors=True)
+
+
+def _interrupted_progress(folder, run):
+    """Recover observations only. A worker exit is never a verification commit."""
+    # Only the supervisor can put a terminal checkpoint here, after it
+    # observed a clean exit and checked the result but publication failed.
+    confirmed = (folder / "unsaved.json").is_file()
+    pending = folder / ("unsaved.json" if confirmed else "pending.json")
+    try:
+        if not pending.is_file():
+            return run
+        update = _read_replay(pending)
+        fields = ("id", "task", "room", "kind", "robot", "controller", "seed")
+        if any(update[k] != run[k] for k in fields):
+            return run
+        stage = update["progress"]["stage"]
+        if confirmed:
+            if stage != "done" or not _verified(update):
+                return run
+        elif update["status"] != "refine":
+            return run
+        if stage in ("look", "policy") and run["progress"]["stage"] in ("look", "policy"):
+            return dict(run, frames=_extend_poses(run["frames"], update["frames"]))
+        # During held starts the nominal recording is immutable. An older
+        # checkpoint must never replace a later observation in the archive.
+        frozen_stages = ("revalidate", "finalizing")
+        if ((not confirmed and stage not in frozen_stages) or not update["frames"]
+                or (run["frames"] and update["frames"][-1]["time"] < run["frames"][-1]["time"])
+                or (run["progress"]["stage"] in frozen_stages and update["frames"] != run["frames"])):
+            return run
+        checks = update["revalidation"]
+        cases = checks["cases"]
+        prior = run["revalidation"].get("cases", [])
+        if (not _valid_checks(update) or cases[:len(prior)] != prior
+                or [step["text"] for step in update["steps"]] != [step["text"] for step in run["steps"]]
+                or any(step["state"] != "verified" for step in update["steps"])):
+            return run
+        if confirmed:
+            run = dict(run, commanded_control_steps=update["commanded_control_steps"])
+        return dict(run, frames=update["frames"], steps=update["steps"], revalidation=checks)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return run
+
+
 def _recover(folder):
     run = _read_replay(folder / "run.json")
     if run.get("id") != folder.name:
@@ -181,12 +243,28 @@ def _recover(folder):
         if not verified:
             raise ValueError("Incomplete Chore verification")
     if run["status"] == "refine" and not _running(folder):
-        shutil.rmtree(folder / "work", ignore_errors=True)
+        _retire_work(folder)
         if (folder / "cancel").exists():
-            run = _failure(run, "cancelled", "Discovery cancelled.")
+            code, message = "cancelled", "Discovery cancelled."
+            recovered = run
         else:
-            run = _failure(run, "interrupted", "The simulator stopped before verification finished. Start a new run.")
-        _save(folder, run)
+            code, message = "interrupted", "The simulator stopped before verification finished. Start a new run."
+            recovered = _interrupted_progress(folder, run)
+            if recovered is not run and (folder / "unsaved.json").is_file():
+                code, message = "worker_failed", SAVE_FAILED
+        failed = _failure(recovered, code, message)
+        try:
+            _save(folder, failed)
+        except ValueError:
+            # The checkpoint and archived scene may fit separately but not together.
+            if recovered is run:
+                raise
+            failed = _failure(run, code, message)
+            _save(folder, failed)
+        with suppress(OSError):
+            (folder / "pending.json").unlink(missing_ok=True)
+            (folder / "unsaved.json").unlink(missing_ok=True)
+        return failed
     return run
 
 
@@ -223,8 +301,8 @@ def _admit(base, owner, initial, evictions, *, reconnect=True):
                 continue
             # Never parse other visitors' archives for admission. The lease
             # alone decides whether it is safe to expire or reclaim a job.
-            if (folder / "work").exists():
-                shutil.rmtree(folder / "work", ignore_errors=True)
+            with suppress(OSError):
+                _retire_work(folder)
             age = now - (folder / "run.json").stat().st_mtime
             if age >= TTL:
                 _remove(folder)
@@ -258,23 +336,32 @@ def _admit(base, owner, initial, evictions, *, reconnect=True):
     return None
 
 
-def _verified(run):
-    # A successful exit alone is insufficient to promote a reusable skill.
+def _valid_checks(run):
+    """An interrupted run may have fewer checks, but the same evidence rules apply."""
     held = run["revalidation"]
     cases = held["cases"]
-    if not isinstance(cases, list) or len(cases) != 3:
+    if not isinstance(cases, list) or len(cases) > 3:
         return False
     # The nominal start cannot count toward the three frozen checks.
     starts = [run["seed"], *(case["pose_seed"] for case in cases)]
     return (
+        all(type(seed) is int and 0 <= seed < 2**32 for seed in starts)
+        and len(set(starts)) == len(starts)
+        and all(type(case["success"]) is bool for case in cases)
+        and all(case["mode"] == "frozen" and case.get("failure_code") is None
+                and case.get("reason") is None for case in cases if case["success"])
+        and held["total"] == 3 and held["replanned"] == 0
+        and held["passed"] == held["as_is"] == sum(case["success"] for case in cases)
+    )
+
+
+def _verified(run):
+    # A successful exit alone is insufficient to promote a reusable skill.
+    return (
         run["status"] == "passed" and run["room"] == ROOM and run["robot"] == "g1"
         and run["commanded_control_steps"] > 0 and bool(run["frames"])
         and [s["state"] for s in run["steps"]] == ["verified", "verified"]
-        and held["total"] == held["passed"] == held["as_is"] == 3 and held["replanned"] == 0
-        and all(type(seed) is int and 0 <= seed < 2**32 for seed in starts)
-        and len(set(starts)) == 4
-        and all(case["success"] is True and case["mode"] == "frozen"
-                and case.get("failure_code") is None and case.get("reason") is None for case in cases)
+        and _valid_checks(run) and run["revalidation"]["passed"] == 3
     )
 
 
@@ -295,11 +382,25 @@ def _restore_skill(folder, work, initial):
             continue
 
 
+def _publish_verified(folder, final):
+    """The passing archive commits the skill. Remove a provisional copy on failure."""
+    if not _verified(final):
+        raise ValueError("Incomplete Chore verification")
+    try:
+        _write(folder / LIBRARY, (folder / "work" / LIBRARY).read_bytes())
+        _save(folder, final)
+    except (OSError, ValueError):
+        with suppress(OSError):
+            (folder / LIBRARY).unlink(missing_ok=True)
+        raise
+
+
 def _supervise(folder, lease, initial):
     base = folder.parent.parent
     work = folder / "work"
     progress = work / "progress.json"
     run = initial
+    publication_failed = False
     try:
         work.mkdir(mode=0o700)
         _restore_skill(folder, work, initial)
@@ -333,23 +434,31 @@ def _supervise(folder, lease, initial):
                                     # one measured pose at a time. Keep the observed
                                     # motion for cancellation, timeout or a lost lease.
                                     if update["progress"]["stage"] in ("look", "policy"):
-                                        poses = run["frames"]
-                                        for pose in update["frames"]:
-                                            if not poses or pose["time"] > poses[-1]["time"]:
-                                                poses = (poses + [pose])[-MAX_LIVE_POSES:]
-                                        update["frames"] = poses
+                                        update["frames"] = _extend_poses(run["frames"], update["frames"])
                                     snapshot = dict(update, id=folder.name, paused=(folder / "pause").exists())
-                                    _save(folder, snapshot)
+                                    try:
+                                        _save(folder, snapshot)
+                                    except OSError:
+                                        # Keep the measured pose for the terminal write.
+                                        # A malformed or oversized update must still fall
+                                        # back to the last accepted snapshot.
+                                        run = snapshot
+                                        raise
                                     run = snapshot
                                 elif code == 0:
                                     final = dict(update, id=folder.name, paused=False)
                                     if final["status"] == "passed":
-                                        if not _verified(final):
-                                            raise ValueError("Incomplete Chore verification")
-                                        _write(folder / LIBRARY, (work / LIBRARY).read_bytes())
-                                    elif final.get("failure_code") == "missing_simulation_asset":
-                                        final["error"] = "Required simulation assets are unavailable."
-                                    _save(folder, final)
+                                        try:
+                                            _publish_verified(folder, final)
+                                        except OSError:
+                                            LOG.exception("Could not publish verified Discover result")
+                                            publication_failed = True
+                                            run = _failure(final, "worker_failed", SAVE_FAILED)
+                                            break
+                                    else:
+                                        if final.get("failure_code") == "missing_simulation_asset":
+                                            final["error"] = "Required simulation assets are unavailable."
+                                        _save(folder, final)
                                     return
                                 revision = stamp
                         if code is not None:
@@ -364,10 +473,23 @@ def _supervise(folder, lease, initial):
         run = _failure(run, "worker_failed", "The simulator could not complete verification.")
     finally:
         try:
-            shutil.rmtree(work, ignore_errors=True)
             if run["status"] == "failed":
                 with _locked(base):
+                    # A cancellation can be accepted while the worker exits
+                    # after a failed write. Serialize its final outcome with
+                    # the same lock used to acknowledge the cancel request.
+                    if (folder / "cancel").exists():
+                        run = _failure(run, "cancelled", "Discovery cancelled.")
                     _save(folder, run)
+            shutil.rmtree(work, ignore_errors=True)
+        except OSError:
+            # A later owner read can recover the worker checkpoint after
+            # storage returns. Never publish a passing result on this path.
+            LOG.exception("Could not archive interrupted Discover run")
+            with suppress(OSError):
+                if publication_failed:
+                    progress.replace(folder / "unsaved.json")
+                _retire_work(folder)
         finally:
             lease.close()
 
