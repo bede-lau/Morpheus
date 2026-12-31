@@ -9,19 +9,19 @@ import './local-worker.css';
 /** Honest stand-in for local-worker views on hosted deployments. */
 const Discovery = lazy(() => import('./discovery-view'));
 
-export function HostedDiscovery({ ownerKey }: { ownerKey?: string }) {
+export function HostedDiscovery({ ownerKey, replayOrigin }: { ownerKey?: string; replayOrigin?: string | false }) {
   const [seen,setSeen]=useState(()=>ownerKey?lastChoreLaunch(ownerKey):'');
   const [checking,setChecking]=useState(()=>isChoreRequestId(seen));
   const [launchError,setLaunchError]=useState('');
   if (!supportsHostedChore(location.search)) return <WorkerHandoff kind="discover" unsupported/>;
   // An archived recording is readable even while the simulator is unavailable.
   if (hostedChoreLocation(location.search).run) {
-    return <Suspense fallback={<p role="status">Opening saved Chore…</p>}><Discovery hostedChore ownerKey={ownerKey}/></Suspense>;
+    return <Suspense fallback={<p role="status">Opening saved Chore…</p>}><Discovery hostedChore ownerKey={ownerKey} replayOrigin={replayOrigin}/></Suspense>;
   }
   if (!ownerKey) return <WorkerHandoff kind="discover" offline/>;
   if (checking) return <ChoreReceipt owner={ownerKey} requestId={seen} reason={launchError}
     onDone={()=>{setLaunchError('');setChecking(false);}}/>;
-  return <ChoreSetup ownerKey={ownerKey} launch={async()=>{
+  return <ChoreSetup ownerKey={ownerKey} replayOrigin={replayOrigin} launch={async()=>{
     try{return await launchChore(ownerKey,seen);}
     catch(error){
       if(error instanceof UnconfirmedChore){setSeen(error.requestId);setLaunchError(error.message);setChecking(true);}
@@ -54,7 +54,7 @@ function ChoreReceipt({owner,requestId,reason,onDone}:{owner:string;requestId:st
   </Shell>;
 }
 
-function ChoreSetup({ ownerKey,launch }: { ownerKey: string; launch:()=>Promise<{id:string}> }) {
+function ChoreSetup({ ownerKey,launch,replayOrigin }: { ownerKey: string; launch:()=>Promise<{id:string}>; replayOrigin?:string|false }) {
   const { state, retry } = useWorker('discovery');
   const waiting = <Shell section="teach" page="discover" title="Discover skills" className="worker-page">
     <section className="worker-card"><h1>G1 tabletop chore</h1>
@@ -63,7 +63,7 @@ function ChoreSetup({ ownerKey,launch }: { ownerKey: string; launch:()=>Promise<
   </Shell>;
   if (state === 'checking') return waiting;
   if (state !== 'ready') return <WorkerHandoff kind="discover" retry={retry} offline={state === 'offline'}/>;
-  return <Suspense fallback={waiting}><Discovery hostedChore ownerKey={ownerKey} launchHosted={launch}/></Suspense>;
+  return <Suspense fallback={waiting}><Discovery hostedChore ownerKey={ownerKey} launchHosted={launch} replayOrigin={replayOrigin}/></Suspense>;
 }
 
 export function WorkerHandoff({ kind, retry, offline, unsupported }: {

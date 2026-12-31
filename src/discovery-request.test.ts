@@ -242,6 +242,36 @@ test('a saved Chore survives JSON 500s, backs off, and reconnects once when the 
   assert.deepEqual(methods,Array(4).fill('GET /api/training/discovery/'+id));
 });
 
+test('manual retry reuses the nominal replay and cannot race the timer or a second click',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const id='b'.repeat(24), path='GET /api/training/discovery/'+id;
+  const frames=[{time:0},{time:1}];
+  const run={id,kind:'steps',status:'refine',progress:{stage:'revalidate'},frames};
+  const reads:string[]=[], retries:(()=>void)[]=[], updates:unknown[]=[];
+  t.mock.method(globalThis,'fetch',async(url:string,options:RequestInit)=>{
+    reads.push((options.method??'GET')+' '+url);
+    if(reads.length===2||reads.length===4)return Response.json({}, {status:503});
+    return Response.json(reads.length===1?run:{...run,frames:[]});
+  });
+  const stop=watchDiscoveryRun(id,{
+    onRun:(result,reconnected)=>updates.push([result.frames,reconnected]),
+    onDisconnect:retry=>retries.push(retry),onError:assert.fail,
+  });
+  t.after(stop);
+  await setImmediate();
+  t.mock.timers.tick(1200);await setImmediate();
+  assert.equal(typeof retries[0],'function');
+  retries[0]();retries[0]();await setImmediate();
+  assert.deepEqual(updates,[[frames,false],[frames,true]]);
+  t.mock.timers.tick(1200);await setImmediate();
+  assert.equal(retries.length,2);
+  t.mock.timers.tick(300);await setImmediate();
+  assert.deepEqual(reads,[path,...Array(3).fill(path+'?have_replay=1')]);
+  stop();
+  retries[1]();t.mock.timers.tick(60000);await setImmediate();
+  assert.equal(reads.length,4);
+});
+
 test('a missing run ends reconnect attempts and reports the server error',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let calls=0;

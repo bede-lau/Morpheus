@@ -8,6 +8,8 @@ import shutil
 import tempfile
 import threading
 import time
+from collections import Counter
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from .task_planner import validate_carried
 PREFIX = "/api/experiments"
 OWNER = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{32}")
+RETIRING = re.compile(r"\.retiring-([0-9a-f]{64})-[0-9a-f]{32}")
 MAX_TRIALS = 1000
 MAX_PER_OWNER = 8
 MAX_CAMPAIGNS = 64
@@ -28,6 +31,7 @@ MAX_EXPORT = 24 * 1024**2
 MAX_REQUEST = 12_000_000
 RETENTION_DAYS = 7
 REQUESTS = threading.BoundedSemaphore(4)
+_ROW_LOCKS = tuple(threading.Lock() for _ in range(64))
 
 
 class Busy(Exception):
@@ -165,6 +169,7 @@ class HostedStore(experiments.Store):
     request_key = None
     request_digest = None
     unpublished = None
+    publication = None
     deferred = ()
     pending_receipt = None
 
@@ -220,20 +225,40 @@ class HostedStore(experiments.Store):
     def _verified_report(self, ident, *, allow_partial=False):
         folder = self.path(ident)
         report = self._state(ident)
-        damaged_layout = False
         if report["status"] == "interrupted":
             try:
                 report.update(experiments.saved_progress(folder))
             except (FileNotFoundError, KeyError, TypeError, ValueError, RecursionError):
-                if not allow_partial:
-                    raise
-                damaged_layout = True
-                report.update(
-                    status="error", resumable=False,
-                    error="A saved scenario is missing or damaged. Export the "
-                    "recorded trials as CSV and start a new experiment.",
-                )
+                # Resume can publish a new trial between the layout and trial scans.
+                report = self._state(ident)
+                if report["status"] == "interrupted":
+                    if not allow_partial:
+                        raise
+                    report.update(
+                        status="error", resumable=False,
+                        error="A saved scenario is missing or damaged. Export the "
+                        "recorded trials as CSV and start a new experiment.",
+                    )
+                    return self._verified_rows(folder, report, damaged_layout=True)
+            else:
+                # A preexisting or exhausted layout can finish without a scan
+                # error. Recheck after validating the rows, then rebuild once
+                # if a resumed worker published a newer state.
+                saved = self._verified_rows(folder, report)
+                report = self._state(ident)
+                if report["status"] == "interrupted":
+                    return saved
+        return self._verified_rows(folder, report)
 
+    @staticmethod
+    def _verified_rows(folder, report, *, damaged_layout=False):
+        # The worker publishes each layout's counters before its first
+        # trial. A poll can overlap further layouts while reading the rows.
+        visible = None
+        if report["status"] == "running":
+            visible = report.get("sampledScenarios", 0)
+            if type(visible) is not int or visible < 0:
+                raise ValueError("Invalid sampled scenario count")
         paths = sorted(folder.glob("trial-*.json"))
         rows = []
         damaged = False
@@ -256,8 +281,15 @@ class HostedStore(experiments.Store):
                 except ValueError:
                     damaged = True
                     continue
+                if visible is not None and identity[0] >= visible:
+                    continue
                 try:
-                    row = _verified_row(path, _stamp(path), identity, revision).copy()
+                    # An LRU miss can execute concurrently for the same key.
+                    # Share a cold validation, including the file version check.
+                    with _ROW_LOCKS[hash(path) % len(_ROW_LOCKS)]:
+                        row = _verified_row(
+                            path, _stamp(path), identity, revision
+                        ).copy()
                 except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
                     damaged = True
                     index, task, robot = identity
@@ -328,6 +360,9 @@ class HostedStore(experiments.Store):
             archive.write(experiments.encode(report, compact=True))
             archive.write(b', "scenarios": [')
             paths = sorted(folder.glob("scenario-*.json"))
+            if report["status"] == "running":
+                # Use the same progress boundary as the rows and summary.
+                paths = paths[: report.get("sampledScenarios", 0)]
             if (
                 report["status"] == "completed"
                 and repetitions is not None
@@ -370,30 +405,60 @@ class HostedStore(experiments.Store):
 
     @staticmethod
     def _evict(job):
-        shutil.rmtree(job)
-        if not any(job.parent.iterdir()):
-            job.parent.rmdir()
+        # Retire the whole slot atomically under the mount lease. Removing
+        # .hosted or state.json in place can leave an unrecognizable archive
+        # if the process stops midway through deleting its trial files.
+        base = job.parent.parent
+        return job.rename(base / f".retiring-{job.parent.name}-{job.name}")
 
     def _capacity(self, root, *, resume):
         # The exclusive mount lease covers cleanup and the entire worker run.
         # Never evict the resume target. Only this adapter marks expirable runs.
         base = self.root.parent
+        # A hard exit can strand config.tmp before even the .hosted flag
+        # exists. Only reclaim the exact unpublished launch we recorded.
+        pending = base / ".publishing"
+        claim = None
+        if pending.is_file() and not pending.is_symlink():
+            with pending.open("rb") as stream:
+                claim = stream.read(98)  # 64-character owner, slash, 32-character ID
         cutoff = time.time() - RETENTION_DAYS * 86400
         jobs = []
         completed = []
+        stalled = set()
         for owner in base.iterdir():
-            if (
-                not OWNER.fullmatch(owner.name)
-                or owner.is_symlink()
-                or not owner.is_dir()
-            ):
+            if owner.is_symlink() or not owner.is_dir():
+                continue
+            if retired := RETIRING.fullmatch(owner.name):
+                try:
+                    shutil.rmtree(owner)
+                except OSError:
+                    stalled.add(retired[1])
+                continue
+            if not OWNER.fullmatch(owner.name):
                 continue
             for job in owner.iterdir():
                 if not ID.fullmatch(job.name) or job.is_symlink() or not job.is_dir():
                     continue
+                if (
+                    job != root
+                    and claim == f"{owner.name}/{job.name}".encode()
+                    and not (job / "state.json").exists()
+                    and all(
+                        p.is_file()
+                        and not p.is_symlink()
+                        and re.fullmatch(
+                            r"config\.(?:tmp|json)|state\.tmp|\.hosted|\.request-[0-9a-f]{32}(?:\.tmp)?",
+                            p.name,
+                        )
+                        for p in job.iterdir()
+                    )
+                ):
+                    shutil.rmtree(job)
+                    continue
                 managed = job != root and (job / ".hosted").is_file()
                 if managed and job.stat().st_mtime < cutoff:
-                    shutil.rmtree(job)
+                    shutil.rmtree(self._evict(job))
                     continue
                 jobs.append(job)
                 state = job / "state.json"
@@ -401,6 +466,9 @@ class HostedStore(experiments.Store):
                     completed.append((state.stat().st_mtime, job))
             if not any(owner.iterdir()):
                 owner.rmdir()
+
+        if claim is not None:
+            pending.unlink()
 
         # Retain resumable work in preference to terminal reports. Enforce the
         # owner's cap first so another visitor does not pay for that limit.
@@ -415,30 +483,42 @@ class HostedStore(experiments.Store):
         ):
             raise Busy("Insufficient experiment storage")
         deferred = []
+        counts = Counter(job.parent for job in jobs)
         while True:
-            personal = (
-                not resume and sum(j.parent == self.root for j in jobs) >= MAX_PER_OWNER
-            )
+            personal = not resume and counts[self.root] >= MAX_PER_OWNER
             full = not resume and len(jobs) >= MAX_CAMPAIGNS
             needs_space = shutil.disk_usage(base).free < required
-            if not personal and not full and not needs_space:
-                return deferred
-            victim = next(
-                (
-                    item
-                    for item in completed
-                    if not personal or item[1].parent == self.root
-                ),
+            # A process may have published state before evicting a report.
+            # Reclaim that owner's excess before charging another visitor.
+            excess = next(
+                (item for item in completed if counts[item[1].parent] > MAX_PER_OWNER),
                 None,
             )
+            # Finish crash recovery before retiring the requester's at-cap
+            # report. A failed recovery rename must leave that report intact.
+            if excess and not resume:
+                victim = excess
+            elif personal:
+                victim = next(
+                    (item for item in completed if item[1].parent == self.root), None
+                )
+            elif full or needs_space:
+                victim = excess or (completed[0] if completed else None)
+            else:
+                return deferred
             if victim is None:
                 raise Busy("Experiment capacity reached. Retry later.")
+            # Never accumulate failed purges by displacing additional reports
+            # for the same visitor or under shared capacity pressure.
+            if stalled and (full or needs_space or victim[1].parent.name in stalled):
+                raise Busy("Experiment cleanup pending. Retry later.")
             completed.remove(victim)
             jobs.remove(victim[1])
+            counts[victim[1].parent] -= 1
             # Reclaim actual disk space now. A count limit alone can wait
             # until the replacement's config, receipt and state are on disk.
             if needs_space:
-                self._evict(victim[1])
+                shutil.rmtree(self._evict(victim[1]))
             else:
                 deferred.append(victim[1])
 
@@ -460,7 +540,12 @@ class HostedStore(experiments.Store):
             fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Busy("An experiment is already running") from None
+        # A dead worker can leave its identity behind. Clear it before the
+        # new lease starts validating layouts for a different campaign.
+        self.lease.truncate(0)
         if resume:
+            # Only a new lease may clear a previous attempt's stop request.
+            (root / ".cancel-on-resume").unlink(missing_ok=True)
             state = json.loads((root / "state.json").read_text())
             if state["status"] == "completed":
                 raise ValueError("Experiment already completed")
@@ -477,6 +562,9 @@ class HostedStore(experiments.Store):
         progress = super()._admit(root, config, resume=resume)
         self.deferred = self._capacity(root, resume=resume)
         if not resume:
+            with (base / ".publishing").open("x") as marker:
+                marker.write(f"{self.root.name}/{root.name}")
+            self.publication = base / ".publishing"
             self.unpublished = root
         self.remaining = MAX_BYTES
         self.export = MAX_EXPORT
@@ -488,7 +576,6 @@ class HostedStore(experiments.Store):
             self.remaining -= size
             if not file.name.startswith("trial-"):
                 self.export -= size
-        self.lease.truncate(0)
         self.lease.write(f"{self.root.name}/{root.name}")
         self.lease.flush()
         return progress
@@ -529,6 +616,19 @@ class HostedStore(experiments.Store):
             self._handoff.wait()
             if not self._accepted:
                 return
+        if self.unpublished is None:
+            # Store.start removes the old cancel file *after* checking all
+            # saved layouts. Restore any stop received during that scan.
+            folder = self.path(ident)
+            try:
+                (folder / ".cancel-on-resume").replace(folder / "cancel")
+            except FileNotFoundError:
+                pass
+            except OSError:
+                # Fail closed. Releasing the lease keeps the run recoverable.
+                experiments.ACTIVE.update(root=None, id=None)
+                self._release()
+                return
         self.unpublished = None
         super().run(ident, config, progress)
 
@@ -538,6 +638,11 @@ class HostedStore(experiments.Store):
                 # Only a fresh, collision-checked launch can own this directory.
                 shutil.rmtree(self.unpublished, ignore_errors=True)
                 self.unpublished = None
+            elif self.publication is not None:
+                # If launch or cleanup failed, the next lease checks the claim.
+                with suppress(OSError):
+                    self.publication.unlink()
+            self.publication = None
             if self.pending_receipt is not None:
                 self.pending_receipt.close()
             if self.lease is not None:
@@ -552,7 +657,11 @@ class HostedStore(experiments.Store):
         if self.deferred:
             try:
                 for job in self.deferred:
-                    self._evict(job)
+                    retired = self._evict(job)
+                    # The slot is free. A later lease can finish removing
+                    # its files without rolling back the new receipt.
+                    with suppress(OSError):
+                        shutil.rmtree(retired)
                 if self.pending_receipt is not None:
                     self.pending_receipt.close()
                 self._accepted = True
@@ -715,7 +824,18 @@ def dispatch(
                 return _send_receipt(handler, 200, receipt)
 
         # Leave cancellation and receipts available when all export slots are in use.
-        if not (method == "POST" and route.endswith("/cancel")):
+        if method == "POST" and re.fullmatch(r"/[0-9a-f]{32}/cancel", route):
+            if experiments.is_serverless() or not getattr(
+                handler, "supports_background_work", True
+            ):
+                return handler._json(503, {"error": experiments.SERVERLESS_ERROR})
+            try:
+                # Record intent first. The normal engine marker below handles
+                # requests arriving once the worker has already started.
+                (store.path(route.split("/")[1]) / ".cancel-on-resume").touch()
+            except FileNotFoundError:
+                return handler._json(404, {"error": "Experiment artifact not found"})
+        else:
             acquired = REQUESTS.acquire(blocking=False)
             if not acquired:
                 return handler._json(503, {"error": "Experiment service busy"})

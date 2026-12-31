@@ -6,6 +6,7 @@ import json
 import multiprocessing
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 
 import pytest
@@ -301,6 +302,67 @@ def _stored(root, owner, index, status="completed"):
     (folder / ".hosted").touch()
     os.utime(folder / "state.json", (index, index))
     return folder
+
+
+@pytest.mark.parametrize("suffix", ["", "/export"])
+@pytest.mark.parametrize("last", ["new", "prewritten", "exhausted"])
+def test_reopen_during_resume_reports_the_published_results(
+    request_api, tmp_path, monkeypatch, suffix, last
+):
+    folder = _stored(tmp_path, OWNER, 4, "running")
+    key = "/" + folder.name
+    first = _sample(_config(), 0)
+    experiments.write(folder / "scenario-0000.json", first)
+    experiments.write(
+        folder / "trial-0000-cup-stretch.json",
+        _trial(_config(), first, "cup", "stretch"),
+    )
+    if last == "prewritten":
+        experiments.write(folder / "scenario-0001.json", _sample(_config(), 1))
+    elif last == "exhausted":
+        monkeypatch.setattr(
+            experiments,
+            "sample",
+            lambda cfg, i: dict(_sample(cfg, i), status="generation_exhausted"),
+        )
+
+    # A new trial can appear between the layout and trial scans. A resume can
+    # also finish later, while the reader validates a previously recorded row.
+    module, name = (
+        (experiments, "read_scenario")
+        if last == "new"
+        else (hosted_experiments, "_check_trial")
+    )
+    read = getattr(module, name)
+    entered, proceed = threading.Event(), threading.Event()
+
+    def pause_first_scan(*args):
+        result = read(*args)
+        if not entered.is_set():
+            entered.set()
+            assert proceed.wait(5)
+        return result
+
+    monkeypatch.setattr(module, name, pause_first_scan)
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(request_api, key + suffix)
+        try:
+            assert entered.wait(5)
+            request_api(key + "/resume", body={})
+            _wait_for_worker()
+        finally:
+            proceed.set()
+        result = pending.result(timeout=5)
+
+    report = result["report"] if suffix else result
+    assert report["status"] == "completed"
+    assert report["generationExhausted"] == int(last == "exhausted")
+    expected = [0] if last == "exhausted" else [0, 1]
+    assert [row["scenario"] for row in report["results"]] == expected
+    assert report == request_api(key)
+    if suffix:
+        assert len(result["scenarios"]) == report["sampledScenarios"] == 2
 
 
 def test_capacity_reclaims_oldest_completed_owner_then_global(
@@ -911,3 +973,182 @@ def test_valid_failures_and_evaluator_errors_are_not_damaged(request_api, monkey
     assert [row["status"] for row in report["results"]] == ["failed", "error"]
     assert report["results"][1]["error"] == "Evaluator unavailable"
     assert request_api(key + "/export")["report"] == report
+
+
+def test_overlapping_polls_share_cold_trial_validation(request_api, monkeypatch):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    key = "/" + request_api(body=_config())["id"]
+    _wait_for_worker()
+    validate = hosted_experiments._check_trial
+    checked = []
+    overlap = threading.Event()
+    start = threading.Barrier(2, timeout=5)
+
+    def validate_once(row, identity, revision):
+        checked.append(identity[0])
+        if identity[0] == 0:
+            # Hold the first cold validation open while its peer starts.
+            if checked.count(0) > 1:
+                overlap.set()
+            overlap.wait(0.15)
+        return validate(row, identity, revision)
+
+    def poll():
+        start.wait()
+        return request_api(key)
+
+    monkeypatch.setattr(hosted_experiments, "_check_trial", validate_once)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.submit(poll), pool.submit(poll)
+        report = first.result(timeout=5)
+        assert second.result(timeout=5) == report
+    assert report["status"] == "completed"
+    assert checked == [0, 1]
+
+
+@pytest.mark.parametrize("handoff_error", [False, True])
+def test_cancel_during_resume_preflight_stops_pending_trials(
+    request_api, tmp_path, monkeypatch, handoff_error
+):
+    from pathlib import Path
+
+    folder = _stored(tmp_path, OWNER, 4, "running")
+    key = "/" + folder.name
+    layout = _sample(_config(), 0)
+    experiments.write(folder / "scenario-0000.json", layout)
+    trial = folder / "trial-0000-cup-stretch.json"
+    experiments.write(trial, _trial(_config(), layout, "cup", "stretch"))
+    original = trial.read_bytes()
+    (folder.parent.parent / ".worker").write_text(f"{OWNER}/{folder.name}")
+    entered, proceed = threading.Event(), threading.Event()
+    saved_progress = experiments.saved_progress
+    evaluated = []
+
+    def pause(root):
+        entered.set()
+        assert proceed.wait(5)
+        return saved_progress(root)
+
+    def evaluate(cfg, scene, task, robot):
+        evaluated.append(scene["index"])
+        return _trial(cfg, scene, task, robot)
+
+    replace = Path.replace
+
+    def transfer(path, dest):
+        if handoff_error and path.name == ".cancel-on-resume" and path.exists():
+            raise OSError("Storage unavailable")
+        return replace(path, dest)
+
+    monkeypatch.setattr(Path, "replace", transfer)
+    monkeypatch.setattr(experiments, "evaluate", evaluate)
+    monkeypatch.setattr(experiments, "saved_progress", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(request_api, key + "/resume", body={})
+        try:
+            assert entered.wait(5)
+            before = set(folder.iterdir())
+            request_api(key + "/cancel", owner=OTHER, body={}, status=404)
+            with monkeypatch.context() as serverless:
+                serverless.setenv("VERCEL", "1")
+                request_api(key + "/cancel", body={}, status=503)
+            assert set(folder.iterdir()) == before
+            reply = request_api(key + "/cancel", body={})
+            assert reply == {"id": folder.name, "status": "cancelling"}
+        finally:
+            proceed.set()
+        assert pending.result(timeout=5)["id"] == folder.name
+    _wait_for_worker()
+    expected = "interrupted" if handoff_error else "cancelled"
+    assert request_api(key)["status"] == expected
+    assert not evaluated and not any(experiments.ACTIVE.values())
+    request_api(key + "/resume", body={})
+    _wait_for_worker()
+    assert request_api(key)["status"] == "completed"
+    assert evaluated == [1]
+    assert trial.read_bytes() == original
+
+
+def test_resume_preflight_keeps_other_owner_interrupted(
+    request_api, tmp_path, monkeypatch
+):
+    old = _stored(tmp_path, OWNER, 1, "running")
+    # Even identical run IDs must stay scoped to their respective owners.
+    other = _stored(tmp_path, OTHER, 1, "running")
+    (old.parent.parent / ".worker").write_text(f"{OWNER}/{old.name}")
+    key = "f" * 32
+    experiments.write(old / (".request-" + key), "original")
+    receipt = {"id": old.name, "status": "interrupted"}
+    path = "/" + old.name
+    previous = request_api(path)
+    assert previous["status"] == "interrupted"
+    saved_progress = experiments.saved_progress
+    observations = []
+
+    def observe(folder):
+        if folder == other:
+            # The worker holds the lease while validating saved layouts.
+            observations.append((request_api("/requests/" + key), request_api(path)))
+        return saved_progress(folder)
+
+    monkeypatch.setattr(experiments, "saved_progress", observe)
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    request_api(path + "/resume", owner=OTHER, body={})
+    _wait_for_worker()
+    assert observations == [(receipt, previous)]
+    assert request_api(path, owner=OTHER)["status"] == "completed"
+    assert request_api("/requests/" + key) == receipt
+    assert request_api(path) == previous
+
+
+@pytest.mark.parametrize("advance", ["initial", "before_rows", "during_rows"])
+def test_running_export_keeps_the_recorded_layout_boundary(
+    request_api, monkeypatch, advance
+):
+    entered, release = threading.Event(), threading.Event()
+    sampled = 0 if advance == "initial" else 1
+
+    def sample(cfg, index):
+        if index == sampled:
+            entered.set()
+            assert release.wait(5)
+        if index == 2:
+            return dict(
+                _sample(cfg, index), status="generation_exhausted", rejections=8
+            )
+        return _sample(cfg, index)
+
+    monkeypatch.setattr(experiments, "sample", sample)
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    try:
+        key = "/" + request_api(body=dict(_config(), repetitions=3))["id"]
+        assert entered.wait(5)
+        original = request_api(key)
+        assert original["status"] == "running"
+        assert original.get("sampledScenarios", 0) == sampled
+        if advance != "during_rows":
+            owner, name = hosted_experiments.HostedStore, "_state"
+        else:
+            owner, name = hosted_experiments, "_verified_row"
+        read = getattr(owner, name)
+
+        def finish_after_read(*args):
+            value = read(*args)
+            release.set()
+            _wait_for_worker()
+            return value
+
+        with monkeypatch.context() as overlap:
+            overlap.setattr(owner, name, finish_after_read)
+            archive = request_api(key + "/export")
+    finally:
+        release.set()
+        _wait_for_worker()
+    assert archive["report"] == original
+    assert archive["scenarios"] == [_sample({}, i) for i in range(sampled)]
+    completed = request_api(key + "/export")
+    assert completed["report"]["status"] == "completed"
+    assert completed["report"]["generationExhausted"] == 1
+    assert completed["report"]["generationRejections"] == 8
+    assert len(completed["scenarios"]) == 3
+    assert len(completed["report"]["results"]) == 2

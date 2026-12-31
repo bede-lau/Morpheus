@@ -1,36 +1,29 @@
 import React from 'react';
 import type { ComponentType } from 'react';
-import { apiHeaders, HOSTED, ownerNamespace, type LocalView } from './hosted';
+import { apiHeaders, HOSTED, localVisitor, ownerNamespace, randomVisitor, type LocalView } from './hosted';
 import { createRoot } from 'react-dom/client';
 
-// A random browser-local bearer ID keeps hosted saves separate without an account.
-const visitorKey = 'morpheus-visitor-v1';
-const randomVisitor = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
-const localVisitor = () => {
-  try {
-    const stored = localStorage.getItem(visitorKey);
-    // Existing saves remain readable even if the browser can no longer write.
-    if (stored && /^[0-9a-f]{64}$/.test(stored)) return stored;
-    const visitor = randomVisitor();
-    localStorage.setItem(visitorKey, visitor);
-    return visitor;
-  } catch { return randomVisitor(); }
-};
 const siteOrigin = 'https://morpheus-robot-simulation.bedelau59.chatgpt.site';
-const visitor = window.parent === window ? Promise.resolve(localVisitor()) : new Promise<string>(resolve => {
+let replayOrigin: string | false | undefined;
+const visitor = window.parent === window ? localVisitor() : new Promise<string>(resolve => {
   let settled = false;
-  const finish = (value: string) => {
+  const finish = (value: string | Promise<string>) => {
     if (settled) return;
     settled = true;
     window.removeEventListener('message', receive);
     resolve(value);
   };
   const receive = (event: MessageEvent) => {
-    if (event.origin === siteOrigin && event.source === window.parent && event.data?.type === 'morpheus-visitor' && /^[0-9a-f]{64}$/.test(event.data?.visitor)) finish(event.data.visitor);
+    if (event.origin === siteOrigin && event.source === window.parent && event.data?.type === 'morpheus-visitor' && /^[0-9a-f]{64}$/.test(event.data?.visitor)) {
+      // A link opened outside the frame needs the site that owns the visitor.
+      if (event.data.choreLinks === true) replayOrigin = siteOrigin;
+      if (event.data.choreLinks === false) replayOrigin = false;
+      finish(event.data.visitor);
+    }
   };
   window.addEventListener('message', receive);
   window.parent.postMessage({type: 'morpheus-visitor-request'}, siteOrigin);
-  setTimeout(() => finish(localVisitor()), 1500);
+  setTimeout(() => { if (!settled) finish(localVisitor()); }, 1500);
 });
 const nativeFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
@@ -69,7 +62,7 @@ if (view === 'robots') {
 } else if (view === 'discover') {
   if (HOSTED) {
     void Promise.all([import('./local-worker'),ownerKey]).then(([{ HostedDiscovery },key])=>
-      createRoot(root()).render(<HostedDiscovery ownerKey={key}/>));
+      createRoot(root()).render(<HostedDiscovery ownerKey={key} replayOrigin={replayOrigin}/>));
   } else {
     void import('./discovery-view').then(({default: Discovery})=>createRoot(root()).render(<Discovery/>));
   }

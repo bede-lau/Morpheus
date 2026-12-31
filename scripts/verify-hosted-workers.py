@@ -80,6 +80,18 @@ def playback(page, control, timeline):
     )
 
 
+def check_hidden_replay(page):
+    """Headless tabs can stay visible even when another tab is active."""
+    button(page, "Resume").press("Space")
+    expect(button(page, "Pause")).to_be_focused()
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+        try { document.dispatchEvent(new Event('visibilitychange')); }
+        finally { delete document.hidden; }
+    }""")
+    expect(button(page, "Resume")).to_be_focused()
+
+
 def check_replay_controls(page, *, experiment):
     """Probe real hit targets without starting another run or changing playback."""
     original = page.viewport_size
@@ -290,6 +302,38 @@ def experiments(page, args):
     }
 
 
+def check_recorded_positions(page, frames):
+    """Reopen this same recording without WebGL, then scrub to both ends."""
+    page.add_init_script("""{
+        const get = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind.startsWith('webgl') ? null : get.call(this, kind, ...args);
+        };
+    }""")
+    page.reload(wait_until="domcontentloaded")
+    table = page.get_by_role("table", name="Recorded object positions (m)")
+    expect(table).to_be_visible()
+    slider = page.get_by_role("slider", name="Scrub replay")
+    require(
+        slider.evaluate("el => Number(el.min)") == frames[0]["time"],
+        "Scrubber starts before the first recorded pose",
+    )
+    for key, frame in (("Home", frames[0]), ("End", frames[-1])):
+        slider.press(key)
+        objects = frame["objects"]
+        require(objects, "No recorded objects to compare")
+        expect(table.get_by_role("rowheader")).to_have_text(
+            [obj["name"] for obj in objects]
+        )
+        expected = [v for obj in objects for v in obj["pos"]]
+        cells = table.get_by_role("cell").all_text_contents()
+        require(
+            len(cells) == len(expected)
+            and all(abs(float(s) - v) <= 0.000501 for s, v in zip(cells, expected)),
+            f"Displayed positions differ from the recording at {key}",
+        )
+
+
 def recover_chore(page, args):
     """Hide the acknowledgement until after the real simulation finishes."""
     accepted = []
@@ -334,6 +378,44 @@ def recover_chore(page, args):
         page.reload(wait_until="domcontentloaded")
     require(read(found.value) == receipt, "Reload did not recover the completed chore")
     return ident
+
+
+def check_paused_chore(page):
+    """Exercise the existing recording without submitting another simulation."""
+    slider = page.get_by_role("slider", name="Scrub replay")
+    expect(slider).to_have_accessible_description(re.compile("seconds"))
+    expect(page.locator(".discover-replay output")).to_have_attribute("aria-live", "off")
+    # Restarting while paused disables Replay. Space must reach Pause without a Tab.
+    button(page, "Replay").press("Enter")
+    expect(button(page, "Pause")).to_be_focused()
+    page.keyboard.press("Space")
+    expect(button(page, "Resume")).to_be_focused()
+    instant = slider.input_value()
+
+    canvas = page.locator(".discover-stage canvas").first
+    before = canvas.screenshot()
+    supported = canvas.evaluate("""canvas => {
+        const extension = canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context');
+        if (!extension) return false;
+        delete canvas.dataset.restored;
+        canvas.addEventListener('restore-for-test', () => extension.restoreContext(), {once:true});
+        canvas.addEventListener('webglcontextrestored', () => {
+            requestAnimationFrame(() => requestAnimationFrame(() => canvas.dataset.restored = 'yes'));
+        }, {once:true});
+        extension.loseContext();
+        return true;
+    }""")
+    if supported:
+        positions = page.get_by_role("table", name="Recorded object positions (m)")
+        expect(positions).to_be_visible()
+        expect(button(page, "Resume")).to_be_focused()
+        canvas.dispatch_event("restore-for-test")
+        expect(canvas).to_have_attribute("data-restored", "yes")
+        expect(positions).to_have_count(0)
+        require(canvas.screenshot() == before, "Paused Chore frame changed after WebGL recovery")
+        require(slider.input_value() == instant, "WebGL recovery moved the playhead")
+        expect(button(page, "Resume")).to_be_focused()
+    return supported
 
 
 def discovery(page, args):
@@ -407,14 +489,18 @@ def discovery(page, args):
     playback(page, button(page, "Replay"), "Scrub replay")
     button(page, "Pause").click()
     expect(button(page, "Resume")).to_be_visible()
+    check_hidden_replay(page)
     page.screenshot(path=args.out / "chore.png")
+    checked_webgl_restore = check_paused_chore(page)
     check_isolation(page, f"{args.url}{DISCOVERY}/{ident}")
+    check_recorded_positions(page, run["frames"])
     require(len(launches) == 1, "Restoring the chore repeated the launch")
     require("clientRequestId" not in run, "Recovery key leaked into saved chore")
     return {
         "id": ident,
         "launches": len(launches),
         "recovered": recover,
+        "checked_webgl_restore": checked_webgl_restore,
         "task": TASK,
         "steps": steps,
         "source": run["source"],

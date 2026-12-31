@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -114,6 +115,43 @@ def _read(path):
     return run
 
 
+def _valid_frames(frames):
+    """Check the entire G1 replay before a scrub can reach a broken pose."""
+    def number(value):
+        return type(value) in (int, float) and abs(value) <= sys.float_info.max
+
+    def vector(value, length):
+        return isinstance(value, list) and len(value) == length and all(map(number, value))
+
+    if not isinstance(frames, list):
+        return False
+    previous = -1
+    for frame in frames:
+        if (not isinstance(frame, dict) or not number(frame.get("time"))
+                or frame["time"] < 0 or frame["time"] <= previous):
+            return False
+        previous = frame["time"]
+        for key in ("geoms", "objects"):
+            if not isinstance(frame.get(key), list):
+                return False
+            for part in frame[key]:
+                if (not isinstance(part, dict) or not vector(part.get("pos"), 3)
+                        or not vector(part.get("quat"), 4)):
+                    return False
+                if key == "geoms" and isinstance(part.get("mesh"), str):
+                    continue
+                if not vector(part.get("size"), 3) or not vector(part.get("rgba"), 4):
+                    return False
+    return True
+
+
+def _read_replay(path):
+    run = _read(path)
+    if not _valid_frames(run.get("frames")):
+        raise ValueError("Invalid Discover replay")
+    return run
+
+
 def _failure(run, code, message):
     return dict(run, status="failed", paused=False, failure_code=code, error=message,
                 progress=dict(run["progress"], stage="done"))
@@ -131,7 +169,7 @@ def _running(folder, *, read_only=False):
 
 
 def _recover(folder):
-    run = _read(folder / "run.json")
+    run = _read_replay(folder / "run.json")
     if run.get("id") != folder.name:
         raise ValueError("Mismatched Discover archive")
     if run["status"] == "passed":
@@ -223,13 +261,20 @@ def _admit(base, owner, initial, evictions, *, reconnect=True):
 def _verified(run):
     # A successful exit alone is insufficient to promote a reusable skill.
     held = run["revalidation"]
+    cases = held["cases"]
+    if not isinstance(cases, list) or len(cases) != 3:
+        return False
+    # The nominal start cannot count toward the three frozen checks.
+    starts = [run["seed"], *(case["pose_seed"] for case in cases)]
     return (
         run["status"] == "passed" and run["room"] == ROOM and run["robot"] == "g1"
         and run["commanded_control_steps"] > 0 and bool(run["frames"])
         and [s["state"] for s in run["steps"]] == ["verified", "verified"]
-        and held["total"] == held["passed"] == len(held["cases"]) == 3
-        and len({case["pose_seed"] for case in held["cases"]}) == 3
-        and all(case["success"] is True and case["mode"] == "frozen" for case in held["cases"])
+        and held["total"] == held["passed"] == held["as_is"] == 3 and held["replanned"] == 0
+        and all(type(seed) is int and 0 <= seed < 2**32 for seed in starts)
+        and len(set(starts)) == 4
+        and all(case["success"] is True and case["mode"] == "frozen"
+                and case.get("failure_code") is None and case.get("reason") is None for case in cases)
     )
 
 
@@ -241,7 +286,7 @@ def _restore_skill(folder, work, initial):
         if not ID.fullmatch(skill.parent.name) or skill.parent.is_symlink() or skill.is_symlink():
             continue
         try:
-            run = _read(skill.parent / "run.json")
+            run = _read_replay(skill.parent / "run.json")
             if (run["id"] == skill.parent.name and run["task"] == initial["task"]
                     and _verified(run) and skill.stat().st_size <= MAX_BYTES):
                 shutil.copyfile(skill, work / LIBRARY)
@@ -277,7 +322,7 @@ def _supervise(folder, lease, initial):
                         if progress.exists():
                             stamp = progress.stat().st_mtime_ns
                             if stamp != revision or code is not None:
-                                update = _read(progress)
+                                update = _read_replay(progress)
                                 if any(update[k] != initial[k] for k in ("task", "room", "robot", "kind")):
                                     raise ValueError("Wrong simulator task")
                                 # The original work cell belongs to the replay even if

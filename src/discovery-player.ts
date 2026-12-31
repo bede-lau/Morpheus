@@ -362,7 +362,7 @@ export function playbackStart(time:number,end:number){
 }
 
 export const initialPlayback={time:0,playing:false,started:false,origin:0,epoch:0};
-type PlaybackAction={type:'reset'|'pause'|'replay'}|{type:'resume';end:number}|
+type PlaybackAction={type:'reset'|'pause'}|{type:'replay';start?:number}|{type:'resume';end:number}|
   {type:'scrub';time:number}|{type:'tick';epoch:number;elapsed:number;end:number};
 
 export type ManipulationCamera='overview'|'close-up';
@@ -394,7 +394,10 @@ export function updatePlayback(state:typeof initialPlayback,action:PlaybackActio
     case 'reset': return {...initialPlayback,epoch:state.epoch+1};
     case 'pause': return {...state,playing:false,epoch:state.epoch+1};
     case 'scrub': return {...state,time:action.time,playing:false,started:true,epoch:state.epoch+1};
-    case 'replay': return {time:0,origin:0,playing:true,started:true,epoch:state.epoch+1};
+    case 'replay': {
+      const time=action.start??0;
+      return {time,origin:time,playing:true,started:true,epoch:state.epoch+1};
+    }
     case 'resume': {
       const time=playbackStart(state.time,action.end);
       return {time,origin:time,playing:true,started:true,epoch:state.epoch+1};

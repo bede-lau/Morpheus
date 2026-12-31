@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getJson } from './backend';
+import { useActionGuard } from './ui/action-guard';
 
 const TASK_DESTINATION:{[t:string]:string}={bowl:'sink',cup:'table',plate:'counter'};
 const DEFAULT_ASSET_CATEGORIES=new Set(['bowl','cup','plate','mug','spoon']);
@@ -262,6 +263,7 @@ export default function Robustness(props:RobustnessProps){
 
 function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarted}:RobustnessProps){
  const keys=experimentKeys(ownerKey);
+ const guardAction=useActionGuard();
  const [pending,setPending]=useState(()=>ownerKey===undefined?'':pendingExperiment(keys.run));
  const [lookup,setLookup]=useState(0),[lookupError,setLookupError]=useState('');
  const [startNotice,setStartNotice]=useState('');
@@ -395,12 +397,7 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
   if(!signal.aborted)await onTrial(checkTrial(data,row));
  }
  return <section ref={panel} className="experiment-panel" data-collapsed={collapsed} aria-label="Robustness experiments"
-  onClickCapture={event=>{
-   // A fast response can move a different command under the second click.
-   if(event.detail>1&&event.target instanceof Element&&event.target.closest('button')){
-    event.preventDefault();event.stopPropagation();
-   }
-  }}>
+  onClickCapture={guardAction}>
  <div className="experiment-heading">
   <button aria-expanded={!collapsed} onClick={()=>{
    // On phones and tablets the setup column scrolls with the page.
@@ -443,7 +440,7 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
   <p role="status">{report.results.length} {report.total!=null?'/ '+report.total:''} trials recorded</p>
   <p>Generation exhausted: {report.generationExhausted??(running?'pending':'unknown')} · rejected placements: {report.generationRejections??(running?'pending':'unknown')}</p>
   {!pending&&(report.status!=='cancelling'&&running||canResumeExperiment(report))&&
-   <button disabled={busy} onClick={()=>void act(signal=>control(running?'cancel':'resume',signal))}>
+   <button data-cancel={ownerKey!==undefined&&running?'':undefined} disabled={busy} onClick={()=>void act(signal=>control(running?'cancel':'resume',signal))}>
     {running?'Cancel':'Resume pending trials'}
    </button>}
   {running&&ownerKey===undefined&&

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { discoveryLocation, discoveryUrl, type Run } from './discovery-player';
 import {
   CHORE_TASK, HOSTED, LOCAL_CHORE, LOCAL_VIEW_INFO, apiHeaders, choreHref, choreLaunch,
-  hostedBuild, hostedChoreLocation, isChoreRunId, ownerNamespace, supportsHostedChore, type LocalView,
+  hostedBuild, hostedChoreLocation, isChoreRunId, localVisitor, ownerNamespace, supportsHostedChore, type LocalView,
 } from './hosted';
 import { readRecent, saveRecent } from './ui/recent';
 import { workerStatus } from './use-worker';
@@ -133,6 +133,44 @@ test('worker status fails closed on HTTP, JSON, transport and abort errors', asy
   request.mock.mockImplementationOnce(async () => { throw new TypeError('offline'); }, 2);
   for (let i = 0; i < 3; i++) assert.equal(await workerStatus('discovery', signal), 'offline');
   assert.equal(await workerStatus('experiments', AbortSignal.abort()), 'offline');
+});
+
+test('first hosted visits share one visitor and existing saves need no lock or write', async t => {
+  const key = 'morpheus-visitor-v1';
+  let stored = '', writes = 0;
+  const requests: string[] = [];
+  for (const name of ['localStorage', 'navigator']) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name);
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (name: string) => name === key ? stored : null,
+    setItem: (name: string, id: string) => { if (name === key) { stored = id; writes++; } },
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: {
+    request: async (name: string, enter: () => string) => {
+      requests.push(name);
+      await Promise.resolve(); // Both tabs read empty storage before either enters.
+      return enter();
+    },
+  } } });
+  const [a, b] = await Promise.all([localVisitor(true), localVisitor(true)]);
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.deepEqual([a, b, writes, requests], [stored, stored, 1, [key, key]]);
+  assert.equal(await localVisitor(true), a);
+  assert.deepEqual([writes, requests.length], [1, 2]);
+  stored = '';
+  assert.equal(await localVisitor(false), stored);
+  assert.deepEqual([writes, requests.length], [2, 2]);
+  stored = '';
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    get locks() { throw new DOMException('Denied', 'SecurityError'); },
+  } });
+  assert.equal(await localVisitor(true), stored);
+  assert.equal(writes, 3);
 });
 
 test('opaque owner namespaces isolate hosted Chore history from other visitors and local runs', async t => {
