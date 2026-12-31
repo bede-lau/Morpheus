@@ -340,6 +340,7 @@ def run(
     moved_views=0,
     exchange_copies=False,
     shuffle_moves=False,
+    recall=False,
 ):
     if type(moved_views) is not int or not 0 <= moved_views <= 4:
         raise ValueError("Expected a moved view budget between zero and four")
@@ -381,7 +382,9 @@ def run(
         }, state
 
     def reopen(db, saved):
-        restored = PersistentPreview(db, "room", history=True, revisit=follow_requests)
+        restored = PersistentPreview(
+            db, "room", history=True, revisit=follow_requests, recall=recall
+        )
         prior = restored.inventory()
         expected = {
             **saved,
@@ -393,7 +396,9 @@ def run(
         return restored
 
     database = path / "preview.sqlite"
-    writer = PersistentPreview(database, "room", history=True, revisit=follow_requests)
+    writer = PersistentPreview(
+        database, "room", history=True, revisit=follow_requests, recall=recall
+    )
     for t in (0, 3, 4):
         sample = render(len(samples), t, before if t == 0 else after, 0)
         obs, state = record(writer, len(samples), sample)
@@ -586,6 +591,11 @@ def main():
         action="store_true",
         help="Move every foreground item to a different random slot and score its displacement",
     )
+    parser.add_argument(
+        "--recall",
+        action="store_true",
+        help="Opt in to size-gated nomination of movers the shortlist missed",
+    )
     args = parser.parse_args()
     if args.exchange_copies and not args.moved_views:
         parser.error("--exchange-copies requires --moved-views")
@@ -631,6 +641,7 @@ def main():
                     moved_views=args.moved_views,
                     exchange_copies=args.exchange_copies,
                     shuffle_moves=args.shuffle_moves,
+                    recall=args.recall,
                 )
             print(
                 json.dumps(

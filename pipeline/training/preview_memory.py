@@ -40,6 +40,29 @@ def _anchors(preview):
     ]
 
 
+def _restore_preview(reference, anchors, recall):
+    """Reproduce the entire enrollment before restoring any historical ID."""
+    # v1 stores the resulting anchors, not the flag used for enrollment.
+    # Only replay the other policy if the requested one cannot reproduce them.
+    for contrast in (recall, not recall):
+        preview = GeometryPreview(
+            geometry_only=True, recall=recall and contrast, check_contrast=contrast
+        )
+        report = preview(0, reference)
+        if report["reference_stamp"] is None or _anchors(preview) != anchors:
+            continue
+        if recall and not contrast:
+            # The looser policy reproduced the saved IDs. Never enable
+            # recovery on an anchor the stricter policy would quarantine.
+            raise ValueError(
+                "Could not reproduce preview reference with recall=True. "
+                "Reopen with recall=False to keep this history, or use a new "
+                "room_id to enroll a separate reference with recall=True."
+            )
+        return preview
+    raise ValueError("Could not reproduce preview reference")
+
+
 def _valid(surface, start, end):
     fields = {"span_m", "separation_deg", "samples", "stamp"}
     if not isinstance(surface, dict) or set(surface) not in (
@@ -231,9 +254,11 @@ class _Revisit:
 class PersistentPreview:
     """Single producer, concurrent readers. Publish durable observations only."""
 
-    def __init__(self, path, room_id, *, revisit=False, history=False):
+    def __init__(self, path, room_id, *, revisit=False, history=False, recall=False):
         if type(history) is not bool:
             raise ValueError("Expected boolean preview history flag")
+        if type(recall) is not bool:
+            raise ValueError("Expected boolean preview recall flag")
         self._keep_history = history
         self._history = ({}, {})
         self._publication = Lock()
@@ -243,7 +268,7 @@ class PersistentPreview:
         self._last_pose = None
         self._plan = None
         self._store = PreviewStore(path, room_id)
-        self._preview = GeometryPreview(geometry_only=True)
+        self._preview = GeometryPreview(geometry_only=True, recall=recall)
         self._stamp = None
         self._failed = False
         self._resuming = False
@@ -277,13 +302,9 @@ class PersistentPreview:
         }:
             raise ValueError("Invalid preview state")
         start = _stamp(reference["stamp"])
-        report = self._preview(0, reference)
-        if (
-            stamp < start
-            or report["reference_stamp"] is None
-            or _anchors(self._preview) != state.get("anchors")
-        ):
+        if stamp < start:
             raise ValueError("Could not reproduce preview reference")
+        self._preview = _restore_preview(reference, state["anchors"], recall)
         saved = state.get("surfaces")
         if not isinstance(saved, dict) or len(saved) > len(self._preview._survey.keys):
             raise ValueError("Invalid saved surface records")

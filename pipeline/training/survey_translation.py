@@ -11,6 +11,7 @@ _DENSE_STEP = 0.018
 _GRID = np.indices((5, 5)).reshape(2, 25).T - 2
 _NEIGHBORS = _GRID[(np.abs(_GRID).max(axis=1) == 1)]
 _REFINEMENTS = 12
+_RECALL = 96
 
 
 def _profiles(frame):
@@ -345,15 +346,58 @@ def _refine_motion(a, i, b, j, scale, fit):
     return fit
 
 
+def _upper_fit(a, i, b, j, scale, fit, prior):
+    """Retry a prior displacement using the common upper surface as an XY anchor."""
+    left, right = a.cloud(i), b.cloud(j)
+    source, target = a.rows[i]["support_z"], b.rows[j]["support_z"]
+    if source is None or target is None or min(len(left), len(right)) < 24:
+        return fit
+    az, bz = left[:, 2] - source, right[:, 2] - target
+    # A grazing view may expose more of the lower sides. Measure both
+    # envelopes above the same height relative to their own supports.
+    top = min(np.quantile(az, 0.99), np.quantile(bz, 0.99))
+    if not np.isfinite(top) or top <= 0:
+        return fit
+    x, y = left[az >= top / 2, :2], right[bz >= top / 2, :2]
+    if min(len(x), len(y)) < 24:
+        return fit
+
+    def center(points):
+        return (points.min(0) + points.max(0)) * 0.5
+
+    # Keep the measured support shift in Z. Neither the previous pose nor
+    # the new center may pull a match away from the current alignment.
+    shifts = np.repeat(fit[0][None], 1 + len(_NEIGHBORS), axis=0)
+    shifts[:, :2] = center(y) - center(x)
+    shifts[1:, :2] += _NEIGHBORS * min(scale * _DENSE_STEP / 2, 0.0035)
+    shifts = shifts[
+        (np.linalg.norm(shifts[:, :2] - fit[0][:2], axis=1) < 0.008)
+        & (np.linalg.norm(shifts[:, :2], axis=1) >= 0.03)
+        & (np.linalg.norm(shifts - prior[0], axis=1) < 0.008)
+    ]
+    if not len(shifts):
+        return fit
+    scores, low, high = _score(a, i, b, j, shifts, 1)
+    for k in np.argsort(-scores, kind="stable"):
+        candidate = (shifts[k], float(scores[k]), low[k], high[k])
+        if _surface_fit(candidate):
+            return candidate
+    return fit
+
+
 class TranslationSearch:
     """Bound fine alignment cost and let ambiguous alternatives block a link."""
 
-    def __init__(self, reference, allowed, *, use_footprints=True):
+    def __init__(self, reference, allowed, *, use_footprints=True, recall=False):
         self.base = reference
         self.use_footprints = use_footprints
+        self.recall = recall
         self.allowed = set(allowed)
         self.cleared = set()
         self.pending = {}
+        self._strong_pending = {}
+        self._nominations = {}
+        self._shape_rivals = None
         self.profiles = _profiles(reference)
         self.isolation = {}
         self.vote_kernel = None
@@ -371,6 +415,9 @@ class TranslationSearch:
 
     def interrupt(self):
         self.pending.clear()
+        self._strong_pending.clear()
+        self._nominations.clear()
+        self._shape_rivals = None
         self.confirming.clear()
         self.corroborated.clear()
         self.verified.clear()
@@ -426,7 +473,17 @@ class TranslationSearch:
                 result[i] = (j, shift, float(scores[0]))
                 self.rechecked.add(i)
 
-    def _dense(self, current, profiles, stationary, result, fits):
+    def _discard(self, i, result=None):
+        if result is not None:
+            result.pop(i, None)
+        self.verified.pop(i, None)
+        self.rechecked.discard(i)
+        self.corroborated.pop(i, None)
+        self.pending.pop(i, None)
+        self._strong_pending.pop(i, None)
+        self.confirming.pop(i, None)
+
+    def _dense(self, current, profiles, stationary, result, fits, prior_shapes):
         from .surface_footprints import footprints, split_rivals, unambiguous
 
         if not self.cleared and not self.verified:
@@ -435,30 +492,52 @@ class TranslationSearch:
         if self.footprints is None:
             self.footprints = footprints(self.base, self.profiles)
         vectors = footprints(current, profiles)
-        self._additional(current, profiles, stationary, result, vectors, fits)
+        self._additional(
+            current, profiles, stationary, result, vectors, fits, prior_shapes
+        )
         self._recheck(current, profiles, stationary, result)
+        # A target nominated for two references cannot corroborate either
+        # one, including on the next exposure. Count pending votes too.
+        for owners in self._nominations.values():
+            if len(owners) > 1:
+                for i in owners:
+                    self._discard(i, result)
         # Mixed evidence can fill a missed link, but cannot prevent
         # collection of a fresh footprint or renew a one-frame recheck.
         # Retain any conflict for the next observation instead of assigning
         # its destination to two references.
         occupied = {j for j, _, _ in result.values()}
         for i, (j, shift, score) in self.corroborated.items():
-            if i not in result and j not in occupied and i not in self.confirming:
+            # Either path may provide the second observation, but never
+            # override a conflicting nomination from the other path.
+            if i in self.pending and i in self.confirming:
+                continue
+            if i not in result and j not in occupied:
                 result[i] = (j, shift, score)
                 occupied.add(j)
         # The earlier search also uses visible vertical span. A pair of
         # identical containers can exchange apparent side coverage across
         # views. Check every displaced assignment before exposing it.
-        ids = np.array(
-            [
-                i
-                for i, (_, shift, _) in result.items()
-                if np.linalg.norm(shift[:2]) >= 0.03
-            ],
-            dtype=int,
-        )
-        if len(ids):
-            targets = np.array([result[i][0] for i in ids])
+        displaced = {
+            i: j
+            for i, (j, shift, _) in result.items()
+            if np.linalg.norm(shift[:2]) >= 0.03
+        }
+        # The first shape observation may never have been published. Apply
+        # all dense vetoes to that evidence too, without consuming a target
+        # or modifying ordinary shape search when only the extra path fails.
+        for i, j in tuple(self._strong_pending.items()):
+            if (
+                i in self.confirming
+                or i in self.rechecked
+                or ((i in result or j in occupied) and displaced.get(i) != j)
+            ):
+                del self._strong_pending[i]
+            else:
+                displaced[i] = j
+        if displaced:
+            ids = np.array(list(displaced))
+            targets = np.array(list(displaced.values()))
             safe = unambiguous(self.footprints, self.profiles, ids)
             safe &= unambiguous(vectors, profiles, targets)
             # Two displaced copies can each resemble the previous occupant
@@ -489,14 +568,141 @@ class TranslationSearch:
                 if _already_present(self.base, current, targets[k]):
                     safe[k] = False
             for i in ids[~safe]:
-                del result[i]
-                self.verified.pop(i, None)
-                self.rechecked.discard(i)
-                self.corroborated.pop(i, None)
-                self.pending.pop(i, None)
-                self.confirming.pop(i, None)
+                if i in result:
+                    self._discard(i, result)
+                else:
+                    self._strong_pending.pop(i, None)
 
-    def _additional(self, current, profiles, stationary, result, vectors, fits):
+    def _recall(self, current, profiles, refs, used, vectors, fits, *, retries=None):
+        """Nominate missed pairs from measured size, then let every rival compete.
+
+        The full fit decides, never how a pair was found. A reference or
+        destination is skipped if its whole rival set exceeds the budget.
+        """
+        from .surface_footprints import unambiguous
+        from .survey_overlap import _independent
+
+        if not refs:
+            return
+        centers, spans, levels, _ = self.profiles
+        new, sizes, supports, _ = profiles
+        heights = np.abs(centers[:, None, 2] - new[None, :, 2])
+        widths = np.maximum(
+            np.abs(spans[:, None, 0] - sizes[None, :, 0]),
+            np.abs(spans[:, None, 1] - sizes[None, :, 1]),
+        )
+        eligible = (heights <= 0.0025) & (widths <= 0.008)
+        eligible &= _independent(current)[None, :]
+        eligible[:, list(used)] = False
+        rivals = (heights <= 0.004) & (widths <= 0.012)
+        refs = np.asarray(refs)
+        refs = refs[_independent(self.base)[refs] & eligible[refs].any(axis=1)]
+        refs = refs[unambiguous(self.footprints, self.profiles, refs)]
+        # Charge the same complete rows and columns, even if a cheap veto
+        # saves work. This keeps the shortlist independent of early exits.
+        reserved, aligned = set(), {}
+
+        def reserve(pairs):
+            if len(reserved.union(pairs)) > _RECALL:
+                return False
+            reserved.update(pairs)
+            return True
+
+        def alignment(u, v):
+            if (u, v) not in aligned:
+                shift = new[v] - centers[u]
+                shift[2] = supports[v] - levels[u]
+                scale = max(spans[u].max(), sizes[v].max())
+                aligned[u, v] = _align_surface(
+                    self.base, u, current, v, shift, scale, fit=fits.get((u, v))
+                )
+            return aligned[u, v]
+
+        def retry_rival(i, j):
+            # A full surface fit can veto another nomination even when
+            # its own competition is incomplete or its target is occupied.
+            return retries and any(
+                (u == i or v == j) and (u, v) != (i, j) for u, v in retries
+            )
+
+        for i in map(int, refs):
+            row = [(i, int(v)) for v in np.flatnonzero(rivals[i])]
+            if not reserve(row):
+                continue
+            passing = [
+                v
+                for _, v in row
+                if eligible[i, v]
+                and max(spans[i].max(), sizes[v].max()) >= 0.018
+                and np.linalg.norm(new[v, :2] - centers[i, :2])
+                >= max(spans[i].max() * 0.5, sizes[v].max() * 0.5, 0.03)
+                and _surface_fit(alignment(i, v))
+            ]
+            if len(passing) != 1:
+                continue
+            j = passing[0]
+            column = [(int(u), j) for u in np.flatnonzero(rivals[:, j])]
+            if not reserve(column) or retry_rival(i, j):
+                continue
+            score = aligned[i, j][1]
+            if any(
+                _contested(score, alignment(*pair)[1], True)
+                for pair in {*row, *column} - {(i, j)}
+            ):
+                continue
+            if not unambiguous(vectors, profiles, np.array([j]))[0]:
+                continue
+            # A cropped detection can put a strong shape rival outside the
+            # size gate. Keep the nomination as a veto against other owners,
+            # but never let a frozen recheck resurrect this disputed match.
+            if any(
+                (u == i or v == j)
+                and (u, v) != (i, j)
+                and _contested(score, fit[1], True)
+                for (u, v), fit in fits.items()
+            ):
+                self._nominations.setdefault(j, set()).add(i)
+                self._discard(i)
+                continue
+            yield i, j, aligned[i, j]
+
+        # An upper-surface retry may fill a miss only after the normal
+        # nominations have competed. Include both geometric shortlists and
+        # any cached fit, even for unavailable or otherwise ineligible rivals.
+        if not retries:
+            return
+        if self._shape_rivals is not None:
+            rivals |= self._shape_rivals
+        for (i, j), fit in retries.items():
+            if (
+                i not in refs
+                or not eligible[i, j]
+                or i in self.pending
+                or i in self.confirming
+                or self._nominations.get(j, set()) - {i}
+                or retry_rival(i, j)
+                or not unambiguous(vectors, profiles, np.array([j]))[0]
+            ):
+                continue
+            others = {(i, int(v)) for v in np.flatnonzero(rivals[i])}
+            others.update((int(u), j) for u in np.flatnonzero(rivals[:, j]))
+            others.update((u, v) for u, v in fits if u == i or v == j)
+            others.discard((i, j))
+            # Only use unspent ray checks. A partial row or column is never
+            # enough to promote a candidate, even after two agreeing views.
+            if len(others | aligned.keys()) > _RECALL:
+                continue
+            if any(
+                (pair in fits and _contested(fit[1], fits[pair][1], True))
+                or _contested(fit[1], alignment(*pair)[1], True)
+                for pair in others
+            ):
+                continue
+            yield i, j, fit
+
+    def _additional(
+        self, current, profiles, stationary, result, vectors, fits, prior_shapes=None
+    ):
         previous, self.confirming = self.confirming, {}
         free = (
             self.cleared.intersection(self.allowed) - stationary.keys() - result.keys()
@@ -508,7 +714,7 @@ class TranslationSearch:
         pairs = distinctive_pairs(self.footprints, vectors, self.profiles, profiles)
         occupied = set(stationary.values()) | {v[0] for v in result.values()}
         options = [(i, j) for i, j in pairs if i in free and j not in occupied]
-        if not options:
+        if not options and not self.recall:
             return
         from .survey_overlap import _independent
 
@@ -517,6 +723,7 @@ class TranslationSearch:
         centers, spans, levels, _ = self.profiles
         new, sizes, supports, _ = profiles
         pose = np.r_[current.view.origin, current.view.rotation.ravel()]
+        retries = {}
         remaining = _REFINEMENTS
         for i, j in sorted(options, key=lambda pair: pair[0] not in previous)[:48]:
             if not isolated[i] or not separate[j]:
@@ -537,15 +744,64 @@ class TranslationSearch:
                 remaining -= 1
                 fit = _refine_motion(self.base, i, current, j, scale, fit)
                 if not _surface_fit(fit):
+                    prior = previous.get(i) or (prior_shapes or {}).get(i)
+                    if (
+                        self.recall
+                        and prior is not None
+                        and np.linalg.norm(prior[1] - pose) > 1e-5
+                    ):
+                        retry = _upper_fit(self.base, i, current, j, scale, fit, prior)
+                        if _surface_fit(retry):
+                            # A rival's pending shape must not carry a disputed
+                            # destination into the next view, even if neither wins.
+                            self._nominations.setdefault(j, set()).add(i)
+                            retries[i, j] = retry
                     continue
-            shift, score, _, _ = fit
-            self.confirming[i] = (shift, pose)
-            if (
-                i in previous
-                and np.linalg.norm(previous[i][0] - shift) < 0.008
-                and np.linalg.norm(previous[i][1] - pose) > 1e-5
-            ):
-                result[i] = (j, shift, score)
+            if self.recall:
+                # A refined footprint competes even before it can publish.
+                # Reserve its destination and preserve its strongest evidence
+                # for every recall row and column in this exposure.
+                occupied.add(j)
+                fits[i, j] = fit
+            self._propose(i, j, fit, pose, previous, result, prior_shapes)
+        if not self.recall:
+            return
+        # Second exposures go first so a new candidate cannot starve them.
+        missed = sorted(
+            free - self.confirming.keys() - result.keys(),
+            key=lambda i: (i not in previous, i),
+        )
+        used = occupied | {v[0] for v in result.values()}
+        for i, j, fit in self._recall(
+            current, profiles, missed, used, vectors, fits, retries=retries
+        ):
+            self._propose(i, j, fit, pose, previous, result, prior_shapes)
+
+    def _propose(self, i, j, fit, pose, previous, result, prior_shapes):
+        """Publish a surface fit only when a second pose repeats its displacement."""
+        shift, score, _, _ = fit
+        self.confirming[i] = (shift, pose)
+        if self.recall:
+            self._nominations.setdefault(j, set()).add(i)
+        # A strict shape match can also come first. Keep mixed evidence
+        # out of the frozen recheck path and never replace a footprint.
+        if i in previous:
+            evidence, target = previous[i], result
+        elif (
+            prior_shapes
+            and i in prior_shapes
+            and i not in self.pending
+            and np.linalg.norm(shift[:2]) >= 0.03
+        ):
+            evidence, target = prior_shapes[i], self.corroborated
+        else:
+            return
+        last_shift, last_pose = evidence
+        if (
+            np.linalg.norm(last_shift - shift) < 0.008
+            and np.linalg.norm(last_pose - pose) > 1e-5
+        ):
+            target[i] = (j, shift, score)
 
     def contested_returns(self, prior, keys, rows):
         """A cleared slot does not identify which visual twin returned.
@@ -579,6 +835,12 @@ class TranslationSearch:
         self.stationary_conflicts.clear()
         self.corroborated.clear()
         prior, self.pending = self.pending, {}
+        # Intersect with surviving proposals. Later vetoes can revoke a
+        # pending move after recover() has returned.
+        prior_shapes = {i: prior[i] for i in self._strong_pending if i in prior}
+        self._strong_pending.clear()
+        self._nominations.clear()
+        self._shape_rivals = None
         self.cleared.update(cleared)
         self.cleared.difference_update(stationary)
         if not self.allowed or not current.rows:
@@ -592,7 +854,7 @@ class TranslationSearch:
         fits = {}
         result = self._search(current, stationary, prior, profiles, fits)
         if self.use_footprints and min(len(self.base.rows), len(current.rows)) >= 96:
-            self._dense(current, profiles, stationary, result, fits)
+            self._dense(current, profiles, stationary, result, fits, prior_shapes)
             self.stationary_conflicts = _inconsistent_stationary(
                 self.profiles, profiles, stationary, self.footprints
             )
@@ -627,6 +889,8 @@ class TranslationSearch:
             )
         # Compare all plausible competitors, including a copy still at home.
         # Ambiguous dense sets must abstain instead of truncating their rivals.
+        if self.recall:
+            self._shape_rivals = plausible
         choices = plausible.copy()
         choices[list(stationary), :] = False
         choices[:, list(stationary.values())] = False
@@ -706,6 +970,20 @@ class TranslationSearch:
             if not close[i, j]:
                 pose = np.r_[current.view.origin, current.view.rotation.ravel()]
                 self.pending[i] = (shift, pose)
+                if self.recall:
+                    self._nominations.setdefault(j, set()).add(i)
+                if (
+                    self.recall
+                    and dense
+                    and self.use_footprints
+                    and i in self.cleared
+                    and np.linalg.norm(shift[:2]) >= 0.03
+                    and _surface_fit(scores[i, j])
+                ):
+                    from .survey_overlap import _independent
+
+                    if _independent(self.base)[i] and _independent(current)[j]:
+                        self._strong_pending[i] = j
                 if i in prior:
                     if (
                         np.linalg.norm(prior[i][0] - shift) > 0.025

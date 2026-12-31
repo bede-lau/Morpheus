@@ -18,7 +18,10 @@ _MIN_SUPPORTED_HEIGHT = 0.010
 
 
 class _Capture:
-    def __init__(self, frame, *, patches=None, geometry_only=False):
+    def __init__(
+        self, frame, *, patches=None, geometry_only=False, check_contrast=False
+    ):
+        self.check_contrast = check_contrast
         self.geometry_only = geometry_only and patches is None
         self.view = view = _View(
             frame["depth"].copy(),
@@ -364,7 +367,29 @@ def _depth_bridge(view, row):
     return False
 
 
-def _competing_lobe(view, row, axis, cut, pitch):
+def _contrasting_seam(z, rgb, left, right):
+    """Require two substantial foregrounds separated at every contact."""
+    smaller = min(np.count_nonzero(left), np.count_nonzero(right))
+    if 3 * smaller < np.count_nonzero(left | right):
+        return False
+    # A sloping seam can have overlapping depth ranges across the whole
+    # contour. Compare each pixel only to its actual eight-neighbours.
+    for near, far in ((left, right), (right, left)):
+        deepest = cv2.dilate(np.where(near, z, 0), None)
+        contact = far & (deepest > 0)
+        if not contact.any() or not np.all(z[contact] - deepest[contact] >= 0.012):
+            continue
+        # Even a continuous stepped object can have a depth jump. Require
+        # disjoint colour ranges across BOTH full lobes, with room for the
+        # 25-level RGB vote tolerance on either side.
+        a, b = rgb[left].astype(np.int16), rgb[right].astype(np.int16)
+        return bool(
+            np.any(a.min(0) - b.max(0) >= 50) or np.any(b.min(0) - a.max(0) >= 50)
+        )
+    return False
+
+
+def _competing_lobe(view, row, axis, cut, pitch, rgb=None):
     """Veto an anchor opposed by a full-sized, disconnected box candidate."""
     mask = row.get("mask")
     if mask is None or row.get("position") is None or mask.size < 2 * _POINTS:
@@ -386,20 +411,24 @@ def _competing_lobe(view, row, axis, cut, pitch):
         return False
     rival = right if row["position"][axis] < cut else left
     _, _, width, height = cv2.boundingRect(rival.view(np.uint8))
-    if 2 * width * height < mask.size:
+    full_box = 2 * width * height >= mask.size
+    if not full_box and rgb is None:
         return False
     # Compare both sides of the entire eight-connected seam. A continuous
     # path, even at a corner, could instead be part of one stepped object.
-    one = z[left & (cv2.dilate(right.view(np.uint8), None) != 0)]
-    two = z[right & (cv2.dilate(left.view(np.uint8), None) != 0)]
-    return bool(
-        len(one)
-        and len(two)
-        and (one.min() - two.max() >= 0.012 or two.min() - one.max() >= 0.012)
-    )
+    if full_box:
+        one = z[left & (cv2.dilate(right.view(np.uint8), None) != 0)]
+        two = z[right & (cv2.dilate(left.view(np.uint8), None) != 0)]
+        if (
+            len(one)
+            and len(two)
+            and (one.min() - two.max() >= 0.012 or two.min() - one.max() >= 0.012)
+        ):
+            return True
+    return rgb is not None and _contrasting_seam(z, rgb[y:v, x:u], left, right)
 
 
-def _separated(view, cloud, *, min_side=1, reference=None):
+def _separated(view, cloud, *, min_side=1, reference=None, rgb=None):
     # A single stray foreground ray can dominate a span. Apply the same
     # physical and image-scale gap as room_relocation.separate, without
     # requiring enough points on both sides to split a track.
@@ -422,7 +451,7 @@ def _separated(view, cloud, *, min_side=1, reference=None):
             return False
         axis, offset = np.unravel_index(gaps.argmax(), gaps.shape)
         cut = (xy[axis, offset] + xy[axis, offset + 1]) / 2
-        return _competing_lobe(view, reference, axis, cut, pitch)
+        return _competing_lobe(view, reference, axis, cut, pitch, rgb)
     return gap >= 2 * pitch
 
 
@@ -434,6 +463,7 @@ def _reference_gap(capture, index):
         cloud,
         min_side=max(32, len(cloud) // 5),
         reference=capture.rows[index],
+        rgb=capture.rgb if capture.check_contrast else None,
     )
 
 
@@ -707,6 +737,7 @@ class AngleSurvey:
         *,
         follow_moves=False,
         use_footprints=True,
+        recall=False,
         _patches=None,
         _capture=None,
         _guard_spans=False,
@@ -716,7 +747,9 @@ class AngleSurvey:
         if not np.isfinite(self.stamp) or self.stamp != report["stamp"]:
             raise ValueError("Expected a matching reference stamp")
         self.base = (
-            _capture if _capture is not None else _Capture(frame, patches=_patches)
+            _capture
+            if _capture is not None
+            else _Capture(frame, patches=_patches, check_contrast=recall)
         )
         self.known = {
             r["id"]: r["name"] for r in report.get("objects", ()) if r["name"]
@@ -771,6 +804,7 @@ class AngleSurvey:
                 self.base,
                 {i for i, k in self.keys.items() if k not in trusted},
                 use_footprints=use_footprints,
+                recall=recall,
             )
 
     def poses(self, *, azimuth=0, tilt=40):
@@ -1022,8 +1056,12 @@ def _fragmented_sizes(rows):
 class GeometryPreview:
     """Provisional surface tracks for a registered stream, independent of SQLite."""
 
-    def __init__(self, *, geometry_only=False):
+    def __init__(self, *, geometry_only=False, recall=False, check_contrast=False):
         self._geometry_only = geometry_only
+        self._recall = recall
+        # A stored reference can require the stricter enrollment veto even
+        # when the caller has disabled moved-object recovery for this run.
+        self._check_contrast = recall or check_contrast
         self._survey = None
         self._reference = None
         self._last = None
@@ -1074,10 +1112,10 @@ class GeometryPreview:
 
         stamp = frame["stamp"]
         if self._survey is None:
-            capture = (
-                _Capture(frame, geometry_only=True)
-                if self._geometry_only
-                else _Capture(frame)
+            capture = _Capture(
+                frame,
+                geometry_only=self._geometry_only,
+                check_contrast=self._check_contrast,
             )
             rows = [
                 dict(
@@ -1097,6 +1135,7 @@ class GeometryPreview:
                 {"stamp": stamp, "detections": rows},
                 frame,
                 follow_moves=True,
+                recall=self._recall,
                 _capture=capture,
                 _guard_spans=True,
             )
