@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PIL import Image
 
 api = runpy.run_path(str(Path(__file__).parents[1] / "scripts/render-two-gaps.py"))
 
@@ -166,4 +167,130 @@ def test_invalid_route_cannot_silently_use_default(tmp_path):
         api["main"](["--root", str(tmp_path), "--views", "go2", "--route", "missing"])
     with pytest.raises(ValueError, match="Unknown camera route"):
         api["render"](tmp_path, None, "go2", 1, route="missing")
+    assert not list(tmp_path.iterdir())
+
+
+def _request(frame, ident=1):
+    return {"id": ident, "start": 0, "frame": frame, "box": [1, 2, 3, 4]}
+
+
+def test_detail_plan_routes_all_profiles_without_changing_native(tmp_path, monkeypatch):
+    root, archive = tmp_path / "regenerated", tmp_path / "archive"
+    routed = []
+
+    def sensor(args):
+        frames = getattr(args, "detail_frames", ())
+        routed.append((args.scene, frames))
+        assert args.textures and args.arrange.keywords["route"] == "oblique"
+        if frames:
+            assert args.rgbd_folder != root / f"{args.scene}-0"
+            assert not (root / f"{args.scene}-0").exists()
+        for t in range(65):
+            rgb = np.full((8, 31, 3), t, dtype=np.uint8)
+            masks = np.zeros((3, 8, 31), bool)
+            for i in range(3):
+                if api["visible"](t, i):
+                    masks[i, 2:5, 3 * i : 3 * i + 3] = True
+            if t in frames:
+                high = np.full((24, 93, 3), t + 1, np.uint8)
+                Image.fromarray(high).save(args.rgbd_folder / f"detail-{t}.png")
+            yield rgb, masks
+
+    monkeypatch.setattr(
+        runpy, "run_path", lambda _: {"robot": sensor, "kitchen": sensor}
+    )
+    args = [
+        "--views",
+        *api["VIEWS"],
+        "--sets",
+        "0",
+        "--so101",
+        "arm",
+        "--panda",
+        "panda",
+        "--robosuite",
+        "robots",
+        "--textures",
+        "--route",
+        "oblique",
+    ]
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        json.dumps(
+            {
+                f"{camera}-0": []
+                if camera == "go2"
+                else [_request(8), _request(8, 2), _request(12)]
+                for camera in api["VIEWS"]
+            }
+        )
+    )
+    api["main"](["--root", str(archive), *args])
+    api["main"](["--root", str(root), *args, "--detail-plan", str(plan)])
+    assert len(api["VIEWS"]) == 10
+    assert routed == [(camera, ()) for camera in api["VIEWS"]] + [
+        (camera, () if camera == "go2" else (8, 12)) for camera in api["VIEWS"]
+    ]
+    for camera in api["VIEWS"]:
+        folder = root / f"{camera}-0"
+        native = archive / folder.name
+        assert all(
+            (folder / p.name).read_bytes() == p.read_bytes() for p in native.iterdir()
+        )
+        assert sorted(p.name for p in folder.glob("detail-*.png")) == (
+            [] if camera == "go2" else ["detail-12.png", "detail-8.png"]
+        )
+    with pytest.raises(FileExistsError):
+        api["main"](["--root", str(root), *args, "--detail-plan", str(plan)])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "{",
+        "null",
+        '{"go2-0":[],"go2-0":[]}',
+        "{}",
+        '{"go2-1":[]}',
+        *[
+            json.dumps({"go2-0": items})
+            for items in (
+                0,
+                [_request(65)],
+                [_request(-1)],
+                [_request(True)],
+                [_request(1.0)],
+                [_request(1), _request(1)],
+                [_request(t) for t in range(1, 26)],
+                [{"frame": 3}],
+                [{**_request(3), "box": [0, 0, float("nan"), 4]}],
+            )
+        ],
+    ],
+)
+def test_invalid_detail_plans_publish_nothing(tmp_path, monkeypatch, data):
+    plan, root = tmp_path / "plan.json", tmp_path / "capture"
+    plan.write_text(data)
+    monkeypatch.setattr(
+        runpy, "run_path", lambda _: pytest.fail("invalid plan loaded renderer")
+    )
+    with pytest.raises(SystemExit):
+        api["main"](
+            [
+                "--root",
+                str(root),
+                "--views",
+                "go2",
+                "--sets",
+                "0",
+                "--detail-plan",
+                str(plan),
+            ]
+        )
+    assert not root.exists()
+
+
+def test_missing_requested_detail_never_publishes(tmp_path, fake_camera):
+    with pytest.raises(FileNotFoundError, match="detail-8.png"):
+        api["render"](tmp_path, None, "go2", 0, detail_frames=(8,))
     assert not list(tmp_path.iterdir())

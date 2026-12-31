@@ -579,9 +579,9 @@ class PersistentPerception:
             self.background = BackgroundFilter()
             self.reservations = None
             if self.temporal_pairs:
-                from .temporal_pairs import TemporalPairs
                 from .earlier_views import EarlierViews
                 from .return_reservations import ReturnReservations
+                from .temporal_pairs import TemporalPairs
 
                 self.reservations = ReturnReservations(earlier=EarlierViews())
                 self.swaps = TemporalPairs(self.swap_encoder)
@@ -792,6 +792,10 @@ class PersistentPerception:
                         if x.seen == timestamp
                         and x.observations == 1
                         and self.swaps.since != timestamp
+                        and not (
+                            x.identity in self.views.views
+                            and self.views.views[x.identity].partial
+                        )
                     )
                     # Don't queue another GPU pass on the same frame as
                     # encoding the lost group. Pending IDs remain visible.
@@ -802,6 +806,11 @@ class PersistentPerception:
                         defer=self._pending_group is not None and not self.arrived,
                         group=had_group and len(self.arrived) >= 2,
                         pool=self._pool,
+                        observations={
+                            item.identity: item
+                            for item in self.memory.instances
+                            if item.seen == timestamp and item.views
+                        },
                     )
                     if self.temporal_names is not None:
                         self.temporal_names.update(

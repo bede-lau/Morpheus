@@ -9,6 +9,8 @@ import cv2
 import numpy as np
 
 from . import semantic_model
+from .instance_memory import appearance, distance
+from .track_views import unique_tracks, weak_evidence
 
 WARMUP_BATCH = 3
 SURVEY_BATCH = 24
@@ -81,15 +83,16 @@ def _prepare_names(encoder, crops, owners, memory, scorer):
 
 
 class CropRanking:
-    """Rank a supplied vocabulary once per uninterrupted track. No identity votes."""
+    """Rank a vocabulary once per stable appearance. No identity votes."""
 
     def __init__(self, encoder, labels, *, visual_memory=None, discovery=None):
         from .open_vocabulary import OpenVocabulary
 
         self.encoder = encoder
         self.visible = {}
+        self.anchors = {}
         self.prefetched = set()
-        self._tentative = None  # (future, identities) of one naming batch in the pool
+        self._tentative = None  # one future and its ordered identity-to-appearance map
         self.vocabulary = labels if isinstance(labels, OpenVocabulary) else None
         self.decisions = {}
         self.visual_memory = visual_memory
@@ -129,6 +132,7 @@ class CropRanking:
         """Forget every name. A naming batch still in the pool is waited for and dropped."""
         pending, self._tentative = self._tentative, None
         self.visible.clear()
+        self.anchors.clear()
         self.prefetched.clear()
         self.decisions.clear()
         self.memory_matches.clear()
@@ -138,18 +142,18 @@ class CropRanking:
     def _collect(self):
         """Take the previous naming batch out of the pool, before anything is published.
 
-        Always on the very next call, so no name outlives the track it was
-        computed for, and a track is never named twice.
+        Keep the appearance from submission, even before the track was displayed.
         """
         pending, self._tentative = self._tentative, None
         if pending is not None:
-            future, identities = pending
+            future, anchors = pending
             features, matches, scorer, votes = self._take(future, discard=False)
+            self.anchors.update(anchors)
             if scorer is not None and scorer.labels is self.vocabulary.labels:
-                self.decisions.update(zip(identities, votes, strict=True))
-            self.visible.update(zip(identities, features, strict=True))
+                self.decisions.update(zip(anchors, votes, strict=True))
+            self.visible.update(zip(anchors, features, strict=True))
             if matches is not None:
-                self.memory_matches.update(zip(identities, matches, strict=True))
+                self.memory_matches.update(zip(anchors, matches, strict=True))
 
     def _names(self, row):
         if self.vocabulary is not None:
@@ -157,7 +161,15 @@ class CropRanking:
         return tuple(self.labels[i] for i in np.argsort(-row)[:3])
 
     def annotate(
-        self, rgb, tracks, tentative=(), *, defer=False, group=False, pool=None
+        self,
+        rgb,
+        tracks,
+        tentative=(),
+        *,
+        defer=False,
+        group=False,
+        pool=None,
+        observations=None,
     ):
         """Spend at most one batch per frame. Publish only confirmed observations.
 
@@ -166,10 +178,23 @@ class CropRanking:
         pass overlaps the tracking of the next frame. Confirmed tracks, legacy
         labels and encoders without an internal lock are named on the spot.
         """
-        instances = {t["id"]: t["box"] for t in tracks}
+        unique = unique_tracks(tracks)
+        blocked = {t["id"] for t in tracks if t["id"] not in unique or weak_evidence(t)}
+        instances = {i: t["box"] for i, t in unique.items() if i not in blocked}
         confirmed = set(instances)
         for item in tentative:
-            instances.setdefault(item.identity, item.box)
+            if item.identity not in blocked:
+                instances.setdefault(item.identity, item.box)
+        # Compare the target region inside the exposure actually encoded, not
+        # its padded context (which can be dominated by the static background).
+        current = {}
+        for i, box in instances.items():
+            observed = observations.get(i) if observations is not None else None
+            if observed is not None and tuple(observed.box) == tuple(box):
+                current[i] = observed.views[-1]
+            else:
+                current[i] = appearance(rgb, box)
+        instances = {i: box for i, box in instances.items() if current[i] is not None}
         scorer = None
         if self.vocabulary is not None:
             revision = self.vocabulary.labels
@@ -179,11 +204,14 @@ class CropRanking:
             if self.discovery is not None:
                 scorer = self.discovery.scorer(self.vocabulary)
         self._collect()
-        self.visible = {i: self.visible[i] for i in instances if i in self.visible}
-        if self.memory_matches:
-            self.memory_matches = {
-                i: m for i, m in self.memory_matches.items() if i in self.visible
-            }
+        # Invalidate all votes before any same-frame re-encoding. Adjacent
+        # views may look similar even after drifting far from the source.
+        for i, anchor in list(self.anchors.items()):
+            if i not in instances or not distance(anchor, current[i]) <= 0.12:
+                del self.anchors[i]
+                self.visible.pop(i, None)
+                self.decisions.pop(i, None)
+                self.memory_matches.pop(i, None)
         # The identity pass just encoded these exact RGB regions. Reuse
         # only their image features. The old ID and name carry no votes.
         reused = set()
@@ -194,6 +222,7 @@ class CropRanking:
                 x, y, u, v = map(int, box)
                 embedding = self.encoder.cached(rgb[y:v, x:u])
                 if embedding is not None:
+                    self.anchors[i] = current[i]
                     self.visible[i] = (
                         embedding
                         if self.text is None
@@ -241,13 +270,14 @@ class CropRanking:
                 self.visual_memory,
                 scorer,
             )
-            self._tentative = (future, list(pending))
+            self._tentative = (future, {i: current[i] for i in pending})
             pending = []
         if pending:
             scores = _naming_scores(
                 self.encoder, self.text, rgb, [instances[i] for i in pending]
             )
             for identity, row in zip(pending, scores, strict=True):
+                self.anchors[identity] = current[identity]
                 self.visible[identity] = self._names(row)
         if self.vocabulary is not None:
             # Forget abstentions as well as names on exit or vocabulary change.
@@ -261,6 +291,17 @@ class CropRanking:
                     self.decisions[i] = (scorer or self.vocabulary).assess(feature)
             for track in tracks:
                 i = track["id"]
+                # A caller may recycle display rows. Only this exposure's
+                # temporal and async passes may add validation or suggestions.
+                for field in (
+                    "memory_evidence",
+                    "suggested_name",
+                    "async_evidence",
+                    "label_status",
+                    "validated",
+                    "provisional",
+                ):
+                    track.pop(field, None)
                 if i not in self.visible:
                     track.update(candidates=[], name=None, recognition="pending")
                     continue

@@ -2,13 +2,63 @@
 
 import math
 from collections import Counter
+from hashlib import sha256
 from numbers import Real
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
 
 from .active_view import ActiveView, _consistent, reconstruct
+
+
+def read_registered_detail(folder, frame, rgb, box, object_box):
+    """Read a single exact exposure for offline comparison; never fall back."""
+    x, y, u, v = box
+    a, b, c, d = object_box
+    if not (type(frame) is int and 0 <= frame and x <= a < c <= u and y <= b < d <= v):
+        raise ValueError("Expected an object box within the requested exposure")
+    reader = _DetailReader(folder, 0, 1, rgb.shape[:2])
+    evidence = reader._read(frame, box, full_digest=True)
+    if evidence is None:
+        reason = "absent" if reader.stats["missing"] else "invalid_resolution_or_file"
+        return None, reason, None
+    detail, digest = evidence
+    native = rgb[y:v, x:u]
+    reduced = cv2.resize(detail, (u - x, v - y), interpolation=cv2.INTER_AREA)
+    residual = np.abs(reduced.astype(np.int16) - native)
+    core = residual[b - y : d - y, a - x : c - x]
+    if (
+        not _consistent(detail, native)
+        or (residual.max(axis=2) > 27).mean() > 0.10
+        or core.mean() > 12
+        or (core.max(axis=2) > 27).mean() > 0.10
+    ):
+        return None, "misregistered", None
+    scale = detail.shape[1] // (u - x)
+    ys, xs = (
+        slice((b - y) * scale, (d - y) * scale),
+        slice((a - x) * scale, (c - x) * scale),
+    )
+    candidates = [
+        cv2.resize(native, detail.shape[1::-1], interpolation=kernel)
+        for kernel in (
+            cv2.INTER_NEAREST,
+            cv2.INTER_LINEAR,
+            cv2.INTER_CUBIC,
+            cv2.INTER_LANCZOS4,
+        )
+    ]
+    candidates.extend(
+        np.asarray(Image.fromarray(native).resize(detail.shape[1::-1], kernel))
+        for kernel in (Image.Resampling.BICUBIC, Image.Resampling.LANCZOS)
+    )
+    for scaled in candidates:
+        delta = np.abs(scaled[ys, xs].astype(np.int16) - detail[ys, xs])
+        if not delta.size or delta.mean() <= 1:
+            return None, "no_independent_detail", None
+    return detail, "fulfilled", digest
 
 
 class _DetailReader:
@@ -19,7 +69,7 @@ class _DetailReader:
         self.shape = shape
         self.stats = Counter()
 
-    def _read(self, stamp, box):
+    def _read(self, stamp, box, *, full_digest=False):
         # Timestamps are clip-relative seconds, even when replay starts halfway.
         # Do not substitute a nearby capture: it can belong to a replacement.
         index = round(stamp * self.fps)
@@ -41,7 +91,12 @@ class _DetailReader:
                     or max(u - x, v - y) * scale > 1024
                 ):
                     return None
-                return np.asarray(image.crop(tuple(n * scale for n in box)))
+                cropped = np.asarray(image.crop(tuple(n * scale for n in box)))
+                return (
+                    (cropped, sha256(image.tobytes()).hexdigest())
+                    if full_digest
+                    else cropped
+                )
         except FileNotFoundError:
             self.stats["missing"] += 1
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):

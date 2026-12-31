@@ -8,11 +8,18 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from math import isfinite
 from time import monotonic
 
 import cv2
 import numpy as np
 
+from .track_views import (
+    provisional_category,
+    score_crop_quality,
+    unique_tracks,
+    weak_evidence,
+)
 from .vocabulary_learning import VocabularyDiscovery, _noun
 
 
@@ -132,13 +139,45 @@ class CaptionPreflight:
 class AsyncNamer:
     """Share across successive cameras inside a with block. Never queue images."""
 
-    def __init__(self, captioner, *, max_age=2.0, early_stable=False, preflight=False):
+    admission_attempts = 1
+
+    def __init__(
+        self,
+        captioner,
+        *,
+        max_age=2.0,
+        early_stable=False,
+        preflight=False,
+        context_pad=0.08,
+        min_sharpness=None,
+        min_contrast=None,
+        max_submissions=None,
+        max_crop_pixels=2048 * 2048,
+    ):
         if not callable(captioner) or not 0 < max_age <= 10:
             raise ValueError("Expected a captioner and a positive bounded lifetime")
+        if not isfinite(context_pad) or not 0 <= context_pad <= 1:
+            raise ValueError("Expected context_pad in [0, 1]")
+        if any(
+            value is not None and (not isfinite(value) or value < 0)
+            for value in (min_sharpness, min_contrast)
+        ):
+            raise ValueError("Expected nonnegative quality thresholds")
+        if max_submissions is not None and (
+            type(max_submissions) is not int or max_submissions < 1
+        ):
+            raise ValueError("Expected a positive max_submissions")
+        if type(max_crop_pixels) is not int or max_crop_pixels < 1:
+            raise ValueError("Expected a positive max_crop_pixels")
         self.early_stable = early_stable
         self.preflight = preflight
         self.captioner = captioner
         self.max_age = max_age
+        self.context_pad = context_pad
+        self.min_sharpness = min_sharpness
+        self.min_contrast = min_contrast
+        self.max_submissions = max_submissions
+        self.max_crop_pixels = max_crop_pixels
         self.stats = Counter()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="camera-name")
         self._pool.submit(lambda: None).result()
@@ -167,6 +206,12 @@ class AsyncNamer:
             if close:
                 close()
 
+    def can_admit(self):
+        if self.closed or not self._available.acquire(blocking=False):
+            return False
+        self._available.release()
+        return True
+
     def _score(self, crop, feature, bank, snapshot, nominations, inspection=None):
         started = monotonic()
         try:
@@ -174,6 +219,9 @@ class AsyncNamer:
                 crop = inspection.image()
                 self.stats["inspections"] += 1
                 self.stats["multiframe"] += int(len(inspection.views) > 1)
+                if crop.shape[0] * crop.shape[1] > self.max_crop_pixels:
+                    self.stats["budget_exhausted"] += 1
+                    return None
             png = thumbnail(crop)
             prepared = monotonic()
             word = _noun(self.captioner(png))
@@ -207,26 +255,72 @@ class AsyncNamer:
             or not nominations.eligible(feature, bank)
         ):
             return None
-        if self.closed or not self._available.acquire(blocking=False):
+        if self.closed:
             return None
+        if (
+            self.max_submissions is not None
+            and self.stats["submitted"] >= self.max_submissions
+        ):
+            self.stats["budget_exhausted"] += 1
+            return None
+        if not self._available.acquire(blocking=False):
+            return None
+        queued = False
         try:
+            if (
+                self.max_submissions is not None
+                and self.stats["submitted"] >= self.max_submissions
+            ):
+                self.stats["budget_exhausted"] += 1
+                return None
             x, y, u, v = map(int, box)
-            pad = max(2, int(0.08 * max(u - x, v - y)))
-            crop = rgb[max(0, y - pad) : v + pad, max(0, x - pad) : u + pad].copy()
-            future = self._pool.submit(
-                self._score,
-                crop,
-                feature.copy(),
-                bank,
-                bank._state,
-                nominations,
-                inspection,
+            h, w = rgb.shape[:2]
+            if min(w, u) <= max(0, x) or min(h, v) <= max(0, y):
+                self.stats["quality_rejected"] += 1
+                return None
+            # A wider native crop preserves context that an inspection may omit.
+            if self.context_pad != 0.08:
+                inspection = None
+            pad = max(2, int(self.context_pad * max(u - x, v - y)))
+            crop = rgb[max(0, y - pad) : v + pad, max(0, x - pad) : u + pad]
+            pixels = (
+                crop.shape[0] * crop.shape[1]
+                if inspection is None
+                else sum(view.shape[0] * view.shape[1] for view in inspection.views)
             )
-        except Exception:
-            self._available.release()
-            raise
-        self.stats["submitted"] += 1
-        return future
+            if (
+                pixels > self.max_crop_pixels
+                or (min(w, u) - max(0, x)) * (min(h, v) - max(0, y))
+                > self.max_crop_pixels
+            ):
+                self.stats["budget_exhausted"] += 1
+                return None
+            if self.min_sharpness is not None or self.min_contrast is not None:
+                quality = score_crop_quality(rgb, (x, y, u, v))
+                if quality["sharpness"] < (self.min_sharpness or 0) or quality[
+                    "contrast"
+                ] < (self.min_contrast or 0):
+                    self.stats["quality_rejected"] += 1
+                    return None
+            self.stats["submitted"] += 1
+            try:
+                future = self._pool.submit(
+                    self._score,
+                    crop.copy() if inspection is None else None,
+                    feature.copy(),
+                    bank,
+                    bank._state,
+                    nominations,
+                    inspection,
+                )
+            except Exception:
+                self.stats["submitted"] -= 1
+                raise
+            queued = True
+            return future
+        finally:
+            if not queued:
+                self._available.release()
 
 
 @dataclass
@@ -240,7 +334,7 @@ class _Request:
 
 
 class LiveNames:
-    def __init__(self, worker, discovery, bank):
+    def __init__(self, worker, discovery, bank, *, max_requests=64):
         if (
             not isinstance(discovery, VocabularyDiscovery)
             or not bank.labels
@@ -259,6 +353,8 @@ class LiveNames:
             )
         if discovery.batch is not None:
             raise ValueError("Choose live naming or batch captioning")
+        if type(max_requests) is not int or max_requests < 1:
+            raise ValueError("Expected a positive max_requests")
         self.worker = worker
         self.discovery = discovery
         self.preflight = (
@@ -267,8 +363,10 @@ class LiveNames:
             else None
         )
         self.requests = {}
-        self.visible = set()
-        self.ready_at = 0.0
+        self.max_requests = max_requests
+        self.ready_at = {}
+        self.handled = {}
+        self.cursor = None
 
     def _discard(self, request, reason):
         if request.future is None:
@@ -283,70 +381,151 @@ class LiveNames:
         for request in self.requests.values():
             self._discard(request, "reset")
         self.requests.clear()
-        self.visible.clear()
+        self.ready_at.clear()
+        self.handled.clear()
+        self.cursor = None
 
     def update(self, rgb, stamp, tracks, temporal, bank, active_view=None):
-        active = {}
-        # Default to leaving the GPU to the camera during arrival bursts.
-        # A local worker may instead use consecutive evidence on its own track.
+        visible = unique_tracks(tracks)
+        self.ready_at = {key: self.ready_at.get(key, stamp + 0.20) for key in visible}
         early = active_view is not None and getattr(self.worker, "early_stable", False)
-        rejected = {}
-        visible = {t["id"] for t in tracks}
-        if visible != self.visible:
-            self.ready_at = stamp + 0.20
-            self.visible = visible
-        for track in tracks:
-            key = track["id"]
+        eligible = {}
+        interrupted = set()
+        for key, track in visible.items():
             looks = temporal.confirmable.get(key)
+            if (
+                not looks
+                or track.get("recognition") != "unknown"
+                or weak_evidence(track)
+                or not looks[0].recorded
+            ):
+                continue
             inspection = active_view.request(key) if early else None
             if early and (
                 inspection is None
                 or inspection.stamp != stamp
                 or len(inspection.views) < 2
             ):
-                rejected[key] = "interrupted"
+                interrupted.add(key)
                 continue
-            if (
-                not looks
-                or track.get("recognition") != "unknown"
-                or track.get("vocabulary_conflict")
-                or track.get("partial")
-                or track.get("identity_disputed")
-            ):
+            eligible[key] = looks, inspection
+
+        # Remember terminal outcomes for this evidence without holding a job slot.
+        # Keep no such record once the track, state or vocabulary changes.
+        self.handled = {
+            key: (state, labels, requested_at)
+            for key, (state, labels, requested_at) in self.handled.items()
+            if key in eligible
+            and state is eligible[key][0][0]
+            and labels is bank.labels
+            and stamp >= requested_at
+        }
+        active = {}
+        rewound = set()
+        stats = self.worker.stats
+        for key, req in self.requests.items():
+            if key not in eligible:
+                if key in interrupted:
+                    reason = "interrupted"
+                else:
+                    reason = "ineligible" if key in visible else "left"
+                self._discard(req, reason)
                 continue
-            state, previous, current = looks
-            if not state.recorded:
+            looks, _ = eligible[key]
+            state = looks[0]
+            if req.state is not state or req.labels is not bank.labels:
+                self._discard(req, "state" if req.state is not state else "vocabulary")
                 continue
-            req = self.requests.get(key)
-            if req is not None and (
-                req.state is not state or req.labels is not bank.labels
-            ):
-                rejected[key] = "state" if req.state is not state else "vocabulary"
-                req = None
-            if req is None:
-                if not early and stamp < self.ready_at:
+            if stamp < req.stamp:
+                rewound.add(key)
+                if req.future is not None:
+                    stats["expired"] += 1
+                if req.reply is not None:
+                    stats["retired"] += 1
+                continue
+            elapsed = monotonic() - req.started
+            stale = max(elapsed, stamp - req.stamp) > self.worker.max_age
+            stable = None
+            if req.future is not None:
+                if stale:
+                    req.future = None
+                    stats["expired"] += 1
+                elif req.future.done():
+                    stats["collected"] += 1
+                    stats["collected_age_us"] += round(elapsed * 1e6)
+                    reply = req.future.result()
+                    req.future = None
+                    stable = bool(reply) and temporal._stable(*looks)
+                    if stable:
+                        if reply["other_source"]:
+                            req.reply = dict(reply, delay_ms=elapsed * 1000)
+                            stats["suggested"] += 1
+                        else:
+                            stats["unconfirmed"] += 1
+                    else:
+                        stats["abstained"] += 1
+                elif not temporal._stable(*looks):
+                    # A cached feature can survive a brief appearance change.
+                    # Never let a pending caption bridge that interruption.
+                    self._discard(req, "unstable")
                     continue
-                x, y, u, v = track["box"]
-                if min(u - x, v - y) < 8 or not temporal._stable(
-                    state, previous, current
-                ):
+            if req.reply:
+                if stale:
+                    req.reply = None
+                    stats["retired"] += 1
+                elif stable or temporal._stable(*looks):
+                    track = visible[key]
+                    track["suggested_name"] = req.reply["word"]
+                    track["async_evidence"] = req.reply.copy()
+                    track.update(provisional_category())
+                else:
+                    req.reply = None
+            if req.future is not None or req.reply is not None:
+                active[key] = req
+            else:
+                self.handled[key] = state, req.labels, req.stamp
+
+        self.requests = active
+        if len(active) >= self.max_requests:
+            return
+        can_admit = getattr(self.worker, "can_admit", None)
+        if can_admit is not None and not can_admit():
+            return
+        candidates = sorted(
+            eligible.keys() - active.keys() - self.handled.keys() - rewound,
+            key=lambda key: (self.cursor is not None and key <= self.cursor, key),
+        )
+        attempt_limit = min(
+            self.max_requests,
+            getattr(self.worker, "admission_attempts", self.max_requests),
+        )
+        attempts = 0
+        for key in candidates:
+            waiting = stamp < self.ready_at[key]
+            if waiting and not early:
+                continue
+            looks, inspection = eligible[key]
+            track = visible[key]
+            x, y, u, v = track["box"]
+            if min(u - x, v - y) < 8 or not temporal._stable(*looks):
+                continue
+            options = {}
+            if active_view is not None:
+                if not early:
+                    inspection = active_view.request(key)
+                if inspection is None or len(inspection.views) < 2:
                     continue
+                options["inspection"] = inspection
+            state = looks[0]
+            self.cursor = key
+            attempts += 1
+            if self.preflight is not None and not self.preflight.eligible(
+                state.feature, bank
+            ):
+                self.handled[key] = state, bank.labels, stamp
+                stats["preflight_skipped"] += 1
+            else:
                 started = monotonic()
-                options = {}
-                if active_view is not None:
-                    if not early:
-                        inspection = active_view.request(key)
-                    if inspection is None or len(inspection.views) < 2:
-                        continue
-                    options["inspection"] = inspection
-                if self.preflight is not None and not self.preflight.eligible(
-                    state.feature, bank
-                ):
-                    # Cache a rejection only for this exact feature and
-                    # vocabulary lifetime. Never cache a busy worker.
-                    active[key] = _Request(state, bank.labels, stamp, started, None)
-                    self.worker.stats["preflight_skipped"] += 1
-                    continue
                 job = self.worker.submit(
                     rgb,
                     track["box"],
@@ -357,46 +536,7 @@ class LiveNames:
                 )
                 if job is not None:
                     active[key] = _Request(state, bank.labels, stamp, started, job)
-                    if stamp < self.ready_at:
-                        self.worker.stats["early"] += 1
-                continue
-            active[key] = req
-            if req.future is not None:
-                elapsed = monotonic() - req.started
-                if max(elapsed, stamp - req.stamp) > self.worker.max_age:
-                    req.future = None
-                    self.worker.stats["expired"] += 1
-                elif req.future.done():
-                    self.worker.stats["collected"] += 1
-                    self.worker.stats["collected_age_us"] += round(elapsed * 1e6)
-                    reply = req.future.result()
-                    req.future = None
-                    if reply and temporal._stable(state, previous, current):
-                        # Online guesses cannot train the next session. Even a
-                        # rejected candidate can change a future ranking.
-                        if reply["other_source"]:
-                            req.reply = dict(reply, delay_ms=elapsed * 1000)
-                            self.worker.stats["suggested"] += 1
-                        else:
-                            self.worker.stats["unconfirmed"] += 1
-                    else:
-                        self.worker.stats["abstained"] += 1
-            if req.reply:
-                # A collected suggestion also has a bounded lifetime. Never
-                # count its retirement as a second outcome of the same job.
-                if (
-                    max(monotonic() - req.started, stamp - req.stamp)
-                    > self.worker.max_age
-                ):
-                    req.reply = None
-                    self.worker.stats["retired"] += 1
-                elif temporal._stable(state, previous, current):
-                    track["suggested_name"] = req.reply["word"]
-                    track["async_evidence"] = req.reply.copy()
-                else:
-                    req.reply = None
-        for key, old in self.requests.items():
-            if active.get(key) is not old:
-                reason = rejected.get(key, "ineligible" if key in visible else "left")
-                self._discard(old, reason)
-        self.requests = active
+                    if waiting:
+                        stats["early"] += 1
+            if len(active) == self.max_requests or attempts == attempt_limit:
+                break
