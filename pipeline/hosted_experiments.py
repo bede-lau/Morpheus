@@ -138,6 +138,16 @@ def _check_trial(row, identity, revision):
 
 
 @lru_cache(maxsize=MAX_TRIALS)
+def _valid_layout(path, stamp, index):
+    # Row exports can survive damage to the layout geometry. Only reconcile
+    # the recorded slot and generation outcome here. Replay checks the hash.
+    layout = json.loads(path.read_bytes())
+    if layout["index"] != index or layout["status"] not in ("valid", "generation_exhausted"):
+        raise ValueError("Invalid saved scenario")
+    return layout["status"] == "valid"
+
+
+@lru_cache(maxsize=MAX_TRIALS)
 def _verified_row(path, stamp, identity, revision):
     # Immutable trial files are polled repeatedly. Cache only the checked row,
     # keyed by file version so a replacement cannot inherit an old success.
@@ -261,13 +271,22 @@ class HostedStore(experiments.Store):
                 rows.append(row)
 
             if report["status"] == "completed":
-                exhausted = report.get("generationExhausted")
-                if exhausted is None:
-                    exhausted = experiments.saved_progress(folder)["generationExhausted"]
+                # An aggregate counter cannot tell us which slots ran. Check
+                # the saved layouts so a missing trial cannot be hidden by it.
+                valid = set()
+                for index in range(count):
+                    path = folder / f"scenario-{index:04}.json"
+                    try:
+                        if _valid_layout(path, _stamp(path), index):
+                            valid.add(index)
+                    except FileNotFoundError as exc:
+                        raise ValueError("Missing saved scenario") from exc
                 per_layout = len(tasks) * len(robots)
                 if (
                     report["total"] != count * per_layout
-                    or len(rows) != (count - exhausted) * per_layout
+                    or report.get("generationExhausted", count - len(valid)) != count - len(valid)
+                    or len(rows) != len(valid) * per_layout
+                    or any(row["scenario"] not in valid for row in rows)
                 ):
                     raise ValueError(
                         "Saved experiment is incomplete. A trial record is missing or unexpected."
@@ -711,6 +730,8 @@ def dispatch(
                 # Check the exact payload being sent, including direct replay URLs.
                 def checked_trial(code, data):
                     if code == 200:
+                        if data["scenario"]["status"] != "valid":
+                            raise ValueError("No trial ran for this scenario")
                         config = store.path(route.split("/")[1]) / "config.json"
                         spec = _trial_spec(config, _stamp(config))
                         identity = _identity(route.rsplit("/", 1)[1], spec)

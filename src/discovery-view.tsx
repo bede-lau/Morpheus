@@ -96,15 +96,18 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
 
   useEffect(()=>{
     if(!id)return;
+    let openedScene=false;
     const stop=watchDiscoveryRun(id,{
       onRun(result,reconnected){
         if(activeRun.current!==id)return;
         if(reconnected){setReconnecting(false);if(!hostedChore)setRetry(n=>n+1);}
         if(hostedChore){
-          if(initial.run){
+          if(!openedScene){
             if(!result.hosted_scene)throw new Error('The saved run is missing its tabletop scene.');
-            // Keep the same WebGL renderer as progress updates arrive.
-            setLayout(previous=>previous??result.hosted_scene);
+            // A stale tab may have adopted a run from a different setup.
+            // Use its archived scene once and keep the renderer during polling.
+            setLayout(result.hosted_scene);
+            openedScene=true;
           }
           setRun(result);
           if(result.status!=='refine'&&ownerKey)setRecent(saveRecent(result,ownerKey));
@@ -127,7 +130,7 @@ export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hos
       },
     });
     return ()=>{stop();setReconnecting(false);};
-  },[id,room,hostedChore,ownerKey,readRetry,initial.run]);
+  },[id,room,hostedChore,ownerKey,readRetry]);
 
   useEffect(()=>{
     if(!drawScene||!layout||!host.current)return;

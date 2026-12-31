@@ -857,6 +857,26 @@ def test_missing_trial_without_exhaustion_counter_is_not_complete(
         assert "incomplete" in request_api("/" + ident + suffix, status=400)["error"]
 
 
+@pytest.mark.parametrize("wrong_slot", [False, True])
+def test_exhaustion_never_masks_a_missing_or_misplaced_trial(
+    request_api, tmp_path, monkeypatch, wrong_slot
+):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    key = "/" + request_api(body=_config())["id"]
+    _wait_for_worker()
+    folder = tmp_path / "experiments" / OWNER / key[1:]
+    (folder / "trial-0001-cup-stretch.json").unlink()
+    state = json.loads((folder / "state.json").read_bytes())
+    experiments.write(folder / "state.json", dict(state, generationExhausted=1))
+    if wrong_slot:
+        scenario = _sample({}, 0)
+        scenario["status"] = "generation_exhausted"
+        experiments.write(folder / "scenario-0000.json", scenario)
+        request_api(key + "/trial-0000-cup-stretch", status=400)
+    for suffix in ("", "/csv", "/export"):
+        assert "incomplete" in request_api(key + suffix, status=400)["error"]
+
+
 def test_noncanonical_copy_never_counts_twice(request_api, tmp_path, monkeypatch):
     monkeypatch.setattr(experiments, "evaluate", _trial)
     key = "/" + request_api(body=_config())["id"]

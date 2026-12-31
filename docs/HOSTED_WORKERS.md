@@ -10,6 +10,8 @@ Use the [production release procedure](PRODUCTION.md) for gateway credentials, d
 
 ## Limits and recovery
 
+Starting a new hosted job requires writable browser storage and Web Locks. These keep two tabs from replacing each other’s recovery key. If a browser blocks them, open Morpheus directly in a current browser and allow site storage. You can still open saved links or check pending launches if the browser can read the original visitor ID.
+
 - **Discover** supports only the [G1 tabletop chore](DISCOVER_ROOM_CHORE.md) in `sequence-demo`. The mug and sponge are simulated primitives. One run can execute at a time, with an eight-minute deadline. The 15-minute launch limits are three per visitor and eight overall. Finished runs expire after seven days or earlier under the six-per-visitor and 32-total caps. An interrupted run fails and requires a new launch.
 - **Robustness** evaluates [geometric feasibility](EXPERIMENTS.md) in the kitchen. One campaign can run at a time, with at most 1,000 total trials across tasks and robots. Resume interrupted campaigns with **Resume pending trials** if the frozen inputs and evaluator still match. Monitor disk space and the [campaign limits](../pipeline/hosted_experiments.py) of eight per visitor and 64 overall. Export results you need to keep. Forgetting a run in the browser leaves its files on disk.
 - The experiment worker reclaims jobs older than seven days during admission. Completed campaigns and campaigns that exhausted storage can be removed sooner under storage pressure. Starts and resumes require 256 MiB free after cleanup, including a 128 MiB campaign budget. Layouts and configuration share a 24 MiB export budget. A single trial can use up to 8 MiB. When a limit stops the campaign, export the saved results and reduce clutter or repetitions for a new run. The worker refuses to resume a job that has exhausted its budget.
@@ -24,6 +26,8 @@ Before a hosted launch the browser saves a random 32-character hexadecimal `clie
 The receipt lives with the saved experiment. Until eviction, repeating the same request with the same key returns the original job. Changed settings with that key return 409. A different visitor cannot look up the receipt. A missing receipt cannot prove that the job never started. Export results you need before retention limits apply.
 
 An interrupted Discover run shows only checks that finished. If Robustness cannot generate any valid layout, it records zero trials. Change the seed or support regions and preview the layout again.
+
+The worker checks saved results before displaying them. A Chore with inconsistent verification evidence cannot open as verified. A damaged trial appears as an error alongside intact trials. If recorded trials do not cover the generated layouts, the aggregate report and exports are unavailable. Keep the original files for diagnosis.
 
 ## Release checks
 

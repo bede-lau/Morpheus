@@ -63,7 +63,10 @@ test('hosted replays remain bound to the requested ID, room, task and robot',()=
   assert.throws(()=>verifyChoreResponse('/examples?room=sequence-demo',{scene:{name:'kitchen'}}),/scene/);
 });
 
-function useStorage(t:TestContext){
+function useStorage(t:TestContext,browser:object={locks:{request:(_key:string,start:()=>Promise<unknown>)=>start()}}){
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:browser});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'navigator',previous);else Reflect.deleteProperty(globalThis,'navigator');});
   const storage=new Map<string,string>();
   const old=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
@@ -147,20 +150,35 @@ test('a full or silently blocked store stops the launch and leaves the saved run
   assert.equal(lastChoreLaunch('owner'),id);
 });
 
-test('denied Web Locks allow one explicit start and never retry a submitted launch',async t=>{
+for(const mode of ['missing','denied','blocked getter']){
+  test(`Web Locks ${mode} prevent Chore writes and POSTs but allow replay and receipt recovery`,async t=>{
+    const denied=new DOMException('Storage blocked','SecurityError');
+    useStorage(t,mode==='missing'?{}:mode==='denied'?{locks:{request:async()=>{throw denied;}}}:{get locks(){throw denied;}});
+    const key='morpheus-chore-launch:locked',id='3'.repeat(24),receipt='4'.repeat(32);
+    localStorage.setItem(key,receipt);
+    const writes=t.mock.method(localStorage,'setItem');
+    const calls:string[]=[];
+    t.mock.method(globalThis,'fetch',async(path:string,options?:RequestInit)=>{
+      calls.push((options?.method??'GET')+' '+path);
+      return Response.json({id,status:'passed'});
+    });
+    await assert.rejects(launchChore('locked',receipt),/Open Morpheus directly.*allow site storage/);
+    assert.equal(writes.mock.calls.length,0);
+    assert.equal(lastChoreLaunch('locked'),receipt);
+    assert.deepEqual(calls,[]);
+    assert.equal(await recoverChore('locked',receipt,new AbortController().signal),id);
+    assert.equal(lastChoreLaunch('locked'),id);
+    await request('/'+id);
+    assert.deepEqual(calls,['GET /api/training/discovery/requests/'+receipt,'GET /api/training/discovery/'+id]);
+  });
+}
+
+test('a security error inside the Web Lock does not retry a submitted launch',async t=>{
   useStorage(t);
   const denied=new DOMException('Storage blocked','SecurityError');
-  const old=Object.getOwnPropertyDescriptor(globalThis,'navigator');
-  let allowed=false,posts=0;
-  const locks={request:async(_:string,start:()=>Promise<unknown>)=>{if(!allowed)throw denied;return start();}};
-  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks}});
-  t.after(()=>{if(old)Object.defineProperty(globalThis,'navigator',old);else Reflect.deleteProperty(globalThis,'navigator');});
-  const id='3'.repeat(24);
-  await launchChore('locked','',async()=>{posts++;return {id};});
+  let posts=0;
+  await assert.rejects(launchChore('locked','',async()=>{posts++;throw denied;}),error=>error===denied);
   assert.equal(posts,1);
-  allowed=true;
-  await assert.rejects(launchChore('locked',id,async()=>{posts++;throw denied;}),/Storage blocked/);
-  assert.equal(posts,2);
 });
 
 test('a missing launch confirmation is distinct from an explicit rejection and never retried',async t=>{

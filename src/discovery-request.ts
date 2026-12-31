@@ -47,14 +47,17 @@ export async function launchChore(owner:string,seen:string,launch=(clientRequest
       throw error;
     }
   }
-  // Storage restrictions can deny Web Locks. Never retry an entered callback.
+  // Only a cross-tab lock can protect the receipt check and reservation together.
+  const unavailable='This browser cannot coordinate Chore launches across tabs. Open Morpheus directly in an up-to-date browser and allow site storage.';
   let entered=false;
   try{
-    if(globalThis.navigator?.locks)return await navigator.locks.request(key,()=>{entered=true;return start();});
+    const locks=globalThis.navigator?.locks;
+    if(typeof locks?.request!=='function')throw new Error(unavailable);
+    return await locks.request(key,()=>{entered=true;return start();});
   }catch(error){
-    if(entered||!(error instanceof DOMException&&error.name==='SecurityError'))throw error;
+    if(!entered&&error instanceof DOMException&&error.name==='SecurityError')throw new Error(unavailable);
+    throw error;
   }
-  return start();
 }
 
 export async function recoverChore(owner:string,requestId:string,signal:AbortSignal){

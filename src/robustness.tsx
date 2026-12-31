@@ -204,7 +204,15 @@ export async function startExperiment(key:string,current:string,config:object,si
   }
   return {clientRequestId};
  }
- const claim=globalThis.navigator?.locks?await navigator.locks.request(key,{signal},reserve):reserve();
+ const unavailable='Cannot coordinate experiment launches across tabs. Use a browser that allows Web Locks to start a new experiment. Saved reports are still available.';
+ let claim:ReturnType<typeof reserve>;
+ try{
+  if(!globalThis.navigator?.locks)throw new Error(unavailable);
+  claim=await navigator.locks.request(key,{signal},reserve);
+ }catch(error){
+  if(error instanceof DOMException&&error.name==='SecurityError')throw new Error(unavailable);
+  throw error;
+ }
  if(!('clientRequestId' in claim))return claim;
  const {clientRequestId}=claim;
  try{
