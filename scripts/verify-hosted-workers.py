@@ -1,0 +1,362 @@
+"""Exercise a loopback hosted build backed by real simulation and experiment workers.
+
+Run against an isolated local adapter with prepared sample assets. This submits one
+Stretch cup trial and one G1 chore through the UI. No remote hosts or mock responses.
+Example: python scripts/verify-hosted-workers.py --url http://127.0.0.1:5391 --out .morpheus/qa/workers
+"""
+
+import argparse
+import csv
+import json
+import re
+import secrets
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import expect, sync_playwright
+
+TASK = "Pick up the blue mug, place it beside the sink, then bring the sponge to the table."
+EXPERIMENTS = "/api/experiments"
+DISCOVERY = "/api/training/discovery"
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def button(root, name):
+    return root.get_by_role("button", name=name, exact=True)
+
+
+def read(response):
+    if not response.ok:
+        raise AssertionError(
+            f"{response.status} {urlsplit(response.url).path}: {response.text()[:300]}"
+        )
+    return response.json()
+
+
+def open_worker(page, url, name):
+    page.goto(url, wait_until="domcontentloaded")
+    capabilities = page.evaluate("""async () => {
+        const res = await fetch('/api/workers/status', {cache: 'no-store'});
+        if (!res.ok) throw new Error('Worker availability HTTP ' + res.status);
+        return res.json();
+    }""")
+    require(capabilities.get(name) is True, f"Worker is unavailable: {name}")
+
+
+def check_isolation(page, url):
+    other = page.request.get(
+        url,
+        headers={"X-Morpheus-Visitor": secrets.token_hex(32), "X-Morpheus-Worker": "1"},
+        max_redirects=0,
+    )
+    require(other.status == 404, f"Another visitor received HTTP {other.status}")
+
+
+def click_api(page, control, path, method="POST"):
+    with page.expect_response(
+        lambda r: urlsplit(r.url).path == path and r.request.method == method
+    ) as response:
+        control.click()
+    return read(response.value)
+
+
+def playback(page, control, timeline):
+    control.click()
+    # The Discover timeline initially rests at the end, so require an intermediate frame.
+    page.wait_for_function(
+        """label => {
+          const slider = document.querySelector('input[aria-label="' + label + '"]');
+          return slider && !slider.disabled && slider.valueAsNumber > 0 && slider.valueAsNumber < Number(slider.max);
+        }""",
+        arg=timeline,
+    )
+
+
+def open_panel(page, path):
+    page.locator(".ws-setup summary").filter(has_text=re.compile("^Room")).click()
+    return click_api(page, button(page, "Robustness"), path, "GET")
+
+
+def experiments(page, args):
+    open_worker(page, args.url + "/?view=workspace", "experiments")
+    defaults = open_panel(page, EXPERIMENTS + "/defaults")
+    panel = page.get_by_role("region", name="Robustness experiments")
+    panel.get_by_label("Repetitions per task").fill("1")
+    panel.get_by_label("Seed", exact=True).fill(str(args.seed))
+    panel.get_by_label("Maximum added clutter").fill("0")
+    for category in ("bowl", "cup", "plate"):
+        panel.get_by_role(
+            "checkbox", name=re.compile("^" + category + " →")
+        ).set_checked(category == "cup")
+    for robot in ("stretch", "go2", "g1"):
+        panel.get_by_role("checkbox", name=robot, exact=True).set_checked(
+            robot == "stretch"
+        )
+
+    # Check proposed geometry only for this isolated simulation fixture.
+    surfaces = defaults["surfaces"]
+    require(any(s["kind"] == "table" for s in surfaces), "No table destination")
+    checks = panel.get_by_role("checkbox", name="I reviewed this region")
+    expect(checks).to_have_count(len(surfaces))
+    for index, surface in enumerate(surfaces):
+        x0, y0, x1, y1 = surface["bounds"]
+        require(
+            x0 < x1 and y0 < y1 and 0.1 < surface["height"] < 3,
+            "Invalid support region",
+        )
+        checks.nth(index).check()
+
+    preview = click_api(
+        page, button(panel, "Preview seed layout"), EXPERIMENTS + "/preview"
+    )
+    require(
+        preview["scenario"]["status"] == "valid", "Seeded layout generation exhausted"
+    )
+    start = button(panel, "Run experiment")
+    expect(start).to_be_enabled(timeout=60000)
+    expect(panel.get_by_role("alert")).to_have_count(0)
+    page.screenshot(path=args.out / "preview.png")
+    ident = click_api(page, start, EXPERIMENTS)["id"]
+    path = f"{EXPERIMENTS}/{ident}"
+    print("Started experiment", ident, flush=True)
+    panel.get_by_role(
+        "heading", name=re.compile("^(completed|error|interrupted|cancelled|failed)$", re.IGNORECASE)
+    ).wait_for(timeout=args.timeout * 1000)
+    require(panel.locator("h3").inner_text().lower() == "completed", panel.inner_text())
+    expect(panel.get_by_text("1 / 1 trials recorded", exact=True)).to_be_visible()
+    page.reload(wait_until="domcontentloaded")
+    report = open_panel(page, path)
+    require(
+        report["id"] == ident
+        and report["status"] == "completed"
+        and report["total"] == 1,
+        "Wrong restored experiment",
+    )
+    (row,) = report["results"]
+    require(
+        (row["scenario"], row["task"], row["robot"]) == (0, "cup", "stretch"),
+        "Wrong trial",
+    )
+    require(
+        row["status"] in ("completed", "partial", "failed")
+        and row["evidence"] == "geometric",
+        f"Trial error: {row}",
+    )
+    panel.get_by_text("Inspect individual trials", exact=True).click()
+    detail = click_api(
+        page,
+        button(panel, f"#0 cup / stretch: {row['status']}"),
+        path + "/trial-0000-cup-stretch",
+        "GET",
+    )
+    trial = detail["trial"]
+    require(
+        detail["scenario"] == preview["scenario"], "Preview and saved layout differ"
+    )
+    require(
+        {k: v for k, v in trial.items() if k != "envelope"} == row,
+        "Trial disagrees with report",
+    )
+    replay = trial["envelope"]["replay"]
+    require(
+        replay["verdict"]["status"] == row["status"] and len(replay["frames"]) > 1,
+        "Missing or contradictory replay",
+    )
+    expect(button(page, "Play replay")).to_be_enabled(timeout=60000)
+    expect(panel.get_by_role("alert")).to_have_count(0)
+    button(panel, "Hide panel").click()
+    playback(page, button(page, "Play replay"), "Replay timeline")
+    page.screenshot(path=args.out / "trial.png")
+    check_isolation(page, args.url + path)
+    check_isolation(page, args.url + path + "/export")
+    button(panel, "Show experiments").click()
+    for fmt in ("JSON", "CSV"):
+        with page.expect_download() as received:
+            button(panel, "Export " + fmt).click()
+        received.value.save_as(args.out / ("experiment." + fmt.lower()))
+    exported = json.loads((args.out / "experiment.json").read_text())
+    require(
+        exported["report"] == report and exported["scenarios"] == [detail["scenario"]],
+        "JSON export differs from restored trial",
+    )
+    cfg = exported["config"]
+    require(
+        (cfg["seed"], cfg["repetitions"], cfg["distractors"]) == (args.seed, 1, 0),
+        "Wrong exported settings",
+    )
+    with (args.out / "experiment.csv").open(newline="") as stream:
+        (line,) = csv.DictReader(stream)
+    require(
+        all(line[k] == str(row[k]) for k in ("scenario", "task", "robot", "status")),
+        "CSV disagrees with trial",
+    )
+    return {
+        "id": ident,
+        "seed": args.seed,
+        "evidence": row["evidence"],
+        "verdict": row["status"],
+        "reason": row.get("failureReason"),
+        "frames": len(replay["frames"]),
+        "exports": ["json", "csv"],
+    }
+
+
+def discovery(page, args):
+    open_worker(page, args.url + "/?view=discover&room=sequence-demo", "discovery")
+    expect(page.get_by_text(TASK, exact=True).first).to_be_visible(timeout=30000)
+    plan = page.locator("ol[aria-label=Plan] li strong")
+    expect(plan).to_have_count(2)
+    steps = plan.all_inner_texts()
+    require(
+        "mug" in steps[0]
+        and "sink" in steps[0]
+        and "sponge" in steps[1]
+        and "table" in steps[1],
+        steps,
+    )
+    page.screenshot(path=args.out / "plan.png")
+    ident = click_api(page, button(page, "Discover"), DISCOVERY)["id"]
+    print("Started discovery", ident, flush=True)
+    page.locator(
+        ".discover-verdict[data-tone=ok],.discover-verdict[data-tone=bad]"
+    ).wait_for(timeout=args.timeout * 1000)
+    require(
+        parse_qs(urlsplit(page.url).query).get("run") == [ident],
+        "Missing run permalink",
+    )
+    progress = page.get_by_role("region", name="Discovery progress")
+    require(
+        progress.get_by_role("heading", name="Verified", exact=True).is_visible(),
+        progress.inner_text(),
+    )
+    page.screenshot(path=args.out / "verified.png")
+    with page.expect_response(
+        lambda r: urlsplit(r.url).path == f"{DISCOVERY}/{ident}"
+    ) as response:
+        page.reload(wait_until="domcontentloaded")
+    run = read(response.value)
+    require(
+        (run["id"], run["task"], run["robot"], run["room"], run["status"])
+        == (ident, TASK, "g1", "sequence-demo", "passed"),
+        "Wrong archived run",
+    )
+    require(
+        [s["text"] for s in run["steps"]] == steps
+        and all(s["state"] == "verified" for s in run["steps"]),
+        "Steps unverified",
+    )
+    starts = run["revalidation"]
+    require(
+        starts["passed"] == starts["total"] == len(starts["cases"]) == 3
+        and all(c["success"] for c in starts["cases"]),
+        "Unseen starts failed",
+    )
+    require(
+        run["commanded_control_steps"] > 0 and len(run["frames"]) > 1,
+        "No recorded motion",
+    )
+    expect(
+        progress.get_by_role("img", name="3 of 3 unseen starts passed")
+    ).to_be_visible()
+    expect(progress.locator("li[data-state=verified]")).to_have_count(2)
+    page.locator(".discover-stage canvas").first.wait_for()
+    playback(page, button(page, "Replay"), "Scrub replay")
+    button(page, "Pause").click()
+    expect(button(page, "Resume")).to_be_visible()
+    page.screenshot(path=args.out / "chore.png")
+    check_isolation(page, f"{args.url}{DISCOVERY}/{ident}")
+    return {
+        "id": ident,
+        "task": TASK,
+        "steps": steps,
+        "source": run["source"],
+        "starts": starts["passed"],
+        "commands": run["commanded_control_steps"],
+        "frames": len(run["frames"]),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--only", choices=("experiments", "discovery", "both"), default="both"
+    )
+    parser.add_argument("--chromium")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--timeout", type=int, default=480, help="Maximum worker run time in seconds"
+    )
+    args = parser.parse_args()
+    args.url = args.url.rstrip("/")
+    if (
+        not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", args.url)
+        or not 0 < int(args.url.rsplit(":", 1)[1]) <= 65535
+    ):
+        parser.error("Use an isolated loopback origin such as http://127.0.0.1:5391")
+    args.out.mkdir(parents=True, exist_ok=False)
+    report = {}
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            executable_path=args.chromium,
+            args=["--use-angle=metal", "--enable-gpu"]
+            if sys.platform == "darwin"
+            else ["--enable-unsafe-swiftshader"],
+        )
+        context = browser.new_context(
+            viewport={"width": 1580, "height": 1000}, service_workers="block"
+        )
+        context.route(
+            "**/*",
+            lambda route: (
+                route.continue_()
+                if route.request.url.startswith(args.url + "/")
+                else route.abort()
+            ),
+        )
+        for flow in (experiments, discovery):
+            name = flow.__name__
+            if args.only not in (name, "both"):
+                continue
+            page = context.new_page()
+            page.set_default_timeout(60000)
+            errors = []
+            page.on("pageerror", lambda exc, log=errors: log.append(str(exc)))
+            try:
+                result = flow(page, args)
+                require(not errors, errors)
+                report[name] = dict(ok=True, **result)
+            except (
+                BrowserError,
+                AssertionError,
+                KeyError,
+                TypeError,
+                ValueError,
+                OSError,
+            ) as error:
+                report[name] = {"ok": False, "error": str(error), "page_errors": errors}
+                try:
+                    page.screenshot(
+                        path=args.out / f"{name}-failure.png", timeout=10000
+                    )
+                    (args.out / f"{name}-failure.txt").write_text(
+                        page.locator("body").inner_text(timeout=5000)
+                    )
+                except BrowserError as capture_error:
+                    report[name]["capture_error"] = str(capture_error)
+            print(name, json.dumps(report[name]), flush=True)
+            (args.out / "report.json").write_text(json.dumps(report, indent=2))
+            page.close()
+        browser.close()
+    return int(any(not row["ok"] for row in report.values()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

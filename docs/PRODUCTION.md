@@ -5,6 +5,8 @@ calls same-origin `/api/*` paths. Vercel forwards simulation, planning, replays,
 validation and exports to [Railway](https://morpheus-production-0cbad816.up.railway.app/).
 The object matcher, its status check, and optional language decomposition use the
 OpenAI credential on Vercel. Training and camera discovery require local workers.
+The G1 tabletop Chore and Robustness experiments use [hosted workers](HOSTED_WORKERS.md)
+when Railway has a writable persistent volume. The tabletop demo runs offline.
 
 ## Visitor state
 
@@ -18,7 +20,9 @@ An unavailable backend fails the request without switching to another save store
 The browser compresses large JSON requests. Vercel bounds decompression,
 then gzip-compresses the private request to Railway. Neither the browser's
 visitor ID nor cookies, Blob token or OpenAI key are forwarded. Opening Railway
-directly uses a separate browser origin and its own ephemeral files.
+directly uses a separate browser origin and its own ephemeral scene files.
+Worker job records and replays are separate from Blob snapshots. They reside
+under the visitor digest on the Railway volume. Preserve the mount on rollback.
 
 ## Release and rollback
 

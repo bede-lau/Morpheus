@@ -3,7 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { Shell } from './ui/shell';
 import { readRecent } from './ui/recent';
 import { discoveryUrl } from './discovery-player';
-import { HOSTED } from './hosted';
+import { CHORE_TASK, choreHref, HOSTED } from './hosted';
 import { acceptsTask } from './web-arm/session';
 import g1 from './catalog/unitree-g1-g1.webp';
 import go2 from './catalog/unitree-go2-go2.webp';
@@ -11,10 +11,10 @@ import stretch from './catalog/hello-robot-stretch-3-stretch.webp';
 import './home.css';
 
 const ideas = [HOSTED?'Pick up a cube and place it in a bowl':'Pick up the cup', 'Move the sponge to the left', 'Open the cupboard'];
-const teach = (task: string) => acceptsTask(task) ? '/?' + new URLSearchParams({view:'train',robot:'so101',task}) : '/?' + new URLSearchParams({ view: 'discover', room: 'kitchen', ...(task.trim() ? { task: task.trim() } : {}) });
+const teach = (task: string) => HOSTED && task.trim() === CHORE_TASK ? choreHref : acceptsTask(task) ? '/?' + new URLSearchParams({view:'train',robot:'so101',task}) : '/?' + new URLSearchParams({ view: 'discover', room: 'kitchen', ...(task.trim() ? { task: task.trim() } : {}) });
 
-export default function Home() {
-  const [task, setTask] = useState(''), [recent] = useState(readRecent);
+export default function Home({ownerKey}: {ownerKey?: string}) {
+  const [task, setTask] = useState(''), [recent] = useState(() => readRecent(ownerKey));
   return <Shell section="home" title="Teach a household robot in simulation" className="home">
     <section className="home-hero">
       <div className="home-start">
@@ -25,7 +25,7 @@ export default function Home() {
           <div className="home-ask"><input id="home-task" value={task} maxLength={500} placeholder={ideas[0]} onChange={e => setTask(e.currentTarget.value)}/>
             <button className="primary big">Set it up<ArrowRight size={18} aria-hidden="true"/></button></div>
         </form>
-        {HOSTED&&<p className="hint"><a href="/?view=train&robot=so101">Train the SO-101 arm in this browser</a> or try the <a href="/?view=demo">tour</a> and <a href="/?view=workspace">robot comparison</a>. Other training tasks need a local worker.</p>}
+        {HOSTED&&<p className="hint"><a href="/?view=train&robot=so101">Train the SO-101 arm in this browser</a>, open the <a href={choreHref}>G1 mug and sponge chore</a> or <a href="/?view=workspace">compare robots</a>.</p>}
         <ul className="chips" aria-label="Task ideas">{ideas.map(text => <li key={text}><a className="btn" href={teach(text)}>{text}</a></li>)}</ul>
       </div>
       <figure className="stage home-picture">

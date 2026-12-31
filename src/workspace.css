@@ -1,4 +1,20 @@
 .ws-main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;min-height:0;background:var(--stage)}
+.experiment-panel{position:fixed;z-index:50;inset:calc(var(--chrome) + 8px) 12px 12px auto;width:min(440px,calc(100vw - 24px));overflow:auto;overscroll-behavior:contain;padding:0 var(--s4) var(--s4);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--lift);overflow-wrap:anywhere;scroll-padding-top:86px}
+.experiment-panel[data-collapsed=true]{width:fit-content;max-width:calc(100vw - 24px);bottom:auto;padding-bottom:0}
+.experiment-heading{position:sticky;top:0;z-index:1;display:flex;gap:var(--s2);justify-content:space-between;padding:var(--s3) 0;background:var(--panel)}
+.experiment-status::first-letter{text-transform:uppercase}
+.experiment-panel [role=alert]{color:var(--bad);display:grid;gap:var(--s2)}
+.experiment-panel summary{cursor:pointer;font-weight:600;padding-block:var(--s2)}
+.experiment-panel select{max-width:100%;min-height:36px;font:inherit}
+.experiment-panel :is(label,details) button{margin:4px}
+.experiment-panel fieldset{grid-template-columns:minmax(0,1fr)}
+.experiment-panel fieldset b+button{margin-left:var(--s2)}
+.experiment-panel .experiment-bounds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
+.experiment-panel .experiment-bounds label{min-width:0}
+.experiment-summary{overflow:auto}
+.experiment-summary table{width:100%;border-collapse:collapse;font-size:14px}
+.experiment-summary :is(th,td){text-align:left;padding:6px;border-bottom:1px solid var(--line)}
+@media(max-width:760px){.experiment-panel{bottom:calc(68px + env(safe-area-inset-bottom))}}
 .ws-viewport{position:absolute;inset:0}
 .ws-viewport:focus-visible{outline-offset:-4px!important}
 .task-list{display:grid;gap:2px}

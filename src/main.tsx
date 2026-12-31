@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ComponentType } from 'react';
-import { HOSTED, type LocalView } from './hosted';
+import { apiHeaders, HOSTED, ownerNamespace, type LocalView } from './hosted';
 import { createRoot } from 'react-dom/client';
 
 // A random browser-local bearer ID keeps hosted saves separate without an account.
@@ -34,9 +34,8 @@ const nativeFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input), location.href);
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return nativeFetch(input, init);
-  const headers = new Headers(input instanceof Request ? input.headers : undefined);
-  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
-  headers.set('X-Morpheus-Visitor', await visitor);
+  const headers = apiHeaders(url, location.origin, HOSTED, await visitor, input instanceof Request ? input.headers : undefined, init?.headers);
+  if (HOSTED && headers.has('X-Morpheus-Worker')) init = { ...init, redirect: 'error' };
   if(import.meta.env.VITE_MORPHEUS_VERCEL==='1'&&typeof init?.body==='string'&&init.body.length>1_000_000){
     const {gzipSync,strToU8}=await import('fflate');
     const body=gzipSync(strToU8(init.body));
@@ -48,10 +47,11 @@ globalThis.fetch = async (input, init) => {
 
 const view=new URLSearchParams(location.search).get('view');
 const root=()=>document.getElementById('root')!;
+// Embedded and top-level visits must use the same owner for requests and saved run IDs.
+const ownerKey = HOSTED ? visitor.then(ownerNamespace).catch(() => randomVisitor()) : undefined;
 // Views that need the loopback MuJoCo workers show a setup handoff on hosted
 // builds; everywhere else they load exactly as before.
 const gated=(kind:LocalView,load:()=>Promise<{default:ComponentType}>)=>{
-  // Hosted builds never download the worker views; they get a setup handoff.
   if(HOSTED){void import('./local-worker').then(({WorkerHandoff})=>createRoot(root()).render(<WorkerHandoff kind={kind}/>));return;}
   void load().then(({default:View})=>createRoot(root()).render(<View/>));
 };
@@ -65,7 +65,12 @@ if (view === 'robots') {
 } else if (view === 'vision') {
   gated('vision',()=>import('./vision'));
 } else if (view === 'discover') {
-  gated('discover',()=>import('./discovery-view'));
+  if (HOSTED) {
+    void Promise.all([import('./local-worker'),ownerKey]).then(([{ HostedDiscovery },key])=>
+      createRoot(root()).render(<HostedDiscovery ownerKey={key}/>));
+  } else {
+    void import('./discovery-view').then(({default: Discovery})=>createRoot(root()).render(<Discovery/>));
+  }
 } else if (view === 'train' && new URLSearchParams(location.search).get('robot')==='so101') {
   void import('./so101-training').then(({default:Arm})=>createRoot(root()).render(<Arm/>));
 } else if (view === 'train') {
@@ -77,12 +82,12 @@ if (view === 'robots') {
 } else if (view === 'builder') {
   void import('./builder');
 } else if (view === 'workspace') {
-  void import('./workspace').then(({ default: Workspace }) => {
-    createRoot(document.getElementById('root')!).render(<Workspace/>);
+  void Promise.all([import('./workspace'), ownerKey]).then(([{ default: Workspace },key]) => {
+    createRoot(root()).render(<Workspace ownerKey={key}/>);
   });
 } else if (view !== 'demo') {
-  void import('./home').then(({ default: Home }) => {
-    createRoot(document.getElementById('root')!).render(<Home/>);
+  void Promise.all([import('./home'), ownerKey]).then(([{ default: Home },key]) => {
+    createRoot(root()).render(<Home ownerKey={key}/>);
   });
 } else {
   void import('./demo').then(({ default: Demo }) => {

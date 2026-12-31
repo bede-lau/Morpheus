@@ -1,5 +1,4 @@
-// Views that drive the loopback MuJoCo workers (training :8097, arm worker,
-// vision :8099) cannot run on hosted deployments, which only serve the read API.
+// Hosted builds expose only the worker features advertised by the same origin.
 export type LocalView = 'train' | 'discover' | 'vision' | 'crossing';
 
 /** True for builds made for a hosted deployment: Vercel sets
@@ -23,10 +22,44 @@ export const HOSTED = hostedBuild(import.meta.env);
 export const SERVERLESS = serverlessBuild(import.meta.env);
 
 // Use the documented example only. Hosted tasks and saved run IDs stay on their original site.
-const choreTask = 'Pick up the blue mug, place it beside the sink, then bring the sponge to the table.';
+export const CHORE_TASK = 'Pick up the blue mug, place it beside the sink, then bring the sponge to the table.';
+export const choreLaunch = { room: 'sequence-demo', task: CHORE_TASK, controller: 'steps', robot: 'g1' } as const;
+export const choreHref = '/?view=discover&room=sequence-demo';
+export const isChoreRunId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
+
+export function supportsHostedChore(search: string) {
+  const params = new URLSearchParams(search);
+  return Object.entries(choreLaunch).every(([key, value]) =>
+    !params.has(key) || (params.getAll(key).length === 1 && params.get(key) === value)
+  ) && (!params.has('run') || (params.getAll('run').length === 1 && isChoreRunId(params.get('run'))));
+}
+
+export function hostedChoreLocation(search: string) {
+  const run = new URLSearchParams(search).get('run');
+  return { room: choreLaunch.room, run: supportsHostedChore(search) && isChoreRunId(run) ? run : undefined };
+}
+
+/** A non-bearer namespace for this browser's saved IDs, including embedded visits. */
+export async function ownerNamespace(visitor: string) {
+  const bytes = new TextEncoder().encode('morpheus-browser-saves-v1/' + visitor);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function apiHeaders(url: URL, origin: string, hosted: boolean, visitor: string,
+  input?: HeadersInit, overrides?: HeadersInit) {
+  const headers = new Headers(input);
+  new Headers(overrides).forEach((value, key) => headers.set(key, value));
+  if (url.origin === origin && url.pathname.startsWith('/api/')) {
+    headers.set('X-Morpheus-Visitor', visitor);
+    if (hosted && /^\/api\/experiments(?:\/|$)/.test(url.pathname)) headers.set('X-Morpheus-Worker', '1');
+  }
+  return headers;
+}
+
 export const LOCAL_CHORE = {
   guide: 'https://github.com/bede-lau/Morpheus/blob/main/docs/DISCOVER_ROOM_CHORE.md',
-  url: 'http://127.0.0.1:5197/?' + new URLSearchParams({ view: 'discover', room: 'sequence-demo', task: choreTask }),
+  url: 'http://127.0.0.1:5197/?' + new URLSearchParams({ view: 'discover', room: 'sequence-demo', task: CHORE_TASK }),
 };
 
 export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; guide: string }> = {
@@ -52,4 +85,4 @@ export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; 
   },
 };
 
-export const ROBUSTNESS_UNAVAILABLE_MESSAGE = 'Robustness experiments run background evaluation threads that require a persistent worker deployment. This serverless deployment cannot maintain experiment state across requests. Run the development server locally or deploy to Railway for full experiment functionality.';
+export const ROBUSTNESS_UNAVAILABLE_MESSAGE = 'The experiment worker is unavailable here. You can run Robustness with the local development server.';

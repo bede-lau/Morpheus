@@ -1,7 +1,62 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { request, watchDiscoveryRun } from './discovery-request';
+import { choreRequestAllowed, request, ServiceDown, verifyChoreResponse, watchDiscoveryRun } from './discovery-request';
+import { CHORE_TASK, choreLaunch } from './hosted';
+
+test('hosted Chore accepts only scene, plan, explicit G1 launch, replay and cancel',()=>{
+  const path='/'+ '1'.repeat(24);
+  const post=(body:unknown)=>({method:'POST',body:JSON.stringify(body)});
+  for(const read of ['/examples?room=sequence-demo',path,path+'?have_replay=1']){
+    assert.ok(choreRequestAllowed(read));
+    assert.equal(choreRequestAllowed(read,post({})),false);
+  }
+  assert.ok(choreRequestAllowed('',post(choreLaunch)));
+  assert.ok(choreRequestAllowed('/steps',post({task:CHORE_TASK})));
+  assert.ok(choreRequestAllowed(path+'/cancel',post({})));
+  for(const extra of [{room:'kitchen'},{task:'Pick up the cup'},{robot:'go2'},{controller:'vision'},{seed:42}]){
+    assert.equal(choreRequestAllowed('',post({...choreLaunch,...extra})),false);
+  }
+  for(const other of ['/examples?room=kitchen',path+'/resume',path+'/camera/0',path+'?have_replay=2','/preview','/../other']){
+    assert.equal(choreRequestAllowed(other),false);
+    assert.equal(choreRequestAllowed(other,post({})),false);
+  }
+  assert.equal(choreRequestAllowed('/steps',post({task:'something else'})),false);
+  assert.equal(choreRequestAllowed(path+'/cancel',post({id:'other'})),false);
+});
+
+test('hosted replays remain bound to the requested ID, room, task and robot',()=>{
+  const id='c'.repeat(24);
+  const recording={...choreLaunch,id,kind:'steps',status:'refine',progress:{stage:'revalidate',best:null},
+    revalidation:{passed:0,total:3},steps:[{text:'First'},{text:'Second'}],
+    frames:[{time:0,geoms:[],objects:[{asset:null,dimensions:[1,1,1]}]}]};
+  verifyChoreResponse('/'+id,recording);
+  const scene={name:'sequence-demo',surface:[0,0,1,1],height:.74,objects:[],regions:[],obstacles:[]};
+  verifyChoreResponse('/examples?room=sequence-demo',{scene});
+  verifyChoreResponse('/'+id,{...recording,hosted_scene:scene});
+  assert.throws(()=>verifyChoreResponse('/'+id,{...recording,hosted_scene:{...scene,name:'kitchen'}}),/does not match/);
+  verifyChoreResponse('/'+id+'?have_replay=1',{...recording,frames:[]});
+  verifyChoreResponse('',{id,status:'refine'});
+  for(const change of [{id:'e'.repeat(24)},{room:'workshop'},{robot:'go2'},{task:'other'},{kind:'push'},
+    {controller:'vision'},{status:'done'},{frames:null},{steps:[null]},
+    {frames:[{time:0,geoms:[],objects:[{asset:'unavailable'}]}]},
+    {frames:[{time:0,geoms:[],objects:[{asset:null}]}]}]){
+    assert.throws(()=>verifyChoreResponse('/'+id,{...recording,...change}),/does not match/);
+  }
+  assert.throws(()=>verifyChoreResponse('',{id:'wrong'}),/run link/);
+  assert.throws(()=>verifyChoreResponse('/steps',{steps:[null]}),/plan/);
+  assert.throws(()=>verifyChoreResponse('/examples?room=sequence-demo',{scene:{name:'kitchen'}}),/scene/);
+});
+
+test('a missing launch confirmation is distinct from an explicit rejection and never retried',async t=>{
+  const replies=[new Response('{'),Response.json({error:'internal'},{status:500}),Response.json({error:'busy'},{status:409})];
+  const calls=t.mock.method(globalThis,'fetch',async()=>replies.shift()!);
+  const launch=()=>request('',{method:'POST',body:JSON.stringify(choreLaunch)});
+  await assert.rejects(launch(),ServiceDown);
+  await assert.rejects(launch(),ServiceDown);
+  await assert.rejects(launch(),e=>e instanceof Error&&!(e instanceof ServiceDown)&&e.message==='busy');
+  assert.equal(calls.mock.calls.length,3);
+});
 
 test('a dropped replay and a JSON gateway error reconnect to the same run without losing the recorded motion',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
