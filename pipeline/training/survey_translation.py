@@ -473,8 +473,9 @@ class TranslationSearch:
                 result[i] = (j, shift, float(scores[0]))
                 self.rechecked.add(i)
 
-    def _discard(self, i, result):
-        result.pop(i, None)
+    def _discard(self, i, result=None):
+        if result is not None:
+            result.pop(i, None)
         self.verified.pop(i, None)
         self.rechecked.discard(i)
         self.corroborated.pop(i, None)
@@ -649,8 +650,21 @@ class TranslationSearch:
                 for pair in {*row, *column} - {(i, j)}
             ):
                 continue
-            if unambiguous(vectors, profiles, np.array([j]))[0]:
-                yield i, j, aligned[i, j]
+            if not unambiguous(vectors, profiles, np.array([j]))[0]:
+                continue
+            # A cropped detection can put a strong shape rival outside the
+            # size gate. Keep the nomination as a veto against other owners,
+            # but never let a frozen recheck resurrect this disputed match.
+            if any(
+                (u == i or v == j)
+                and (u, v) != (i, j)
+                and _contested(score, fit[1], True)
+                for (u, v), fit in fits.items()
+            ):
+                self._nominations.setdefault(j, set()).add(i)
+                self._discard(i)
+                continue
+            yield i, j, aligned[i, j]
 
         # An upper-surface retry may fill a miss only after the normal
         # nominations have competed. Include both geometric shortlists and

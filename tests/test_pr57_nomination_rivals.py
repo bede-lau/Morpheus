@@ -9,6 +9,43 @@ from pipeline.training import survey_translation as motion
 from pipeline.training.angle_survey import _Capture
 
 
+@pytest.mark.parametrize("blue_columns", [14, 10])
+def test_cropped_wings_cannot_hide_a_shape_rival_from_recall(blue_columns):
+    def view(t):
+        image, patches = scene(
+            t,
+            mode="original" if t else "copy",
+            shift=500 if t else 0,
+            camera=3 if t == 2 else 0,
+            tall_neighbours=True,
+        )
+        if not t:
+            x, y, _, v = patches[0]["box"]
+            image["rgb"][y:v, x : x + blue_columns] = (18, 20, 240)
+        # Only the reference mask includes the wings. They remain visible
+        # in both new frames but fall outside the detected rectangle.
+        patch = patches[0 if t else 1]
+        x, y, u, v = patch["box"]
+        if not t:
+            mask = np.pad(patch["mask"], ((0, 0), (4, 4)))
+            mask[7:17, :] = True
+            patch.update(box=(x - 4, y, u + 4, v), mask=mask)
+        image["depth"][y + 7 : y + 17, x - 4 : u + 4] = 0.98
+        image["rgb"][y + 7 : y + 17, x - 4 : u + 4] = (240, 20, 18)
+        return _Capture(image, patches=patches)
+
+    search = motion.TranslationSearch(view(0), {0, 1}, recall=True)
+    if blue_columns == 10:
+        # Enough red pixels for a frozen recheck of an earlier displacement.
+        search.verified[0] = np.array([1.0, 0.0, 0.0])
+    assert not search.recover(view(1), {}, {0, 1})
+    assert search._nominations[0] == {0}
+    assert not search.rechecked
+    assert not search.recover(view(2), {}, set())
+    assert not search.confirming
+    assert not search.verified
+
+
 def test_refined_footprint_stays_in_recall_competition(monkeypatch):
     image, patches = scene(0, mode="copy", tall_neighbours=True)
     x, y, u, v = patches[1]["box"]

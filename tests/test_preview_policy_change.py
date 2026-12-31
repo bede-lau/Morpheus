@@ -3,8 +3,10 @@
 import sqlite3
 from contextlib import closing
 
+import numpy as np
 import pytest
 from test_angle_survey import touching
+from test_geometry_fast import ramp
 
 from pipeline.training import angle_survey
 from pipeline.training.preview_memory import PersistentPreview
@@ -102,6 +104,41 @@ def _contrast_policy(monkeypatch):
         "_reference_gap",
         lambda capture, index: capture.check_contrast and index == 0,
     )
+
+
+@pytest.mark.parametrize("recall", [False, True])
+def test_quarantined_neighbor_cannot_leave_a_measurement_after_restart(
+    tmp_path, monkeypatch, recall
+):
+    _contrast_policy(monkeypatch)
+
+    def view(offset):
+        # A second patch sits five pixels from the ramp in both poses.
+        frame = ramp(offset)
+        y, x = np.indices(frame["depth"].shape)
+        world_x = offset + (x - 120) * 0.96 / 140
+        frame["depth"][(abs(world_x + 0.19) < 0.04) & (abs(y - 65) < 20)] = 0.96
+        return frame
+
+    path = tmp_path / "room.sqlite"
+    preview = PersistentPreview(path, "desk", history=True, recall=recall)
+    preview(0, view(0))
+    neighbor, slope = preview(1, view(0.35))["regions"]
+    assert (neighbor["preview_id"] is None) is recall
+    assert slope["preview_id"] == 2
+    assert (slope["observed_surface"] is None) is recall
+
+    # Turning off recall cannot restore a span vetoed before publication.
+    resumed = PersistentPreview(path, "desk", history=True)
+    _, current = resumed(0, dict(view(0), stamp=2))["regions"]
+    assert current["preview_id"] == 2
+    saved = resumed.inventory()["records"][-1]
+    assert saved["preview_id"] == 2 and saved["current"]
+    assert current.get("remembered_surface") == saved.get("measurement")
+    if recall:
+        assert saved.get("measurement") is None
+    else:
+        assert saved["measurement"] == dict(slope["observed_surface"], stamp=1)
 
 
 def test_disabling_recall_preserves_strict_reference_across_writes(

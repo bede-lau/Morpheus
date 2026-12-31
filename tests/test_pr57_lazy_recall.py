@@ -68,6 +68,28 @@ def test_occupied_off_height_and_unlisted_rivals_still_veto(survey, rival):
     assert set(calls) == {(0, 0), (0, 1), (0, 2), (1, 0)}
 
 
+@pytest.mark.parametrize(
+    "pair,score,veto",
+    [
+        ((0, 5), 0.49, True),
+        ((4, 0), 0.49, True),
+        ((0, 5), 0.48, False),
+        ((4, 0), 0.48, False),
+        ((4, 5), 0.90, False),
+        ((0, 0), 0.90, False),
+    ],
+)
+def test_ordinary_recall_respects_cached_rivals_outside_size_gate(
+    survey, pair, score, veto
+):
+    # The row and column rivals differ by 12 mm in height. Only the cached
+    # shape fits expose them, and the normal four ray checks exhaust the budget.
+    cached = np.array([2.0, 0.0, 0.0]), score, np.ones(6), np.zeros(6)
+    result, calls = _run(survey, {(0, 0): 0.8}, [0], {1}, 4, fits={pair: cached})
+    assert result == ([] if veto else [(0, 0)])
+    assert set(calls) <= {(0, 0), (0, 1), (0, 2), (1, 0)}
+
+
 def _eager(scores, refs, used, budget):
     # Independent specification for this fixture. Pay for every row first,
     # then every unique winner's column, including already-occupied rivals.
