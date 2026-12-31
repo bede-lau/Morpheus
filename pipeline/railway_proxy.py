@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from . import gateway, hosted_arm, landmarks, task_planner
+from . import gateway, hosted_arm, landmarks, task_planner, worker_routes
 from .read_api import validate_replay
 
 # These routes use the Vercel-only Decisions credential.
@@ -72,6 +72,7 @@ def forward(req, host):
     headers = {"Accept-Encoding": "identity"}
     data = None
     training = hosted_arm.ROUTE.fullmatch(path)
+    worker = worker_routes.worker_path(path)
     if method == "POST":
         try:
             size = int(req.headers.get("Content-Length", "-1"))
@@ -80,28 +81,31 @@ def forward(req, host):
         limit = 12_000_000 if path.startswith("/api/objects/") else 5 * 1024 * 1024
         if training:
             limit = hosted_arm.MAX_BODY
-        if not 0 <= size <= limit:
+        if worker and worker_routes.CONTROL.fullmatch(path) and req.headers.get("Content-Length", "0") == "0":
+            data = b"{}"
+        elif not 0 <= size <= limit:
             return req._json(413 if size > limit else 411, {"error": "Invalid request size"})
-        if req.headers.get_content_type() != "application/json":
+        elif req.headers.get_content_type() != "application/json":
             return req._json(415, {"error": "Expected application/json"})
-        data = req.rfile.read(size)
-        if len(data) != size:
-            return req._json(400, {"error": "Incomplete request"})
+        else:
+            data = req.rfile.read(size)
+            if len(data) != size:
+                return req._json(400, {"error": "Incomplete request"})
         headers["Content-Type"] = "application/json"
 
     private = gateway.visitor_route(path, method)
     compressed = req.headers.get("X-Morpheus-Body-Encoding") == "gzip"
-    if private or training or (method == "POST" and compressed and path in gateway.BINARY_ROUTES):
+    if private or training or worker or (method == "POST" and compressed and path in gateway.BINARY_ROUTES):
         token = req.headers.get("X-Morpheus-Visitor", "")
-        if (private or training) and not re.fullmatch("[a-f0-9]{64}", token):
+        if (private or training or worker) and not re.fullmatch("[a-f0-9]{64}", token):
             return req._json(401, {"error": "A valid visitor session is required"})
         try:
             body = json.loads(data) if data is not None else None
-            if training:
+            if training or worker:
                 json.dumps(body, allow_nan=False)
         except (ValueError, UnicodeError, RecursionError):
             return req._json(400, {"error": "Invalid JSON"})
-        if private:
+        if private or path in worker_routes.SCENE_ROUTES:
             req.load_snapshot(hashlib.sha256(token.encode()).hexdigest())
         files = gateway.request_files(req.saved, path)
         steps = None
@@ -110,7 +114,9 @@ def forward(req, host):
                 (req.visitor_directory / "scene.json").write_text(json.dumps(files["scene.json"]))
             steps = _custom_steps(body, req)
         context = dict(method=method, path=path, files=files, body=body, steps=steps)
-        if training:
+        if worker:
+            context["query"] = req.worker_query
+        if training or worker:
             # Only the visitor digest identifies the owner. A Modal job may include a one-run API token in its body.
             context["owner"] = hashlib.sha256(token.encode()).hexdigest()
         data = gzip.compress(json.dumps(context, separators=(",", ":"), ensure_ascii=False,
@@ -126,7 +132,7 @@ def forward(req, host):
         if 300 <= response.status < 400 or not re.fullmatch(r"[a-f0-9]{40}", response.getheader("X-Morpheus-Revision", "")):
             raise ValueError("Unverified backend response")
         payload = response.read()
-        if response.status == 200 and req.digest and req.command == "POST":
+        if response.status == 200 and req.digest and req.command == "POST" and req.path in gateway.WRITE_ROUTES:
             req.changes = _changes(req.path, json.loads(payload))
         req.status = f"{response.status} {HTTPStatus(response.status).phrase}"
         req.response_headers = [(k, v) for k, v in response.getheaders() if k.lower() in RESPONSE_HEADERS]

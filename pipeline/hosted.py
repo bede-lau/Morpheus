@@ -10,7 +10,7 @@ import threading
 import urllib.request
 from urllib.parse import urlparse
 
-from . import gateway, hosted_arm, landmarks, object_server, server
+from . import gateway, hosted_arm, landmarks, object_server, server, worker_routes
 from .read_api import EnvironmentStore, ROBOTS, validate_replay
 from .task_api import TaskStore
 
@@ -130,6 +130,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if self.supports_worker_route(path):
+            return worker_routes.direct(self, path, "GET")
         if hosted_arm.ROUTE.fullmatch(path):
             return hosted_arm.dispatch(self)
         if (path.startswith("/api/experiments") or path == "/api/objects/scene" or path == "/api/environments" or path.startswith("/api/environments/") or path == "/api/tasks" or path.startswith("/api/tasks/")) and not self.prepare_visitor():
@@ -144,6 +146,8 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         if self.path == gateway.ENDPOINT:
             return gateway.dispatch(self)
         path = urlparse(self.path).path
+        if self.supports_worker_route(path):
+            return worker_routes.direct(self, path, "POST")
         if hosted_arm.ROUTE.fullmatch(path):
             return hosted_arm.dispatch(self)
         if (path.startswith("/api/experiments") or path == "/api/objects/scene" or path == "/api/tasks/plan") and not self.prepare_visitor():
@@ -157,6 +161,13 @@ class HostedHandler(server.Handler, object_server.Handler, SimpleHTTPRequestHand
         if path.startswith("/api/objects/"):
             return object_server.Handler.do_POST(self)
         return server.Handler.do_POST(self)
+
+    def supports_worker_route(self, path):
+        if not getattr(self, "supports_background_work", True) or not worker_routes.worker_path(path):
+            return False
+        return (path == worker_routes.STATUS or path.startswith(worker_routes.DISCOVER)
+                or self.headers.get("X-Morpheus-Worker") == "1"
+                or bool(os.environ.get("MORPHEUS_WORKER_ROOT") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")))
 
 
 def main():

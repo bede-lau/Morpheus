@@ -12,6 +12,7 @@ import { StepsList } from './discovery-steps-list';
 import { discoveryScene } from './discovery-scene';
 import { CameraFeed } from './discovery-camera';
 import { request, ServiceDown, watchDiscoveryRun } from './discovery-request';
+import { CHORE_TASK, choreHref, choreLaunch, hostedChoreLocation, isChoreRunId } from './hosted';
 import './discovery.css';
 
 const titles:Record<string,string>={kitchen:'Kitchen',workshop:'Workshop',studio:'Studio','sequence-demo':'Chore'};
@@ -20,10 +21,11 @@ type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_color
 
 const readPlan=(task:string,signal:AbortSignal)=>request<Omit<Plan,'task'>>('/steps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task}),signal});
 
-export default function Discovery(){
-  const [initial]=useState(()=>discoveryLocation(location.search));
+export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boolean;ownerKey?:string}){
+  const [initial]=useState(()=>hostedChore?hostedChoreLocation(location.search):discoveryLocation(location.search));
+  const [setupError,setSetupError]=useState(''),[readRetry,setReadRetry]=useState(0);
   const [room,setRoom]=useState<Room>(initial.room),[id,setId]=useState<string|undefined>(initial.run);
-  const [run,setRun]=useState<Run|null>(null),[task,setTask]=useState(()=>initial.run?'':new URLSearchParams(location.search).get('task')?.slice(0,500)??'');
+  const [run,setRun]=useState<Run|null>(null),[task,setTask]=useState(()=>hostedChore?CHORE_TASK:initial.run?'':new URLSearchParams(location.search).get('task')?.slice(0,500)??'');
   const [examples,setExamples]=useState<string[]>([]),[layout,setLayout]=useState<Scene>();
   const [experimental,setExperimental]=useState<string[]>([]);
   const [languageLayouts,setLanguageLayouts]=useState<string[]>([]),[languageLayout,setLanguageLayout]=useState('tabletop');
@@ -40,13 +42,16 @@ export default function Discovery(){
   const [error,setError]=useState(''),[sceneError,setSceneError]=useState(''),[submitting,setSubmitting]=useState(false);
   const [{playback:{playing,time,origin,epoch,started},camera},playback]=useReducer(updateDiscoveryPlayer,initialDiscoveryPlayer);
   const [changingPause,setChangingPause]=useState(false),[offline,setOffline]=useState(false),[reconnecting,setReconnecting]=useState(false),[retry,setRetry]=useState(0),[pauseError,setPauseError]=useState('');
-  const [recent,setRecent]=useState<Recent[]>(readRecent),[canceling,setCanceling]=useState(false);
+  const [recent,setRecent]=useState<Recent[]>(()=>hostedChore&&!ownerKey?[]:readRecent(ownerKey)),[canceling,setCanceling]=useState(false);
   const activeRun=useRef(initial.run), panel=useRef<HTMLDivElement>(null);
   const host=useRef<HTMLDivElement>(null), stage=useRef<ReturnType<typeof discoveryScene>>(null);
   const live=submitting||!!id&&(!run||run.status==='refine')&&!error&&!(offline&&!run);
   const manipulating=run?.kind==='manipulation'||run?.kind==='semantic-lift'||run?.kind==='steps';
   const stepsTask=run?run.kind==='steps':room==='sequence-demo'?!!task.trim():(isOwnRoom(room)||room==='kitchen'&&stepExamples.length>0)&&isStepsTask(task);
-  const {plan,error:planError}=usePlan(task,stepsTask&&!run&&!live&&!offline,readPlan);
+  const previewPlan=stepsTask&&!run&&!live&&!offline&&(!hostedChore||!!layout&&!id);
+  const {plan,error:planError}=usePlan(hostedChore?CHORE_TASK:task,previewPlan,readPlan);
+  const choreError=setupError||planError||(plan&&(plan.question||plan.steps.length!==2)?plan.message||'The simulator could not prepare both steps.':'');
+  const choreReady=!!layout&&!choreError&&plan?.steps?.length===2;
   const hingeSide=run?.evidence?.hinge?.side??run?.variation?.hinge?.side;
   const placementTask=room==='kitchen'&&!stepsTask&&isPlacementTask(task);
   const vision=!stepsTask&&controllers.includes('vision')&&(controller==='vision'||placementTask);
@@ -62,27 +67,49 @@ export default function Discovery(){
   const sceneControlsLocked=live||previewing;
   const frames=replayFrames(run,attempt), end=frameTime(frames,frames.length-1);
   const playhead=run?.kind==='steps'&&!started?end:time, index=frameIndex(frames,playhead);
-  const drawScene=showDiscoveryScene(customEnabled||!!run?.props,frames);
+  const drawScene=hostedChore||showDiscoveryScene(customEnabled||!!run?.props,frames);
 
   // A run keeps the version of the room it used, so its replay stays true after later edits.
   const ownRoom=isOwnRoom(room), ranOn=ownRoom&&run?.room===room?run.room_revision?.digest:undefined;
   const roomName=ownRoom?own?.room.name??run?.room_revision?.name??mine.find(r=>r.id===room)?.name??'Your room':titles[room];
-  useEffect(()=>{listRooms().then(setMine).catch(()=>setMine([]));},[retry]);
+  useEffect(()=>{if(!hostedChore)listRooms().then(setMine).catch(()=>setMine([]));},[hostedChore,retry]);
   useEffect(()=>{
     const abort=new AbortController();
+    // Only the built-in tabletop scene is available on a hosted worker.
+    if(hostedChore){
+      if(initial.run)return;
+      request<{scene:Scene}>('/examples?room='+choreLaunch.room,{signal:abort.signal})
+        .then(({scene})=>{
+          if(abort.signal.aborted)return;
+          if(scene?.name!==choreLaunch.room)throw new Error('The Chore scene is unavailable.');
+          setLayout(scene);
+        })
+        .catch(e=>{if(!abort.signal.aborted)setSetupError(e.message||'Could not load the Chore scene.');});
+      return ()=>abort.abort();
+    }
     setOwn(null);
     request<{check?:RoomCheck;current?:boolean;room?:{id:string;name:string;revision:number;digest:string};examples:string[];experimental_examples?:string[];language_examples?:string[];language_layouts?:string[];prop_catalogue?:string[];prop_labels?:Record<string,string>;max_props?:number;controllers?:string[];stations?:string[];policy_examples?:string[];step_examples?:string[];actions?:RoomAction[];scene:Scene|null}>('/examples?room='+room+(ranOn?'&digest='+ranOn:''),{signal:abort.signal})
       .then(data=>{setExamples(data.examples);setActions(data.actions??[]);setExperimental([...(data.experimental_examples??[]),...(data.language_examples??[])]);setLanguageLayouts(data.language_layouts??[]);setCatalogue(data.prop_catalogue??[]);setPropLabels(data.prop_labels??{});setMaxProps(data.max_props??3);setControllers(data.controllers??[]);setStations(data.stations??[]);setPolicyExamples(data.policy_examples??[]);setStepExamples(data.step_examples??[]);setLayout(data.scene??undefined);setOwn(data.check&&data.room?{check:data.check,room:data.room,current:data.current!==false}:null);setOffline(false);})
       .catch(e=>{if(!abort.signal.aborted){if(e instanceof ServiceDown)setOffline(true);else setError(e.message);}});
     return ()=>abort.abort();
-  },[room,retry,ranOn]);
+  },[room,retry,ranOn,hostedChore,initial.run]);
 
   useEffect(()=>{
     if(!id)return;
     const stop=watchDiscoveryRun(id,{
       onRun(result,reconnected){
         if(activeRun.current!==id)return;
-        if(reconnected){setReconnecting(false);setRetry(n=>n+1);}
+        if(reconnected){setReconnecting(false);if(!hostedChore)setRetry(n=>n+1);}
+        if(hostedChore){
+          if(initial.run){
+            if(!result.hosted_scene)throw new Error('The saved run is missing its tabletop scene.');
+            // Keep the same WebGL renderer as progress updates arrive.
+            setLayout(previous=>previous??result.hosted_scene);
+          }
+          setRun(result);
+          if(result.status!=='refine'&&ownerKey)setRecent(saveRecent(result,ownerKey));
+          return;
+        }
         if(result.room!==room){
           setLayout(undefined);setExamples([]);setExperimental([]);setRoom(result.room);
           history.replaceState(null,'',discoveryUrl(result.room,result.id));
@@ -95,11 +122,12 @@ export default function Discovery(){
       onDisconnect(){if(activeRun.current===id)setReconnecting(true);},
       onError(message){
         if(activeRun.current!==id)return;
+        if(hostedChore){setRun(null);playback({type:'reset'});}
         setReconnecting(false);setError(message);
       },
     });
     return ()=>{stop();setReconnecting(false);};
-  },[id,room]);
+  },[id,room,hostedChore,ownerKey,readRetry,initial.run]);
 
   useEffect(()=>{
     if(!drawScene||!layout||!host.current)return;
@@ -114,7 +142,7 @@ export default function Discovery(){
 
   const goals=run?.goals;
   // First-person record of the same run; null for archives saved before the camera was recorded.
-  const trace=attempt<0?cameraTrace(run):null;
+  const trace=!hostedChore&&attempt<0?cameraTrace(run):null;
   const backdrop=cameraBackdrop(run), backdropSummary=cameraBackdropSummary(run);
   // The workshop station has no scan behind it.
   const needsScan=run?.room==='kitchen'&&run.station!=='workshop';
@@ -123,7 +151,7 @@ export default function Discovery(){
   const policy=run&&policySummary(run);
   const several=run&&stepsSummary(run);
   const stopped=run&&stoppedBeforeMotion(run);
-  const help=layout&&taskHelp(layout);
+  const help=!hostedChore&&layout&&taskHelp(layout);
   const targets=[...new Set((goals??[]).flatMap(g=>[g.obj,g.object,g.type==='open'&&g.min_angle_deg!==undefined?`door ≥ ${g.min_angle_deg}°`:undefined,g.a,g.b,...(g.objs??[])].filter(Boolean)))];
   const relations=[...new Set((goals??[]).flatMap(g=>g.kind==='left_of'?['left/right order']:
     g.kind==='separate'?['minimum separation']:g.kind==='row'?['row spacing']:[]))];
@@ -161,19 +189,25 @@ export default function Discovery(){
 
   async function discover(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
+    if(hostedChore&&(id||!choreReady))return;
     if(sceneControlsLocked||!task.trim()||ownRoom&&(!own?.check.ready||!own.current)||customEnabled&&(!configuration||!readyPreview||!languageTask)||stepsTask&&!run&&!plan?.steps.length)return;
     editTask(task);setSubmitting(true);panel.current?.scrollTo({top:0});
     try{
       const started=await request<{id:string;status:'refine'}>('',{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(hostedChore?choreLaunch:{
           room,task,...(ownRoom&&own?{room_digest:own.room.digest}:{}),...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
           ...(stepsTask?{controller:'steps',robot:'g1',...(!ownRoom&&room!=='sequence-demo'&&station!=="kitchen"&&!customEnabled?{station}:{})}
             :languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
         }),
       });
+      if(hostedChore&&!isChoreRunId(started.id))throw new Error('The simulator did not return a valid run link.');
       activeRun.current=started.id;setId(started.id);
       history.replaceState(null,'',discoveryUrl(room,started.id));
-    }catch(e){setError(e instanceof Error?e.message:'Discovery could not start.');}
+    }catch(e){
+      const message=e instanceof Error?e.message:'Discovery could not start.';
+      setError(hostedChore&&e instanceof ServiceDown
+        ?message+' The run may have started. Trying again could start a second run.':message);
+    }
     finally{setSubmitting(false);}
   }
 
@@ -203,7 +237,9 @@ export default function Discovery(){
   async function cancel(){
     if(!run||run.status!=='refine'||canceling)return;
     setCanceling(true);setPauseError('');
-    try{await request('/'+run.id+'/cancel',{method:'POST'});}
+    try{await request('/'+run.id+'/cancel',hostedChore
+      ?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}
+      :{method:'POST'});}
     catch(e){setPauseError(e instanceof Error?e.message:'Could not stop the run.');}
     finally{setCanceling(false);}
   }
@@ -238,17 +274,23 @@ export default function Discovery(){
   const blocker=ownRoom&&!own?offline?'Start the simulator first.':'Checking your room…':ownRoom&&!own!.check.ready?'Fix the room first. What to do is listed above.':ownRoom&&!own!.current?'The room has changed since this run.':!task.trim()?'Type a task or pick an example to start.':stepsTask&&!run&&!plan?.steps.length?planError||(plan?.message?plan.question?'Answer the question above first.':'Change the request first. The reason is above.':offline?'Start the simulator first.':'Reading the steps…'):customEnabled&&!languageTask?'Ask to pick up one object, for example “Pick up the small metal lantern.” The prompt does not change the scene.'
     :customEnabled&&!configuration?'Choose every object and a whole-number seed.':customEnabled&&!readyPreview?'Check the robot’s view first, then Discover.':'';
 
-  return <Shell section="teach" page="discover" title="Discover skills" next={run?.status==='passed'?{label:'Compare robots',href:'/?view=workspace'}:undefined}>
+  const title=hostedChore?'G1 tabletop chore':'Discover skills';
+  return <Shell section="teach" page="discover" title={title} next={!hostedChore&&run?.status==='passed'?{label:'Compare robots',href:'/?view=workspace'}:undefined}>
     <div className={'studio discover-grid'+(trace?' with-camera':'')}>
       <section className="panel discover-controls" aria-label="Task and result">
         <div className="panel-body" ref={panel}>
-          {!run&&!live&&<div className="panel-head"><h1>Discover skills</h1>
+          {hostedChore&&<div className="panel-head"><h1>{title}</h1>
+            {!run&&!live&&<p>{CHORE_TASK}</p>}</div>}
+          {!hostedChore&&!run&&!live&&<div className="panel-head"><h1>Discover skills</h1>
             <p>Describe one job for the G1. It works out how to do it in simulation, then proves it from starts it has not seen.</p></div>}
           {offline&&<Offline onRetry={()=>setRetry(n=>n+1)}/>}
           {reconnecting&&<Notice tone="warn" role="status">Reconnecting to the simulator. What you see here may be out of date.</Notice>}
           {error&&<p role="alert">{error}</p>}
-          {(run||live)&&<h1 className="sr-only">Discover skills</h1>}
-          {live&&!run&&<div className="discover-verdict" data-tone="live"><h2><span className="dot" data-tone="live"/>{task?'Starting the run':'Opening the run'}</h2>{task&&<p>“{task}”</p>}</div>}
+          {hostedChore&&choreError&&<Notice tone="warn" role="alert"><p>{choreError}</p>
+            <button type="button" className="link" onClick={()=>{setSetupError('');setLayout(undefined);setRetry(n=>n+1);}}>Retry setup</button>
+          </Notice>}
+          {!hostedChore&&(run||live)&&<h1 className="sr-only">Discover skills</h1>}
+          {live&&!run&&<div role="status" className="discover-verdict" data-tone="live"><h2><span className="dot" data-tone="live"/>{task&&!(hostedChore&&id)?'Starting the run':'Opening the run'}</h2>{task&&<p>“{task}”</p>}</div>}
           {run&&<section aria-label="Discovery progress" className="section">
             <div className="discover-verdict" data-tone={tone}>
               <h2>{run.status==='refine'&&<span className="dot" data-tone={run.paused?'warn':'live'}/>}{heading}</h2>
@@ -281,6 +323,27 @@ export default function Discovery(){
             {backdropSummary&&!unverifiedBackdrop&&<p className="hint">Camera backdrop: {backdropSummary}</p>}
             <a className="hint" href={discoveryUrl(room,run.id)}>Link to this run</a>
           </section>}
+          {hostedChore?<form id="discovery-form" className="section" onSubmit={discover}>
+            {!id&&!submitting&&choreReady&&plan&&<div className="discover-plan">
+              <h2>The plan</h2><StepsList steps={plan.steps} plan/>
+            </div>}
+            <div className="discover-chore-key">
+              <h3>On the tabletop</h3>
+              <ul>
+                <li><i className="chore-mug"/>Blue cylinder · mug</li>
+                <li><i className="chore-sponge"/>Yellow block · sponge</li>
+                <li><i className="chore-sink"/>Grey block · sink</li>
+                <li><i className="chore-table"/>Brown platform · table</li>
+              </ul>
+              <p className="hint">The simulated G1 uses a supported gripper at one work surface.</p>
+            </div>
+            {recent.length>0&&<Fold title="Your recent runs" value={String(recent.length)}>
+              <ul className="discover-recent">{recent.map(r=><li key={r.id}>
+                <a href={discoveryUrl(choreLaunch.room,r.id)}>{new Date(r.at).toLocaleString()}</a>
+                <span className="badge" data-tone={r.status==='passed'?'ok':'bad'}>{r.passed}/{r.total} unseen starts</span>
+              </li>)}</ul>
+            </Fold>}
+          </form>:<>
           <form id="discovery-form" className="section" onSubmit={discover}>
             {(run||live)&&<h2>{live?'What it was asked':'Teach something else'}</h2>}
             <div className="seg" role="group" aria-label="Discovery room">{rooms.map(name=><button key={name} type="button" aria-pressed={name===room}
@@ -376,14 +439,23 @@ export default function Discovery(){
                 cupboard and lift tasks. New tasks may not converge; the verified examples are a starting point.</p>
             </Fold>}
           </div>
+          </>}
         </div>
         <div className="panel-foot">
-          {live?<div className="row">
-              <button type="button" className="grow" disabled={!run||changingPause||run.progress.stage==='finalizing'} onClick={()=>void togglePause()}>
-                {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?run?.progress.stage==='revalidate'?' checks':'':' search')}</button>
+          {hostedChore&&id&&error?<div className="row">
+            <button className="primary grow" type="button" onClick={()=>{setError('');setReadRetry(n=>n+1);}}>Retry loading run</button>
+            <a href={choreHref} className="btn">Open Chore</a>
+          </div>:live?<div className="row">
+              {!hostedChore&&<button type="button" className="grow" disabled={!run||changingPause||run.progress.stage==='finalizing'} onClick={()=>void togglePause()}>
+                {run?.paused?<Play size={16} aria-hidden="true"/>:<Pause size={16} aria-hidden="true"/>}{(run?.paused?'Resume':'Pause')+(several?run?.progress.stage==='revalidate'?' checks':'':' search')}</button>}
               <button type="button" disabled={!run||canceling} onClick={()=>void cancel()}><Square size={14} aria-hidden="true"/>{canceling?'Stopping…':'Stop run'}</button>
             </div>
-            :<>{blocker&&<p className="hint" id="discover-blocker">{blocker}</p>}
+            :hostedChore?run?<a className="btn" href={choreHref}>Set up another run</a>:<>
+              {!choreReady&&<p className="hint" role="status">{choreError?'Retry setup before starting the chore.':layout?'Reading the steps…':'Loading the tabletop…'}</p>}
+              <button type="submit" form="discovery-form" className="primary" disabled={!choreReady}>
+                {error?'Try starting again':'Discover'}
+              </button>
+            </>:<>{blocker&&<p className="hint" id="discover-blocker">{blocker}</p>}
               {customEnabled&&!blocker&&<p className="hint">Ready: {setup}</p>}
               <div className="row">
                 {customEnabled&&<button type="button" className={'grow'+(readyPreview?'':' primary')} disabled={sceneControlsLocked||!configuration} onClick={()=>void capturePreview()}>
@@ -413,6 +485,9 @@ export default function Discovery(){
               :live?<><RotateCcw className="spin" size={26} aria-hidden="true"/><p>The replay appears here when the run finishes.</p></>
               :<><Box size={30} aria-hidden="true"/><p>Choose the objects, then look through the robot’s camera before it starts.</p></>}</div>}
           </section>}
+          {hostedChore&&!layout&&<div className="stage-message"><Box size={32} aria-hidden="true"/>
+            <p>{setupError||error?'The tabletop could not load.':reconnecting?'Waiting for the saved run…':'Loading the tabletop…'}</p>
+          </div>}
           {ownRoom&&!layout&&!offline&&<div className="stage-message"><Box size={36} aria-hidden="true"/><h2>{own?'This room is not ready yet':'Checking your room'}</h2><p>{own?'The list on the left says what to fix.':'Sizes, contact and stability are tested in simulation first.'}</p></div>}
           {drawScene&&<>
             <div ref={host} className="discover-canvas"/>
@@ -444,7 +519,7 @@ export default function Discovery(){
           <input aria-label="Scrub replay" type="range" min={0} max={end} step="any" value={playhead}
             onChange={e=>playback({type:'scrub',time:e.currentTarget.valueAsNumber})}/>
           <output>{playhead.toFixed(1)} / {end.toFixed(1)} s</output>
-          {!!run?.wrist_attempts?.length&&<div className="discover-track"><ReuiSelect id="discovery-track" aria-label="Replay track" value={attempt}
+          {!hostedChore&&!!run?.wrist_attempts?.length&&<div className="discover-track"><ReuiSelect id="discovery-track" aria-label="Replay track" value={attempt}
             onChange={e=>{setAttempt(Number(e.currentTarget.value));playback({type:'reset'});}}>
             <option value={-1}>Nominal result</option>
             {run.wrist_attempts.map((_,i)=><option key={i} value={i}>Wrist attempt {i+1}</option>)}

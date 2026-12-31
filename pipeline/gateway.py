@@ -14,7 +14,7 @@ import re
 from tempfile import TemporaryDirectory
 import zlib
 
-from . import hosted_arm
+from . import hosted_arm, worker_routes
 from .visitor_blob import MAX_SNAPSHOT, restore_files
 
 ENDPOINT = "/_morpheus/visitor-v1"
@@ -31,7 +31,7 @@ def visitor_route(path, method):
 
 
 def request_files(saved, path):
-    if path in WRITE_ROUTES:
+    if path in WRITE_ROUTES or path in worker_routes.SCENE_ROUTES:
         names = ["scene.json"]
     elif path == "/api/tasks":
         names = [key for key in saved if key.startswith("rollouts/")]
@@ -62,10 +62,15 @@ def dispatch(handler):
         context = json.loads(raw)
         path, method = context["path"], context["method"]
         if (not re.fullmatch(r"/api/[a-zA-Z0-9_./-]+", path) or ".." in path
-                or not (hosted_arm.ROUTE.fullmatch(path) or visitor_route(path, method) or (method == "POST" and path in BINARY_ROUTES))):
+                or not (worker_routes.worker_path(path) or hosted_arm.ROUTE.fullmatch(path) or visitor_route(path, method) or (method == "POST" and path in BINARY_ROUTES))):
             raise ValueError
         body = json.dumps(context.get("body"), separators=(",", ":"), ensure_ascii=False,
                           allow_nan=False).encode()
+        if worker_routes.worker_path(path):
+            if len(body) > worker_routes.MAX_BODY:
+                return handler._json(413, {"error": "Worker request too large"})
+            return worker_routes.dispatch(handler, path, method, context["owner"], context.get("body"),
+                                          context.get("query", {}), context.get("files", {}))
         if hosted_arm.ROUTE.fullmatch(path):
             owner = context["owner"]
             if not re.fullmatch("[a-f0-9]{64}", owner) or len(body) > hosted_arm.MAX_BODY:

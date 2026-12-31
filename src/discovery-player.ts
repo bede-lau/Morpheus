@@ -55,6 +55,7 @@ export type Evidence={placed?:boolean;place_distance_m?:number;place_height_erro
   object?:{shape?:string;size?:number[];mass?:number}|null;
   hinge?:{side?:string;damping?:number;friction?:number;handle_height?:number}|null};
 export type Run={id:string;room:Room;task:string;status:'passed'|'failed'|'refine';frames:DiscoveryFrame[];
+  hosted_scene?:Scene;
   room_revision?:{id:string;name:string;revision:number;digest:string};
   paused?:boolean;goals?:Goal[];kind?:'push'|'manipulation'|'semantic-lift'|'steps';steps?:Step[];stop?:StepStop|null;evidence?:Evidence|null;
   controller?:'search'|'vision'|'steps';station?:string;reuse_skip_reason?:string;

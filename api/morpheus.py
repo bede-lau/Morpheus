@@ -18,7 +18,7 @@ os.environ.setdefault("MORPHEUS_COLLIDER_PATH", str(ROOT / "output/kitchen/colli
 os.environ.setdefault("MORPHEUS_MESH_CACHE", "/tmp/morpheus-mesh-grid.npz")
 
 from pipeline.hosted import HostedHandler
-from pipeline import railway_proxy
+from pipeline import railway_proxy, worker_routes
 from pipeline.visitor_blob import SnapshotConflict, VisitorBlob, read_files, restore_files
 
 LOG = logging.getLogger("morpheus.api")
@@ -32,6 +32,7 @@ class FunctionRequest(HostedHandler):
     def __init__(self, environ, path, visitor_directory):
         self.path = path
         self.command = environ["REQUEST_METHOD"]
+        self.worker_query = worker_routes.parameters(environ.get("QUERY_STRING", ""))
         self.visitor_directory = Path(visitor_directory)
         self.headers = Message()
         for key, value in environ.items():
@@ -103,10 +104,16 @@ def app(environ, start_response):
         with TemporaryDirectory(prefix="morpheus-visitor-") as directory:
             req = FunctionRequest(environ, path, directory)
             host = os.environ.get("MORPHEUS_RAILWAY_HOST")
-            # Experiment previews need the visitor's local Blob snapshot. Railway
-            # does not receive the visitor token or a persistent experiment store.
+            # Older clients still use the read-only serverless preview path.
             experiment = path == "/api/experiments" or path.startswith("/api/experiments/")
-            remote = host and not experiment and path not in railway_proxy.LOCAL_ROUTES and method != "OPTIONS"
+            worker = req.headers.get("X-Morpheus-Worker") == "1"
+            if not host and method != "OPTIONS" and worker_routes.worker_path(path) and (worker or not experiment):
+                if path == worker_routes.STATUS and method in {"GET", "HEAD"}:
+                    req._json(200, {"experiments": False, "discovery": False})
+                    start_response(req.status, req.response_headers)
+                    return [b"" if method == "HEAD" else req.wfile.getvalue()]
+                return failure(start_response, "503 Service Unavailable", "Hosted workers are unavailable.")
+            remote = host and (not experiment or worker) and path not in railway_proxy.LOCAL_ROUTES and method != "OPTIONS"
             if method == "POST":
                 try:
                     req.unpack_body()

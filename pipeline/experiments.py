@@ -72,11 +72,15 @@ def digest(value):
     ).hexdigest()
 
 
-def write(path, value):
+def write(path, value, *, limit=None):
+    data = json.dumps(value, allow_nan=False).encode()
+    if limit is not None and len(data) > limit:
+        raise ValueError("Experiment storage limit reached")
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, allow_nan=False))
+    temporary.write_bytes(data)
     temporary.replace(path)
+    return len(data)
 
 
 def defaults(scene_path=None):
@@ -265,7 +269,10 @@ def freeze(body, scene_path=None):
         assetIds=[a["id"] for a in assets],
     )
     # Freeze the full room so a saved experiment never reads a later edited scene.
-    out["room"] = EnvironmentStore().snapshot()["scene"]
+    snapshot = EnvironmentStore().snapshot()
+    if snapshot.get("revision", out["environmentRevision"]) != out["environmentRevision"]:
+        raise ValueError("Room revision changed. Reload configuration.")
+    out["room"] = snapshot["scene"]
     world = World(out["room"])
     if world.mesh is None:
         raise ValueError("Download the companion collider before evaluating scenarios")
@@ -566,7 +573,7 @@ def _proxy_hits(config, scenario, obj, radius, dz, previous, center, t):
             if other["id"] == obj["id"]:
                 continue
             ox, oy, oz = other["position"]
-            sx, sy, sz = other["asset"]["dimensions"]
+            sz = other["asset"]["dimensions"][2]
             if (
                 abs(px - ox)
                 < radius + (other["bounds"][2] - other["bounds"][0]) / 2
@@ -821,7 +828,39 @@ def summary(results):
     return out
 
 
+def verify_assets(config):
+    from .simready import CACHE
+
+    for asset, expected in config.get("assetHashes", {}).items():
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", asset):
+            raise ValueError("Invalid prepared asset ID")
+        mesh = CACHE / "prepared" / asset / "model.glb"
+        if not mesh.is_file() or hashlib.sha256(mesh.read_bytes()).hexdigest() != expected:
+            raise ValueError("Prepared asset missing or changed. Start a new experiment.")
+
+
+def verify_dependencies(config):
+    if (
+        "implementation" in config
+        and config["implementation"] != implementation_identity()
+    ):
+        raise ValueError(
+            "Evaluator code or dependency versions changed; start a new experiment"
+        )
+    verify_assets(config)
+    if "colliderSha256" in config:
+        from .room_mesh import GLB
+
+        if (
+            hashlib.sha256(GLB.read_bytes()).hexdigest()
+            != config["colliderSha256"]
+        ):
+            raise ValueError("Companion collider changed")
+
+
 class Store:
+    verify_replay_assets = False
+
     def __init__(self, root=ROOT, scene_path=None):
         self.root = Path(root)
         self.scene_path = scene_path
@@ -831,32 +870,46 @@ class Store:
             raise ValueError("Invalid experiment ID")
         return self.root / ident
 
-    def get(self, ident):
-        root = self.path(ident)
-        state = json.loads((root / "state.json").read_text())
-        results = []
-        for p in sorted(root.glob("trial-*.json")):
-            results.append(json.loads(p.read_text()))
-        # Only the campaign whose worker holds LOCK is still running; any other
-        # stored "running" state is an orphan left by a restart.
-        owns = (
+    def _running(self, ident):
+        return (
             LOCK.locked()
             and ACTIVE.get("root") == str(self.root.resolve())
             and ACTIVE.get("id") == ident
         )
-        if state.get("status") == "running" and not owns:
-            state["status"] = "interrupted"
-        state["results"] = [
-            {k: v for k, v in r.items() if k != "envelope"} for r in results
-        ]
+
+    def get(self, ident):
+        root = self.path(ident)
+        state = json.loads((root / "state.json").read_text())
+        if state.get("status") == "running" and not self._running(ident):
+            # A worker may have published its terminal state and released
+            # the lease just after the first read.
+            state = json.loads((root / "state.json").read_text())
+            if state.get("status") == "running" and not self._running(ident):
+                state["status"] = "interrupted"
+        results = []
+        for p in sorted(root.glob("trial-*.json")):
+            row = json.loads(p.read_text())
+            row.pop("envelope", None)
+            results.append(row)
+        state["results"] = results
         state["summary"] = summary(results)
         return state
+
+    def _admit(self, root, config, *, resume):
+        """Hosted stores reserve worker capacity before publishing a campaign."""
+
+    def _artifact(self, path, value):
+        write(path, value)
+
+    def _release(self):
+        LOCK.release()
 
     def start(self, body, ident=None):
         if not LOCK.acquire(blocking=False):
             raise ValueError("An experiment is already running")
         try:
-            if ident:
+            resume = ident is not None
+            if resume:
                 root = self.path(ident)
                 config = json.loads((root / "config.json").read_text())
                 if (
@@ -868,7 +921,9 @@ class Store:
                 config = freeze(body, self.scene_path)
                 ident = uuid.uuid4().hex
                 root = self.path(ident)
-                write(root / "config.json", config)
+            self._admit(root, config, resume=resume)
+            if not resume:
+                self._artifact(root / "config.json", config)
             (root / "cancel").unlink(missing_ok=True)
             write(
                 root / "state.json",
@@ -888,7 +943,7 @@ class Store:
             if ACTIVE.get("id") == ident:
                 ACTIVE["root"] = None
                 ACTIVE["id"] = None
-            LOCK.release()
+            self._release()
             raise
 
     def run(self, ident, config):
@@ -897,42 +952,17 @@ class Store:
         rejected = 0
         status = "completed"
         try:
-            if (
-                "implementation" in config
-                and config["implementation"] != implementation_identity()
-            ):
-                raise ValueError(
-                    "Evaluator code or dependency versions changed; start a new experiment"
-                )
-            from .simready import CACHE
-
-            for asset, expected in config.get("assetHashes", {}).items():
-                if (
-                    hashlib.sha256(
-                        (CACHE / "prepared" / asset / "model.glb").read_bytes()
-                    ).hexdigest()
-                    != expected
-                ):
-                    raise ValueError("Prepared asset changed; start a new experiment")
-            if "colliderSha256" in config:
-                from .room_mesh import GLB
-
-                if (
-                    hashlib.sha256(GLB.read_bytes()).hexdigest()
-                    != config["colliderSha256"]
-                ):
-                    raise ValueError("Companion collider changed")
+            verify_dependencies(config)
             for i in range(config["repetitions"]):
                 if (root / "cancel").exists():
                     status = "cancelled"
                     break
                 scenario_path = root / f"scenario-{i:04}.json"
-                scenario = (
-                    json.loads(scenario_path.read_text())
-                    if scenario_path.exists()
-                    else sample(config, i)
-                )
-                write(scenario_path, scenario)
+                if scenario_path.exists():
+                    scenario = json.loads(scenario_path.read_text())
+                else:
+                    scenario = sample(config, i)
+                    self._artifact(scenario_path, scenario)
                 rejected += scenario["rejections"]
                 write(
                     root / "state.json",
@@ -968,7 +998,7 @@ class Store:
                                 "status": "error",
                                 "error": str(exc),
                             }
-                        write(path, result)
+                        self._artifact(path, result)
             write(
                 root / "state.json",
                 {
@@ -989,7 +1019,7 @@ class Store:
             if ACTIVE.get("id") == ident and ACTIVE.get("root") == str(self.root.resolve()):
                 ACTIVE["root"] = None
                 ACTIVE["id"] = None
-            LOCK.release()
+            self._release()
 
 
 def _prepare_collider(handler):
@@ -999,16 +1029,17 @@ def _prepare_collider(handler):
         prepare()
 
 
-def handle(handler, method, path, body=None):
+def handle(handler, method, path, body=None, *, store=None):
     """Shared local/hosted routes; hosted owner root is supplied by prepare_visitor."""
-    if not path.startswith("/api/experiments"):
+    if path != "/api/experiments" and not path.startswith("/api/experiments/"):
         return False
     serverless = is_serverless() or not getattr(handler, "supports_background_work", True)
     root = getattr(handler, "experiment_root", ROOT)
     scene_path = getattr(handler, "scene_path", None)
     if scene_path and not Path(scene_path).exists():
         scene_path = getattr(handler, "scene_fallback", None)
-    store = Store(root, scene_path)
+    if store is None:
+        store = Store(root, scene_path)
     try:
         parts = path.strip("/").split("/")
         if path == "/api/experiments/defaults" and method == "GET":
@@ -1081,6 +1112,8 @@ def handle(handler, method, path, body=None):
             ):
                 trial = json.loads((folder / (parts[3] + ".json")).read_text())
                 config = json.loads((folder / "config.json").read_text())
+                if store.verify_replay_assets:
+                    verify_assets(config)
                 result = {
                     "trial": trial,
                     "scenario": json.loads(
