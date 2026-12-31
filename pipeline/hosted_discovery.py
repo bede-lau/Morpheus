@@ -211,9 +211,10 @@ def _interrupted_progress(folder, run):
             return dict(run, frames=_extend_poses(run["frames"], update["frames"]))
         # During held starts the nominal recording is immutable. An older
         # checkpoint must never replace a later observation in the archive.
-        if ((not confirmed and stage != "revalidate") or not update["frames"]
+        frozen_stages = ("revalidate", "finalizing")
+        if ((not confirmed and stage not in frozen_stages) or not update["frames"]
                 or (run["frames"] and update["frames"][-1]["time"] < run["frames"][-1]["time"])
-                or (run["progress"]["stage"] == "revalidate" and update["frames"] != run["frames"])):
+                or (run["progress"]["stage"] in frozen_stages and update["frames"] != run["frames"])):
             return run
         checks = update["revalidation"]
         cases = checks["cases"]

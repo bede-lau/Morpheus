@@ -364,6 +364,31 @@ def test_lost_lease_recovers_completed_progress_without_authorizing_reuse(tmp_pa
     assert not work.exists() and not (folder / h.LIBRARY).exists()
 
 
+@pytest.mark.parametrize("archived_stage, replace_motion", [
+    ("revalidate", False), ("revalidate", True), ("finalizing", True),
+])
+def test_finalizing_checkpoint_is_evidence_only(tmp_path, archived_stage, replace_motion):
+    folder = archived(tmp_path, OWNER, 1)
+    update = h._read_replay(folder / "run.json")
+    update.update(status="refine", progress={"stage": "finalizing"},
+                  steps=[{"text": label, "state": "verified"} for label in ("Mug", "Sponge")])
+    checks = update["revalidation"]
+    prior = dict(checks, cases=checks["cases"][:2], passed=2, as_is=2)
+    saved = dict(update, progress={"stage": archived_stage}, revalidation=prior)
+    h._save(folder, saved)
+    if replace_motion:
+        update["frames"] = [dict(update["frames"][0], time=1)]
+    work = folder / "work"
+    work.mkdir()
+    (work / h.LIBRARY).write_text("{}")
+    h._write(work / "progress.json", json.dumps(update).encode())
+    code, result = call(tmp_path, "/" + folder.name)
+    assert code == 200 and result["status"] == "failed" and result["failure_code"] == "interrupted"
+    assert result["revalidation"] == (prior if replace_motion else checks)
+    assert result["frames"] == saved["frames"]
+    assert not h._verified(result) and not list(folder.rglob(h.LIBRARY))
+
+
 @pytest.mark.parametrize("change, accepted", [
     ({}, True),
     ({"success": False, "mode": None, "failure_code": "grasp_miss"}, True),
