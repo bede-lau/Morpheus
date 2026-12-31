@@ -31,6 +31,10 @@ class Busy(Exception):
     pass
 
 
+class RequestConflict(Exception):
+    pass
+
+
 def _at_limit(data):
     return data.get("status") == "error" and (
         data.get("errorCode") == "storage_limit"
@@ -57,6 +61,8 @@ class HostedStore(experiments.Store):
 
     verify_replay_assets = True
     lease = None
+    request_key = None
+    request_digest = None
 
     def path(self, ident):
         folder = super().path(ident)
@@ -64,7 +70,71 @@ class HostedStore(experiments.Store):
             raise FileNotFoundError()
         return folder
 
+    def _acknowledgement(self, ident):
+        state = self.path(ident) / "state.json"
+        status = json.loads(state.read_bytes())["status"]
+        if status == "running" and not self._running(ident):
+            status = json.loads(state.read_bytes())["status"]
+            if status == "running" and not self._running(ident):
+                status = "interrupted"
+        return {"id": ident, "status": status}
+
+    def lookup(self, key, digest=None):
+        # There are at most MAX_PER_OWNER campaigns. Keeping the receipt beside
+        # its archive also gives it exactly the archive's lifetime.
+        if not self.root.is_dir():
+            return None
+        for folder in self.root.iterdir():
+            if not ID.fullmatch(folder.name) or folder.is_symlink():
+                continue
+            marker = folder / (".request-" + key)
+            if not marker.is_file() or marker.is_symlink():
+                continue
+            try:
+                result = self._acknowledgement(folder.name)
+                expected = json.loads(marker.read_bytes())
+            except FileNotFoundError:
+                # Removed by retention or not yet published by Store.start.
+                continue
+            if digest is not None and expected != digest:
+                raise RequestConflict
+            return result
+        return None
+
     def get(self, ident):
+        try:
+            return self._verified_report(ident)
+        except (FileNotFoundError, KeyError, TypeError, ValueError, RecursionError):
+            # A damaged layout can prevent reconstruction of interrupted progress.
+            # Only offer the intact, independently stored trial rows in that case.
+            folder = self.path(ident)
+            state = json.loads((folder / "state.json").read_bytes())
+            if state.get("status") != "running" or self._running(ident):
+                raise
+            rows = []
+            for path in sorted(folder.glob("trial-*.json")):
+                row = json.loads(path.read_bytes())
+                expected = (
+                    f"trial-{row['scenario']:04}-{row['task']}-{row['robot']}.json"
+                )
+                if path.name != expected:
+                    raise ValueError(
+                        "Trial does not match its saved identity"
+                    ) from None
+                row.pop("envelope", None)
+                rows.append(row)
+            return {
+                "id": ident,
+                "status": "error",
+                "total": state.get("total"),
+                "resumable": False,
+                "error": "A saved scenario is missing or damaged. Export the "
+                "recorded trials as CSV and start a new experiment.",
+                "results": rows,
+                "summary": experiments.summary(rows),
+            }
+
+    def _verified_report(self, ident):
         report = super().get(ident)
         if report["status"] == "completed" and "generationExhausted" in report:
             # Completed layouts that exhausted generation legitimately have no
@@ -72,9 +142,15 @@ class HostedStore(experiments.Store):
             trials = report["total"]
             if report["generationExhausted"]:
                 config = json.loads((self.path(ident) / "config.json").read_bytes())
-                trials -= report["generationExhausted"] * len(config["tasks"]) * len(config["robots"])
+                trials -= (
+                    report["generationExhausted"]
+                    * len(config["tasks"])
+                    * len(config["robots"])
+                )
             if len(report["results"]) != trials:
-                raise ValueError("Saved experiment is incomplete. A trial record is missing or unexpected.")
+                raise ValueError(
+                    "Saved experiment is incomplete. A trial record is missing or unexpected."
+                )
         return report
 
     def send_export(self, handler, ident):
@@ -102,12 +178,18 @@ class HostedStore(experiments.Store):
             archive.write(b'{"config": ')
             repetitions = record(folder / "config.json")
             archive.write(b', "report": ')
-            report = self.get(ident)
+            report = self._verified_report(ident)
             archive.write(experiments.encode(report, compact=True))
             archive.write(b', "scenarios": [')
             paths = sorted(folder.glob("scenario-*.json"))
-            if report["status"] == "completed" and repetitions is not None and len(paths) != repetitions:
-                raise ValueError("Saved experiment is missing a scenario or has unexpected layouts.")
+            if (
+                report["status"] == "completed"
+                and repetitions is not None
+                and len(paths) != repetitions
+            ):
+                raise ValueError(
+                    "Saved experiment is missing a scenario or has unexpected layouts."
+                )
             if report.get("sampledScenarios", 0) > len(paths) or any(
                 row["scenario"] >= len(paths) for row in report["results"]
             ):
@@ -267,6 +349,12 @@ class HostedStore(experiments.Store):
             ) from exc
         if path.name == "config.json":
             (path.parent / ".hosted").touch()
+            if self.request_key:
+                # Store.start publishes state.json only after the receipt and
+                # frozen config are durable, and only then starts evaluation.
+                experiments.write(
+                    path.parent / (".request-" + self.request_key), self.request_digest
+                )
         self.remaining -= size
         if not trial:
             self.export -= size
@@ -280,6 +368,8 @@ class HostedStore(experiments.Store):
 
     def start(self, body, ident=None):
         result = super().start(body, ident)
+        if self.request_key:
+            return self._acknowledgement(result["id"])
         return {**result, "maxIdleDays": RETENTION_DAYS}
 
 
@@ -317,6 +407,41 @@ def _snapshot(files, scratch):
     return path
 
 
+def _with_scene(proxy, store, path, method, body, files):
+    with tempfile.TemporaryDirectory(prefix="experiment-") as scratch:
+        store.scene_path = _snapshot(files, scratch)
+        token = landmarks.visitor_scene_path.set(store.scene_path)
+        try:
+            return experiments.handle(proxy, method, path, body, store=store)
+        finally:
+            landmarks.visitor_scene_path.reset(token)
+
+
+def _launch_once(proxy, store, body, files):
+    # Only serialize the initial publication, never the evaluation or the
+    # socket write. Recheck after waiting for a competing process to publish.
+    base = store.root.parent
+    base.mkdir(parents=True, exist_ok=True)
+    with (base / ".launch").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        existing = store.lookup(store.request_key, store.request_digest)
+        if existing:
+            return 200, existing
+        replies = []
+        proxy._json = lambda code, data: replies.append((code, data))
+        _with_scene(proxy, store, PREFIX, "POST", body, files)
+        return replies[0]
+
+
+def _send_receipt(handler, status, result):
+    try:
+        return handler._json(status, result)
+    except (BrokenPipeError, ConnectionResetError):
+        # The caller can recover the receipt by GET. A disconnected socket
+        # cannot accept another reply and does not imply a storage failure.
+        return None
+
+
 def dispatch(
     handler,
     root: Path,
@@ -339,7 +464,12 @@ def dispatch(
         ("POST", "/preview"),
         ("POST", ""),
     )
-    if not snapshot and (not route or not ID.fullmatch(route.split("/")[1])):
+    lookup = re.fullmatch(r"/requests/([0-9a-f]{32})", route)
+    if (
+        not snapshot
+        and not lookup
+        and (not route or not ID.fullmatch(route.split("/")[1]))
+    ):
         return handler._json(400, {"error": "Invalid experiment ID"})
     if method not in ("GET", "POST") or "//" in route or route.endswith("/"):
         return handler._json(404, {"error": "Unknown experiment route"})
@@ -358,11 +488,41 @@ def dispatch(
         if hook and hook() is False:
             raise Busy("Companion collider unavailable")
 
-    # Leave cancellation available even while all snapshot/download slots are in use.
-    limited = not (method == "POST" and route.endswith("/cancel"))
-    if limited and not REQUESTS.acquire(blocking=False):
-        return handler._json(503, {"error": "Experiment service busy"})
+    acquired = False
     try:
+        store = HostedStore(folder)
+        if lookup:
+            if method != "GET" or files:
+                return handler._json(400, {"error": "Expected a request ID lookup"})
+            receipt = store.lookup(lookup[1])
+            if receipt is None:
+                return handler._json(404, {"error": "Experiment request not found"})
+            return _send_receipt(handler, 200, receipt)
+        if body and "clientRequestId" in body:
+            key = body["clientRequestId"]
+            if (
+                route
+                or method != "POST"
+                or not isinstance(key, str)
+                or not ID.fullmatch(key)
+            ):
+                return handler._json(400, {"error": "Invalid clientRequestId"})
+            if experiments.is_serverless() or not getattr(
+                handler, "supports_background_work", True
+            ):
+                return handler._json(503, {"error": experiments.SERVERLESS_ERROR})
+            body = json.loads(_encode(body))
+            store.request_key = body.pop("clientRequestId")
+            store.request_digest = experiments.digest(body)
+            receipt = store.lookup(key, store.request_digest)
+            if receipt:
+                return _send_receipt(handler, 200, receipt)
+
+        # Leave cancellation and receipts available when all export slots are in use.
+        if not (method == "POST" and route.endswith("/cancel")):
+            acquired = REQUESTS.acquire(blocking=False)
+            if not acquired:
+                return handler._json(503, {"error": "Experiment service busy"})
         proxy = SimpleNamespace(
             _json=handler._json,
             _send=getattr(handler, "_send", None),
@@ -370,22 +530,14 @@ def dispatch(
             prepare_plan=prepare,
         )
         if not snapshot:
-            return experiments.handle(
-                proxy, method, path, body, store=HostedStore(folder)
-            )
-        with tempfile.TemporaryDirectory(prefix="experiment-") as scratch:
-            scene = _snapshot(files, scratch)
-            token = landmarks.visitor_scene_path.set(scene)
-            try:
-                return experiments.handle(
-                    proxy,
-                    method,
-                    path,
-                    json.loads(_encode(body)),
-                    store=HostedStore(folder, scene),
-                )
-            finally:
-                landmarks.visitor_scene_path.reset(token)
+            return experiments.handle(proxy, method, path, body, store=store)
+        if store.request_key:
+            return _send_receipt(handler, *_launch_once(proxy, store, body, files))
+        return _with_scene(proxy, store, path, method, json.loads(_encode(body)), files)
+    except RequestConflict:
+        return handler._json(
+            409, {"error": "clientRequestId already used for a different configuration"}
+        )
     except Busy as exc:
         return handler._json(503, {"error": str(exc)})
     except (
@@ -400,5 +552,5 @@ def dispatch(
     except OSError:
         return handler._json(503, {"error": "Experiment storage unavailable"})
     finally:
-        if limited:
+        if acquired:
             REQUESTS.release()

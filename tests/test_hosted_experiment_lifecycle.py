@@ -225,7 +225,7 @@ def _pause_after_first_trial(root, sender):
     with sender, pytest.MonkeyPatch.context() as patch:
         request = _client(root, patch)
         patch.setattr(experiments, "evaluate", evaluate)
-        ident = request(body=_config())["id"]
+        ident = request(body=dict(_config(), clientRequestId="e" * 32))["id"]
         assert second.wait(5)
         sender.send(ident)
         blocked.wait(60)
@@ -266,6 +266,10 @@ def test_process_lease_and_recovery_after_worker_death(
             worker.join(timeout=5)
     assert worker.exitcode is not None and worker.exitcode < 0
     assert request_api(path)["status"] == "interrupted"
+    receipt = {"id": ident, "status": "interrupted"}
+    assert request_api("/requests/" + "e" * 32) == receipt
+    assert request_api(body=dict(_config(), clientRequestId="e" * 32)) == receipt
+    assert not resumed
     assert request_api(path + "/resume", body={})["id"] == ident
     _wait_for_worker()
     completed = request_api(path)
@@ -611,7 +615,9 @@ def test_resume_rejects_damaged_layout_before_publishing_running(
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
 
 
-def test_missing_trial_cannot_produce_a_complete_report(request_api, tmp_path, monkeypatch):
+def test_missing_trial_cannot_produce_a_complete_report(
+    request_api, tmp_path, monkeypatch
+):
     monkeypatch.setattr(experiments, "evaluate", _trial)
     ident = request_api(body=_config())["id"]
     _wait_for_worker()
@@ -667,3 +673,103 @@ def test_damaged_frozen_scenario_blocks_replay_and_export_but_preserves_rows(
         assert "scenario" in request_api(path, status=400)["error"].lower()
     assert len(request_api(key + "/csv")) == 2
     assert request_api(key)["summary"]["cup/stretch"]["evaluated"] == 2
+
+
+@pytest.mark.parametrize("damage", ["hash", "missing", "truncated"])
+def test_interrupted_layout_damage_preserves_intact_trial_rows(
+    request_api, tmp_path, damage
+):
+    folder = _stored(tmp_path, OWNER, 14, "running")
+    key = "/" + folder.name
+    for i in range(2):
+        scenario = _sample(_config(), i)
+        scenario["hash"] = experiments.digest(scenario)
+        experiments.write(
+            folder / f"trial-{i:04}-cup-stretch.json",
+            _trial(_config(), scenario, "cup", "stretch"),
+        )
+        experiments.write(folder / f"scenario-{i:04}.json", scenario)
+    damaged = folder / "scenario-0001.json"
+    if damage == "hash":
+        payload = json.loads(damaged.read_bytes())
+        payload["objects"].append({"id": "changed"})
+        experiments.write(damaged, payload)
+    elif damage == "missing":
+        damaged.unlink()
+    else:
+        damaged.write_bytes(b'{"index":')
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+
+    report = request_api(key)
+    assert report["status"] == "error" and report["resumable"] is False
+    assert "CSV" in report["error"]
+    assert report["summary"]["cup/stretch"]["evaluated"] == 2
+    assert [row["scenario"] for row in request_api(key + "/csv")] == ["0", "1"]
+    assert request_api(key + "/trial-0000-cup-stretch")["scenario"]["index"] == 0
+    request_api(
+        key + "/trial-0001-cup-stretch", status=404 if damage == "missing" else 400
+    )
+    request_api(key + "/export", status=400)
+    request_api(key + "/resume", body={}, status=400)
+    for path in ("", "/csv", "/export", "/trial-0000-cup-stretch"):
+        request_api(key + path, owner=OTHER, status=404)
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+
+def test_interrupted_partial_report_rejects_mismatched_trial_identity(
+    request_api, tmp_path
+):
+    folder = _stored(tmp_path, OWNER, 11, "running")
+    bad = _trial(_config(), _sample(_config(), 1), "cup", "stretch")
+    experiments.write(folder / "trial-0000-cup-stretch.json", bad)
+    for route in ("", "/csv", "/export"):
+        request_api("/" + folder.name + route, status=400)
+
+
+def test_damaged_layout_and_missing_trial_only_count_surviving_rows(
+    request_api, tmp_path
+):
+    folder = _stored(tmp_path, OWNER, 15, "running")
+    key = "/" + folder.name
+    experiments.write(
+        folder / "state.json", {"id": folder.name, "status": "running", "total": 2}
+    )
+    # Only trial 1 survived and its layout is missing. Do not invent a row for trial 0.
+    experiments.write(
+        folder / "trial-0001-cup-stretch.json",
+        _trial(_config(), _sample(_config(), 1), "cup", "stretch"),
+    )
+    report = request_api(key)
+    assert report["status"] == "error" and report["resumable"] is False
+    assert report["total"] == 2 and report["summary"]["cup/stretch"]["evaluated"] == 1
+    assert [row["scenario"] for row in request_api(key + "/csv")] == ["1"]
+    assert "envelope" not in report["results"][0]
+    request_api(key + "/trial-0000-cup-stretch", status=404)
+    request_api(key + "/export", status=400)
+    request_api(key + "/resume", body={}, status=400)
+
+
+def test_validated_worker_fingerprint_can_resume(request_api, tmp_path, monkeypatch):
+    folder = _stored(tmp_path, OWNER, 12, "running")
+    config = _config()
+    config["implementation"] = experiments.implementation_identity()
+    config["hash"] = experiments.digest(config)
+    experiments.write(folder / "config.json", config)
+    scenario = _sample(config, 0)
+    scenario["hash"] = experiments.digest(scenario)
+    experiments.write(folder / "scenario-0000.json", scenario)
+    experiments.write(
+        folder / "trial-0000-cup-stretch.json",
+        _trial(config, scenario, "cup", "stretch"),
+    )
+    evaluated = []
+
+    def evaluate(cfg, layout, task, robot):
+        evaluated.append(layout["index"])
+        return _trial(cfg, layout, task, robot)
+
+    monkeypatch.setattr(experiments, "evaluate", evaluate)
+    request_api(f"/{folder.name}/resume", body={})
+    _wait_for_worker()
+    assert evaluated == [1]
+    assert request_api("/" + folder.name)["status"] == "completed"

@@ -9,7 +9,9 @@ const randomVisitor = () => Array.from(crypto.getRandomValues(new Uint8Array(32)
 const localVisitor = () => {
   try {
     const stored = localStorage.getItem(visitorKey);
-    const visitor = stored && /^[0-9a-f]{64}$/.test(stored) ? stored : randomVisitor();
+    // Existing saves remain readable even if the browser can no longer write.
+    if (stored && /^[0-9a-f]{64}$/.test(stored)) return stored;
+    const visitor = randomVisitor();
     localStorage.setItem(visitorKey, visitor);
     return visitor;
   } catch { return randomVisitor(); }

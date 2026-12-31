@@ -70,9 +70,18 @@ type Report={
  summary?:Record<string,{completed:number;evaluated:number;errors:number;wilson95?:number[]|null}>;
 };
 
+export function storageLimitReached(report:Report){
+ return report.errorCode==='storage_limit'||report.error==='Experiment storage limit reached';
+}
+
+export function experimentHeading(report:Report){
+ if(storageLimitReached(report))return 'Storage limit reached';
+ if(report.status==='completed'&&!report.results.length&&(report.generationExhausted??0)>0)return 'No valid layouts';
+ return report.status;
+}
+
 export function canResumeExperiment(report:Report){
- return terminalStatuses.has(report.status)&&report.status!=='completed'&&report.resumable!==false&&
-  report.errorCode!=='storage_limit'&&report.error!=='Experiment storage limit reached';
+ return terminalStatuses.has(report.status)&&report.status!=='completed'&&report.resumable!==false&&!storageLimitReached(report);
 }
 
 export function trialPath(id:string,trial:Trial){
@@ -131,6 +140,10 @@ export function followExperiment(id:string,update:(report:Report)=>void,failed:(
  return ()=>{controller.abort();clearTimeout(timer)};
 }
 
+class UnconfirmedStart extends Error{
+ constructor(message:string,readonly workerMessage?:string){super(message)}
+}
+
 export async function postExperiment(path:string,body:unknown={},signal?:AbortSignal){
  const timeout=AbortSignal.timeout(60000);
  let response:Response;
@@ -141,15 +154,81 @@ export async function postExperiment(path:string,body:unknown={},signal?:AbortSi
   });
  }catch(error){
   if(path!==''||signal?.aborted)throw error;
-  throw new Error('Could not confirm the start. The experiment may already be running. '+message(error));
+  throw new UnconfirmedStart('Could not confirm the start. The experiment may already be running. '+message(error));
  }
  const data=await response.json().catch(()=>null);
  if(!response.ok||!data){
   const problem=data?.error||'Experiment request failed ('+response.status+').';
-  const uncertain=path===''&&(response.ok||response.status>=500);
-  throw new Error(uncertain?problem+' The experiment may already be running.':problem);
+  const uncertain=path===''&&(response.ok||response.status>=500||response.status===408);
+  if(uncertain)throw new UnconfirmedStart(problem+' The experiment may already be running.',typeof data?.error==='string'?data.error:undefined);
+  throw new Error(problem);
  }
+ if(path===''&&!experimentId(data.id))throw new UnconfirmedStart('The worker did not return a valid experiment ID. A run may already be active.');
  return data;
+}
+
+type Launch={id:string;notice?:string}|{pending:string;notice?:string};
+
+export function pendingExperiment(key:string){
+ return experimentId(readStored(key+':pending'));
+}
+
+export function forgetStart(key:string,requestId:string){
+ if(pendingExperiment(key)===requestId)localStorage.removeItem(key+':pending');
+}
+
+function saveExperiment(key:string,id:string,requestId?:string):{id:string;notice?:string}{
+ try{
+  // A delayed response must never replace another tab's newer receipt.
+  if(!requestId||pendingExperiment(key)===requestId){
+   localStorage.setItem(key,id);
+   if(requestId)forgetStart(key,requestId);
+  }
+  return {id};
+ }catch{return {id,notice:'This browser could not save the experiment ID. Keep this panel open to follow the run.'}}
+}
+
+/** Reserve a visitor-specific receipt before sending. A stale tab follows the existing job. */
+export async function startExperiment(key:string,current:string,config:object,signal:AbortSignal,hosted:boolean):Promise<Launch>{
+ if(!hosted)return saveExperiment(key,(await postExperiment('',config,signal)).id);
+ function reserve():Launch|{clientRequestId:string}{
+  signal.throwIfAborted();
+  const pending=pendingExperiment(key);
+  if(pending)return {pending};
+  const saved=experimentId(readStored(key));
+  if(saved&&saved!==current)return {id:saved,notice:'Another tab started an experiment. Showing that run.'};
+  const clientRequestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+  try{localStorage.setItem(key+':pending',clientRequestId)}catch{/* verify the write before sending */}
+  if(pendingExperiment(key)!==clientRequestId){
+   throw new Error('Cannot save a recovery key in this browser. Check browser storage before starting an experiment.');
+  }
+  return {clientRequestId};
+ }
+ const claim=globalThis.navigator?.locks?await navigator.locks.request(key,{signal},reserve):reserve();
+ if(!('clientRequestId' in claim))return claim;
+ const {clientRequestId}=claim;
+ try{
+  const {id}=await postExperiment('',{...config,clientRequestId},signal);
+  return saveExperiment(key,id,clientRequestId);
+ }catch(error){
+  if(signal.aborted)throw error;
+  if(error instanceof UnconfirmedStart){
+   return error.workerMessage?{pending:clientRequestId,notice:error.workerMessage}:{pending:clientRequestId};
+  }
+  forgetStart(key,clientRequestId);
+  throw error;
+ }
+}
+
+/** Never resubmit a launch to find out whether its response was lost. */
+export async function recoverExperiment(key:string,requestId:string,signal:AbortSignal){
+ if(!experimentId(requestId))throw new Error('Invalid experiment recovery key.');
+ const data:any=await getJson(api+'/requests/'+requestId,signal);
+ signal.throwIfAborted();
+ if(!experimentId(data?.id)||!(activeStatuses.has(data.status)||terminalStatuses.has(data.status))){
+  throw new Error('The worker did not confirm the experiment.');
+ }
+ return saveExperiment(key,data.id,requestId);
 }
 
 function download(value:unknown,name:string){
@@ -175,8 +254,11 @@ export default function Robustness(props:RobustnessProps){
 
 function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarted}:RobustnessProps){
  const keys=experimentKeys(ownerKey);
+ const [pending,setPending]=useState(()=>ownerKey===undefined?'':pendingExperiment(keys.run));
+ const [lookup,setLookup]=useState(0),[lookupError,setLookupError]=useState('');
+ const [startNotice,setStartNotice]=useState('');
  const [config,setConfig]=useState<any>(null);
- const [id,setId]=useState(()=>experimentId(readStored(keys.run)));
+ const [id,setId]=useState(()=>pending?'':experimentId(readStored(keys.run)));
  const [snapshot,setReport]=useState<Report|null>(null);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [loadError,setLoadError]=useState(''),[pollError,setPollError]=useState('');
@@ -214,8 +296,24 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
  const awaiting=!!id&&!report;
  // Surface progress or errors even after scrolling through a long configuration.
  useEffect(()=>{
-  if(error||loadError||pollError||awaiting)panel.current?.scrollTo({top:0});
- },[error,loadError,pollError,awaiting]);
+  if(error||loadError||pollError||awaiting||pending)panel.current?.scrollTo({top:0});
+ },[error,loadError,pollError,awaiting,pending]);
+ useEffect(()=>{
+  if(!pending)return;
+  const controller=new AbortController();
+  void recoverExperiment(keys.run,pending,controller.signal).then(next=>{
+   if(controller.signal.aborted)return;
+   // A previous trial may have been opened while the first lookup was unavailable.
+   onStarted();
+   setPending('');setLookupError('');setId(next.id);reconnect();
+   if(next.notice)setError(next.notice);
+  }).catch(e=>{
+   if(controller.signal.aborted)return;
+   setLookupError(message(e));
+   setId(experimentId(readStored(keys.run)));
+  });
+  return ()=>controller.abort();
+ },[keys.run,pending,lookup]);
  useEffect(()=>{
   if(!id)return;
   return followExperiment(id,next=>{setReport(next);setPollError('')},reason=>{
@@ -250,12 +348,16 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
   await onPreview(data);
  }
  async function start(signal:AbortSignal){
-  const data=await postExperiment('',{...config,assetIds:selectedAssets},signal);
+  if(pending)return;
+  const next=await startExperiment(keys.run,id,{...config,assetIds:selectedAssets},signal,ownerKey!==undefined);
   if(signal.aborted)return;
-  const next=experimentId(data.id);
-  if(!next)throw new Error('The worker did not return a valid experiment ID. A run may already be active.');
-  try{localStorage.setItem(keys.run,next)}catch{setError('This browser could not save the experiment ID. Keep this panel open to follow the run.')}
-  setId(next);reconnect();onStarted();
+  if('pending' in next){
+   setId('');setLookupError('');setStartNotice(next.notice??'');setPending(next.pending);
+  }else{
+   if(next.notice)setError(next.notice);
+   setId(next.id);
+  }
+  reconnect();onStarted();
  }
  async function control(command:'cancel'|'resume',signal:AbortSignal){
   try{
@@ -284,7 +386,13 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
   const data=await getJson(trialPath(id,row),signal);
   if(!signal.aborted)await onTrial(checkTrial(data,row));
  }
- return <section ref={panel} className="experiment-panel" data-collapsed={collapsed} aria-label="Robustness experiments">
+ return <section ref={panel} className="experiment-panel" data-collapsed={collapsed} aria-label="Robustness experiments"
+  onClickCapture={event=>{
+   // A fast response can move a different command under the second click.
+   if(event.detail>1&&event.target instanceof Element&&event.target.closest('button')){
+    event.preventDefault();event.stopPropagation();
+   }
+  }}>
  <div className="experiment-heading">
   <button aria-expanded={!collapsed} onClick={()=>{
    // On phones and tablets the setup column scrolls with the page.
@@ -295,8 +403,17 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
  </div>
  <div className="stack" hidden={collapsed}>
  <h2>Robustness</h2>
- <p className="hint">These simulations measure geometric feasibility across randomized layouts. They do not validate grasps, full-arm collisions or physical reliability. Only Stretch checks the carried object’s path.</p>
  {error&&<p role="alert">{error}</p>}
+ {pending&&(lookupError?<div role="alert">
+  {startNotice&&<p>{startNotice}</p>}
+  <p>Could not confirm the new experiment. {lookupError} Starting again could duplicate it.</p>
+  <button disabled={busy} onClick={()=>{setId('');setLookupError('');setLookup(n=>n+1)}}>Check start again</button>
+  <button disabled={busy} onClick={()=>{
+   try{forgetStart(keys.run,pending);setPending('');setLookupError('')}
+   catch{setLookupError('Could not clear the recovery key. Check browser storage.')}
+  }}>Allow a new experiment</button>
+  {id&&<p>The report below is from the previous saved experiment.</p>}
+ </div>:<p role="status">Checking whether the experiment started…</p>)}
  {busy&&<p role="status">Waiting for the experiment worker…</p>}
  {!config&&!loadError&&<p role="status">Loading experiment settings…</p>}
  {loadError&&<div role="alert">Could not load the experiment settings. {loadError}
@@ -310,11 +427,14 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
   <p>Forgetting a run leaves the experiment on the worker.</p>
  </div>}
  {report&&<>
-  <h3 className="experiment-status">{report.status}</h3>
-  {report.error&&<p role="alert">{report.error}</p>}
+  <h3 className="experiment-status">{experimentHeading(report)}</h3>
+  {experimentHeading(report)==='No valid layouts'&&<p role="status">No trials ran. Change the seed or adjust the support regions, then preview the layout before trying again.</p>}
+  {storageLimitReached(report)?<p role="alert">This run cannot resume. {report.error&&report.error!=='Experiment storage limit reached'
+    ?report.error:'Export saved results before starting a new experiment with fewer repetitions or objects.'}</p>
+   :report.error&&<p role="alert">{report.error}</p>}
   <p role="status">{report.results.length} {report.total!=null?'/ '+report.total:''} trials recorded</p>
-  <p>Generation exhausted: {report.generationExhausted??'pending'} · rejected placements: {report.generationRejections??'pending'}</p>
-  {(report.status!=='cancelling'&&running||canResumeExperiment(report))&&
+  <p>Generation exhausted: {report.generationExhausted??(running?'pending':'unknown')} · rejected placements: {report.generationRejections??(running?'pending':'unknown')}</p>
+  {!pending&&(report.status!=='cancelling'&&running||canResumeExperiment(report))&&
    <button disabled={busy} onClick={()=>void act(signal=>control(running?'cancel':'resume',signal))}>
     {running?'Cancel':'Resume pending trials'}
    </button>}
@@ -341,6 +461,7 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
    </div>)}
   </details>
  </>}
+ <p className="hint">These simulations measure geometric feasibility across randomized layouts. They do not validate grasps, full-arm collisions or physical reliability. Only Stretch checks the carried object’s path.</p>
  {config&&<fieldset disabled={busy||running||awaiting} style={{display:'grid',gap:12}}>
  <label>Repetitions per task <input type="number" min={1} max={1000} value={config.repetitions} onChange={e=>setConfig({...config,repetitions:Number(e.target.value)})}/></label>
  <label>Seed <input type="number" min={0} value={config.seed} onChange={e=>setConfig({...config,seed:Number(e.target.value)})}/></label>
@@ -357,8 +478,9 @@ function ExperimentPanel({ownerKey,onPreview,onTrial,onClose,onSurfaces,onStarte
  </fieldset>
  <label>Top height <input type="number" step="0.01" value={s.height} onChange={e=>{const surfaces=[...config.surfaces];surfaces[i]={...s,height:Number(e.target.value),reviewed:false};setConfig({...config,surfaces})}}/></label>
  <label><input type="checkbox" checked={s.reviewed} onChange={e=>{const surfaces=[...config.surfaces];surfaces[i]={...s,reviewed:e.target.checked};setConfig({...config,surfaces})}}/> I reviewed this region</label></div>)}
- <button onClick={()=>void act(preview)}>Preview seed layout</button>
- <button className="primary" onClick={()=>void act(start)}>Run experiment</button>
+ <button disabled={!!pending} onClick={()=>void act(preview)}>Preview seed layout</button>
+ {pending&&<p className="hint">Review the unconfirmed start above before running another experiment.</p>}
+ <button className="primary" disabled={!!pending} onClick={()=>void act(start)}>Run experiment</button>
  <button onClick={()=>download({...config,assetIds:selectedAssets},'morpheus-experiment-config.json')}>Export configuration for CLI</button>
  </fieldset>}
  </div>

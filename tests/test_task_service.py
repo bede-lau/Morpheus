@@ -258,3 +258,102 @@ def test_a_changed_room_version_ends_a_saved_task(tmp_path):
     with pytest.raises(task_sequence.CheckpointError) as caught:
         task_sequence.resume(tmp_path/"t.json",world)
     assert "room changed" in str(caught.value)
+
+
+@pytest.mark.parametrize("reason", ["timeout", "cancelled"])
+@pytest.mark.parametrize("when", ["between", "during", "before_save", "revision_check"])
+def test_interrupted_validation_keeps_completed_evidence_only(tmp_path, monkeypatch, reason, when):
+    from pipeline.training import discovery_service
+
+    async def story(client, jobs):
+        now = [0.0]
+        monkeypatch.setattr(discovery_service, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def interrupt():
+            if reason == "cancelled":
+                jobs.cancel.set()
+            else:
+                now[0] += task_service.SECONDS + 1
+
+        def stop_validation(world, n):
+            if when == "during" and n == 3:
+                interrupt()
+            if (when == "between" and n == 2) or (when == "before_save" and n == 4):
+                finished = world.grader.finished
+
+                def expire_after_grade(plan, data):
+                    result = finished(plan, data)
+                    interrupt()
+                    return result
+
+                world.grader.finished = expire_after_grade
+
+        if when == "revision_check":
+            def during_revision_check(run):
+                if reason == "cancelled":
+                    assert jobs.stop(run["id"])
+                else:
+                    interrupt()
+                return False
+
+            monkeypatch.setattr(jobs, "_room_changed", during_revision_check)
+
+        World.spoil = stop_validation
+        response = await client.post(PATH, json={"room": "kitchen", "task": TASK, "controller": "steps"})
+        assert response.status == 202
+        started = await response.json()
+        await jobs.task
+        return jobs.read(started["id"])
+
+    done = talk(tmp_path, story)
+    assert done["status"] == "failed" and done["failure_code"] == reason
+    assert len(World.made) == {"between": 2, "during": 3, "before_save": 4, "revision_check": 4}[when]
+    assert len(done["frames"]) == 2
+    held = done["revalidation"]
+    completed = 3 if when in ("before_save", "revision_check") else 1
+    assert held["total"] == 3 and held["passed"] == len(held["cases"]) == completed
+    assert held["cases"][0]["success"] and held["cases"][0]["mode"] == "frozen"
+    assert not (tmp_path / task_service.LIBRARY_NAME).exists()
+
+
+@pytest.mark.parametrize("event", ["cancel", "timeout", "write_error"])
+def test_skill_commit_and_archived_verdict_agree(tmp_path, monkeypatch, event):
+    from pipeline.training import discovery_service
+
+    library = tmp_path / task_service.LIBRARY_NAME
+    replace = task_sequence._replace
+    observed = []
+
+    async def story(client, jobs):
+        now = [0.0]
+        monkeypatch.setattr(discovery_service, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def during_write(path, value):
+            if path == library:
+                ident = jobs.current["id"]
+                observed.append(jobs.read(ident)["progress"]["stage"])
+                if event == "cancel":
+                    observed.extend([jobs.stop(ident), jobs.pause(ident, True)])
+                else:
+                    now[0] += task_service.SECONDS + 1
+                    if event == "write_error":
+                        raise OSError("disk full")
+            replace(path, value)
+
+        monkeypatch.setattr(task_sequence, "_replace", during_write)
+        response = await client.post(PATH, json={"room": "kitchen", "task": TASK, "controller": "steps"})
+        assert response.status == 202
+        ident = (await response.json())["id"]
+        await jobs.task
+        return jobs.read(ident), DiscoveryJobs(tmp_path).read(ident)
+
+    live, archived = talk(tmp_path, story)
+    assert live == archived
+    assert archived["revalidation"]["passed"] == 3
+    assert observed == (["finalizing", False, False] if event == "cancel" else ["finalizing"])
+    if event == "write_error":
+        assert archived["status"] == "failed" and "save" in archived["error"]
+        assert not library.exists()
+    else:
+        assert archived["status"] == "passed" and not archived.get("failure_code")
+        assert task_sequence.load_skill(library, TASK, World.made[0]) is not None

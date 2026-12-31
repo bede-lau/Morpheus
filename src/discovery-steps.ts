@@ -1,4 +1,19 @@
 import { useEffect, useState } from 'react';
+import type { Run } from './discovery-player';
+
+export function interruptedSteps(run:Pick<Run,'kind'|'status'|'failure_code'|'revalidation'>){
+  if(run.kind!=='steps'||run.status!=='failed')return null;
+  const code=run.failure_code;
+  const heading=code==='timeout'?'Time limit reached'
+    :code==='cancelled'?'Run cancelled'
+    :code==='interrupted'||code==='worker_failed'?'Run interrupted':null;
+  if(!heading)return null;
+  const {cases=[],total}=run.revalidation;
+  const completed=cases.length,passed=cases.filter(c=>c.success).length;
+  const checks=completed===0?'No unseen-start checks finished.':
+    `${completed} of ${total} unseen-start checks finished. ${passed} passed.`;
+  return {heading,checks};
+}
 
 /** One step of a longer request, as the robot reads it. */
 export type StepState='pending'|'running'|'verified'|'failed';

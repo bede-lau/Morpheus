@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { Shell } from './ui/shell';
-import { readRecent } from './ui/recent';
+import { readRecent, recentVerdict } from './ui/recent';
 import { discoveryUrl } from './discovery-player';
 import { CHORE_TASK, choreHref, HOSTED } from './hosted';
 import { acceptsTask } from './web-arm/session';
@@ -37,7 +37,7 @@ export default function Home({ownerKey}: {ownerKey?: string}) {
     {recent.length > 0 && <section className="home-recent" aria-labelledby="home-recent">
       <h2 id="home-recent">Pick up where you left off</h2>
       <ul>{recent.slice(0, 3).map(r => <li key={r.id}><a href={discoveryUrl(r.room, r.id)}><strong>{r.task}</strong>
-        <span className="badge" data-tone={r.status === 'passed' ? undefined : 'bad'}>{r.passed}/{r.total} unseen starts</span></a></li>)}</ul>
+        <span className="badge" data-tone={r.status === 'passed' ? undefined : 'bad'}>{recentVerdict(r)}</span></a></li>)}</ul>
     </section>}
 
     <section className="home-route" aria-labelledby="home-route">

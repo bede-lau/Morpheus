@@ -50,7 +50,8 @@ def _public(record):
     return [dict(text=text,state=s["state"],tries=s["tries"],**({"how":s["how"]} if s.get("how") else {})) for text,s in zip(texts,record["steps"])]
 
 
-def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place=None, library=None, stale=lambda:False):
+def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place=None, library=None,
+            stale=lambda:False, begin_save=None):
     """Fill ``result``. ``publish`` shows changes to the run while it goes on. ``place`` is a room that somebody measured:
     it brings its own objects and starts, and its saved steps are in a ``library`` of their own."""
     library = library or storage/LIBRARY_NAME
@@ -106,9 +107,13 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
     cases,held = [],[]
     memory = saved["memory"] if saved is not None else room.learned
     for pose in [p for p in range(FIRST_START,FIRST_START+STARTS+1) if p!=seed][:STARTS]:
+        if not check():
+            return  # Discover reports the deadline or cancellation.
         objects = (semantic_scene.scene(pose,categories=names,layout=layout,**({"prop_revision":revisions} if revisions else {}))
                    if place is None else place.variation(pose)["semantic_objects"])
         _,_,final,ok = attempt(objects,f"start-{pose}",dict(memory=memory,plan=first["plan"]),shown=False)
+        if final["status"] == "interrupted":
+            return  # An unfinished start supplies no result to the verifier.
         stop = final["stop"] or {}
         held.append(final)
         cases.append(dict(pose_seed=pose,success=ok,mode="frozen" if ok else None,failure_code=stop.get("code"),
@@ -118,11 +123,13 @@ def execute(run, result, *, storage, check, publish, world=SimulatedWorld, place
         publish(revalidation=result["revalidation"])
         if stop.get("code") in task_sequence.NEVER_RESUMED:
             break                   # an unsafe start ends the check
-    if len(cases)<STARTS or not all(c["success"] for c in cases) or not check():
+    if len(cases)<STARTS or not all(c["success"] for c in cases):
         result.update(failure_code="held_starts_failed",error="The steps worked here, but not from every unseen start. Nothing was saved.")
         return
-    if stale():
+    if not check() or stale():
         return                      # the caller reports it; nothing learned in an old room may be saved
     if saved is None:
+        if begin_save is not None and not begin_save():
+            return
         task_sequence.save_skill(library,first,held,memory=memory)
     result.update(status="passed",error=None)

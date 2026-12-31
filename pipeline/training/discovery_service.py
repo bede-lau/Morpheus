@@ -410,10 +410,18 @@ class DiscoveryJobs:
         deadline = active_clock()+limit
         library = self.storage / "camera-skills.json"
 
-        def check():
+        def check(*, begin_save=False):
             with self.condition:
+                # A verified step program that started saving within its budget
+                # must keep the write's verdict, even if disk I/O runs past it.
+                if run["kind"] == "steps" and run["progress"]["stage"] == "finalizing":
+                    return True
                 self.condition.wait_for(lambda: self.paused_at is None or self.cancel.is_set())
-                return not self.cancel.is_set() and time.monotonic()-self.paused_for<deadline
+                allowed = not self.cancel.is_set() and time.monotonic()-self.paused_for<deadline
+                if begin_save and allowed:
+                    # stop() and pause() use this same lock. Release it before disk I/O.
+                    run["progress"] = dict(run["progress"], stage="finalizing")
+                return allowed
 
         def set_progress(progress):
             with self.lock:
@@ -438,7 +446,7 @@ class DiscoveryJobs:
             elif run["kind"]=="steps":
                 task_service.execute(run,result,storage=self.storage,check=check,publish=publish,place=place,
                                      library=None if place is None else self._room_library(run,task_service.LIBRARY_NAME),
-                                     stale=lambda:self._room_changed(run))
+                                     stale=lambda:self._room_changed(run),begin_save=lambda:check(begin_save=True))
             elif run["kind"]=="manipulation":
                 self._manipulation(run,result,check=check,active_clock=active_clock,set_progress=set_progress,
                                    place=None if place is None else (place,run["door_task"]))
@@ -473,6 +481,8 @@ class DiscoveryJobs:
                     result.update(status="failed",error="Discovery cancelled.")
                 elif not allowed:
                     result.update(status="failed",error="Discovery stopped at the CPU time limit.")
+                if run["kind"] == "steps" and not result.get("failure_code") and (self.cancel.is_set() or not allowed):
+                    result["failure_code"] = "cancelled" if self.cancel.is_set() else "timeout"
                 run["progress"] = dict(run["progress"],stage="finalizing")
                 final = dict(run,**result,paused=False)
                 break
