@@ -125,6 +125,7 @@ class SimulatedWorld:
         self.pose = None if self.info.camera is None else mount(*self.info.camera)
         self.bench = _Bench([dict(type="lift")],dict(semantic_objects=items,object={},hinge={},station=station),wrist_yaw=True)
         self.data,_ = self.bench.reset()
+        self._replay_data = mj.MjData(self.bench.model) if record else None
         self.sensor = measured.sensor(self.bench) if measured else HeadCamera(
             self.bench.model,kitchen=self.info.kitchen,manipulating=True,visuals=self.bench.visuals,scale=4,pose=self.pose)
         self.camera = dict(self.sensor.calibration,work_volume=measured.work_volume if measured else WORK_VOLUMES["manipulation"],pixel_scale=self.sensor.pixel_scale)
@@ -176,7 +177,13 @@ class SimulatedWorld:
         """A frame for the replay, a few times a second."""
         now = float(self.data.time)
         if self.recording and (not self.frames or now-self.frames[-1]["time"]>=REPLAY_GAP):
-            self.frames.append(self.bench.frame(self.data,self.step,max(self.step,1),phase,now))
+            # Between controller updates, mj_step has advanced time and qpos
+            # while the body's transforms can still describe the previous tick.
+            # Refresh only the replay copy, leaving physics and grading untouched.
+            pose = self._replay_data
+            pose.qpos[:] = self.data.qpos
+            mj.mj_fwdPosition(self.bench.model, pose)
+            self.frames.append(self.bench.frame(pose,self.step,max(self.step,1),phase,now))
             if self.on_frame is not None:
                 self.on_frame(self.frames[-1])
 

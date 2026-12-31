@@ -117,5 +117,35 @@ def test_demo_refuses_missing_view_without_commands(tmp_path):
     assert room.commands == 0 and not room.attempts
 
 
+def test_replay_uses_pose_at_frame_time_without_advancing_live_physics():
+    import copy
+
+    import mujoco as mj
+
+    from pipeline.training.kitchen_manipulation_physics import WRIST
+
+    place = task_demo_room.place()
+    world = SimulatedWorld(place.items, station=place, record=True)
+    model, data = world.bench.model, world.data
+    # Between controller updates mj_step integrates qpos before refreshing
+    # body and geometry transforms. The moving mug and wrist expose the lag.
+    data.qvel[model.jnt_dofadr[model.body_jntadr[world.bench.props[0]]]] = 0.15
+    data.qvel[model.joint(WRIST).dofadr[0]] = 1.0
+    mj.mj_step(model, data)
+    before = copy.copy(data)
+    expected = copy.copy(data)
+    mj.mj_forward(model, expected)
+    assert not np.array_equal(expected.xpos, before.xpos)
+
+    published = []
+    world.on_frame = published.append
+    world._keep("park")
+    for field in ("qpos", "qvel", "xpos", "xquat", "geom_xpos", "geom_xmat", "ctrl", "qacc_warmstart"):
+        np.testing.assert_array_equal(getattr(data, field), getattr(before, field))
+    assert data.time == before.time
+    assert published == world.frames
+    assert published == [world.bench.frame(expected, 0, 1, "park", before.time)]
+
+
 if __name__ == "__main__":
     print(json.dumps(execute(Path(sys.argv[1]), seed=907)))

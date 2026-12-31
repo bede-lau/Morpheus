@@ -2,7 +2,7 @@
 
 Run against an isolated local adapter with prepared sample assets. This submits one
 Stretch cup trial and one G1 chore through the UI. No remote hosts. The optional
-recovery check drops a real launch reply and interrupts the first receipt lookup.
+recovery checks discard real launch replies before the page sees the job IDs.
 Example: python scripts/verify-hosted-workers.py --url http://127.0.0.1:5391 --out .morpheus/qa/workers
 """
 
@@ -12,6 +12,7 @@ import json
 import re
 import secrets
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -195,6 +196,15 @@ def experiments(page, args):
     panel.get_by_role(
         "heading", name=re.compile("^(completed|error|interrupted|cancelled|failed)$", re.IGNORECASE)
     ).wait_for(timeout=args.timeout * 1000)
+    # A restart during the first reload can interrupt evaluation. The recovered
+    # ID must support an explicit resume, never a new campaign.
+    resumed = recover and panel.locator("h3").inner_text().lower() == "interrupted"
+    if resumed:
+        reply = click_api(page, button(panel, "Resume pending trials"), path + "/resume")
+        require(reply["id"] == ident, "Resume changed experiment ID")
+        expect(panel.locator("h3")).to_have_text(
+            re.compile("^completed$", re.IGNORECASE), timeout=args.timeout * 1000
+        )
     require(panel.locator("h3").inner_text().lower() == "completed", panel.inner_text())
     expect(panel.get_by_text("1 / 1 trials recorded", exact=True)).to_be_visible()
     page.reload(wait_until="domcontentloaded")
@@ -270,6 +280,7 @@ def experiments(page, args):
         "id": ident,
         "launches": len(launches),
         "recovered": recover,
+        "resumed": resumed,
         "seed": args.seed,
         "evidence": row["evidence"],
         "verdict": row["status"],
@@ -277,6 +288,52 @@ def experiments(page, args):
         "frames": len(replay["frames"]),
         "exports": ["json", "csv"],
     }
+
+
+def recover_chore(page, args):
+    """Hide the acknowledgement until after the real simulation finishes."""
+    accepted = []
+
+    def lose_reply(route):
+        response = route.fetch(max_redirects=0, max_retries=0)
+        accepted.append((response, route.request))
+        route.abort("failed")
+
+    # The page cannot learn the ID from any live-run response. Only the test
+    # observer may check the receipt before reloading the unconfirmed page.
+    endpoint = args.url + DISCOVERY
+    blocked = endpoint + "/requests/*"
+    page.route(blocked, lambda route: route.abort("failed"))
+    page.route(endpoint, lose_reply, times=1)
+    with page.expect_event(
+        "requestfailed", predicate=lambda r: r.url == endpoint and r.method == "POST"
+    ):
+        button(page, "Discover").click()
+    (response, request), = accepted
+    ident = read(response)["id"]
+    key = request.post_data_json["clientRequestId"]
+    require(re.fullmatch("[a-f0-9]{32}", key), "Missing Discover recovery key")
+    lookup = endpoint + "/requests/" + key
+    check_isolation(page, lookup)
+    visitor = request.header_value("x-morpheus-visitor")
+    require(visitor, "Missing visitor on Discover launch")
+    deadline = time.monotonic() + args.timeout
+    while True:
+        receipt = read(page.request.get(
+            lookup, headers={"X-Morpheus-Visitor": visitor}, max_redirects=0
+        ))
+        require(receipt["id"] == ident, "Discover receipt changed job ID")
+        if receipt["status"] != "refine":
+            break
+        require(time.monotonic() < deadline, "Discover receipt stayed active")
+        page.wait_for_timeout(1500)
+    require(receipt["status"] == "passed", "Unconfirmed chore failed")
+    require("run" not in parse_qs(urlsplit(page.url).query), "Page already knew the run")
+    page.unroute(blocked)
+    with page.expect_response(lambda r: r.url == lookup and r.request.method == "GET") as found:
+        page.reload(wait_until="domcontentloaded")
+    require(read(found.value) == receipt, "Reload did not recover the completed chore")
+    return ident
 
 
 def discovery(page, args):
@@ -293,7 +350,15 @@ def discovery(page, args):
         steps,
     )
     page.screenshot(path=args.out / "plan.png")
-    ident = click_api(page, button(page, "Discover"), DISCOVERY)["id"]
+    launches = []
+
+    def track_launch(request):
+        if request.method == "POST" and urlsplit(request.url).path == DISCOVERY:
+            launches.append(request)
+
+    page.on("request", track_launch)
+    recover = getattr(args, "drop_discovery_reply", False)
+    ident = recover_chore(page, args) if recover else click_api(page, button(page, "Discover"), DISCOVERY)["id"]
     print("Started discovery", ident, flush=True)
     page.locator(
         ".discover-verdict[data-tone=ok],.discover-verdict[data-tone=bad]"
@@ -344,8 +409,12 @@ def discovery(page, args):
     expect(button(page, "Resume")).to_be_visible()
     page.screenshot(path=args.out / "chore.png")
     check_isolation(page, f"{args.url}{DISCOVERY}/{ident}")
+    require(len(launches) == 1, "Restoring the chore repeated the launch")
+    require("clientRequestId" not in run, "Recovery key leaked into saved chore")
     return {
         "id": ident,
+        "launches": len(launches),
+        "recovered": recover,
         "task": TASK,
         "steps": steps,
         "source": run["source"],
@@ -365,6 +434,8 @@ def main():
     parser.add_argument("--chromium")
     parser.add_argument("--drop-experiment-reply", action="store_true",
                         help="Lose a successful launch acknowledgement and recover on reload")
+    parser.add_argument("--drop-discovery-reply", action="store_true",
+                        help="Recover a lost chore launch after the simulation finishes")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--timeout", type=int, default=480, help="Maximum worker run time in seconds"

@@ -14,7 +14,8 @@ Use the [production release procedure](PRODUCTION.md) for gateway credentials, d
 - **Robustness** evaluates [geometric feasibility](EXPERIMENTS.md) in the kitchen. One campaign can run at a time, with at most 1,000 total trials across tasks and robots. Resume interrupted campaigns with **Resume pending trials** if the frozen inputs and evaluator still match. Monitor disk space and the [campaign limits](../pipeline/hosted_experiments.py) of eight per visitor and 64 overall. Export results you need to keep. Forgetting a run in the browser leaves its files on disk.
 - The experiment worker reclaims jobs older than seven days during admission. Completed campaigns and campaigns that exhausted storage can be removed sooner under storage pressure. Starts and resumes require 256 MiB free after cleanup, including a 128 MiB campaign budget. Layouts and configuration share a 24 MiB export budget. A single trial can use up to 8 MiB. When a limit stops the campaign, export the saved results and reduce clutter or repetitions for a new run. The worker refuses to resume a job that has exhausted its budget.
 - Missing or unwritable storage disables both workers. Missing G1 assets or interpreter disables new Discover runs independently. A failed status check keeps hosted launches unavailable. Discover needs 64 MiB free after cleanup. Check the saved job before retrying a lost response.
-- If the Discover launch response is lost, retrying from the same visitor reconnects to an identical active chore. After that job ends, another launch starts a new run. Reload a saved link to replay the original scene without launching again.
+- If the Discover launch reply is lost, reopen Chore in the same browser. It looks up the saved request before checking whether new simulations are available. If the run has already finished, the original result and replay open. **Check again** retries the lookup. **Set up a new run** allows a separate launch that could repeat the work. Reloading a saved link always opens that run directly.
+- Discover keeps its visitor-scoped launch key with the run. A `GET /api/training/discovery/requests/<clientRequestId>` lookup returns the run ID and status until expiry or eviction. Older clients without a key can reconnect only while an identical chore is still active.
 
 ## Recovering an experiment launch
 
@@ -38,4 +39,6 @@ For an isolated loopback build with Playwright and Chromium installed, run the [
 python scripts/verify-hosted-workers.py --url http://127.0.0.1:5391 --out .morpheus/qa/hosted-workers-01
 ```
 
-Add `--drop-experiment-reply` to discard a successful experiment launch reply and interrupt the first lookup in Chromium. The check reloads the page, verifies the original job ID and requires exactly one launch. It also checks visitor isolation, replay and both exports. Restart the worker separately to test volume persistence.
+Add `--drop-experiment-reply` to discard a successful experiment launch reply and interrupt the first lookup in Chromium. The check reloads the page, verifies the original job ID and requires exactly one launch. If restarting the worker interrupted evaluation, the check resumes pending trials on that same job. It also checks visitor isolation, replay and both exports.
+
+Add `--drop-discovery-reply` to hide the Chore launch reply and block the page’s lookups until the simulation finishes. The check then reloads the page and requires the same run, one launch, a verified result and working replay. Both flags can be combined. Restart the worker separately to test volume persistence.

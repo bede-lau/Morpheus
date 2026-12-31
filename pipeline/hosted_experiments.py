@@ -63,6 +63,9 @@ class HostedStore(experiments.Store):
     lease = None
     request_key = None
     request_digest = None
+    unpublished = None
+    deferred = ()
+    pending_receipt = None
 
     def path(self, ident):
         folder = super().path(ident)
@@ -91,8 +94,13 @@ class HostedStore(experiments.Store):
             if not marker.is_file() or marker.is_symlink():
                 continue
             try:
-                result = self._acknowledgement(folder.name)
-                expected = json.loads(marker.read_bytes())
+                with marker.open("rb") as receipt:
+                    try:
+                        fcntl.flock(receipt, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        continue  # The replacement has not committed its slot.
+                    result = self._acknowledgement(folder.name)
+                    expected = json.load(receipt)
             except FileNotFoundError:
                 # Removed by retention or not yet published by Store.start.
                 continue
@@ -222,6 +230,12 @@ class HostedStore(experiments.Store):
             pass
         return False
 
+    @staticmethod
+    def _evict(job):
+        shutil.rmtree(job)
+        if not any(job.parent.iterdir()):
+            job.parent.rmdir()
+
     def _capacity(self, root, *, resume):
         # The exclusive mount lease covers cleanup and the entire worker run.
         # Never evict the resume target. Only this adapter marks expirable runs.
@@ -262,13 +276,15 @@ class HostedStore(experiments.Store):
             if not file.is_symlink()
         ):
             raise Busy("Insufficient experiment storage")
+        deferred = []
         while True:
             personal = (
                 not resume and sum(j.parent == self.root for j in jobs) >= MAX_PER_OWNER
             )
             full = not resume and len(jobs) >= MAX_CAMPAIGNS
-            if not personal and not full and shutil.disk_usage(base).free >= required:
-                return
+            needs_space = shutil.disk_usage(base).free < required
+            if not personal and not full and not needs_space:
+                return deferred
             victim = next(
                 (
                     item
@@ -281,9 +297,12 @@ class HostedStore(experiments.Store):
                 raise Busy("Experiment capacity reached. Retry later.")
             completed.remove(victim)
             jobs.remove(victim[1])
-            shutil.rmtree(victim[1])
-            if not any(victim[1].parent.iterdir()):
-                victim[1].parent.rmdir()
+            # Reclaim actual disk space now. A count limit alone can wait
+            # until the replacement's config, receipt and state are on disk.
+            if needs_space:
+                self._evict(victim[1])
+            else:
+                deferred.append(victim[1])
 
     def _admit(self, root, config, *, resume):
         total = config["repetitions"] * len(config["tasks"]) * len(config["robots"])
@@ -318,7 +337,9 @@ class HostedStore(experiments.Store):
         elif root.exists():
             raise Busy("Experiment ID collision")
         progress = super()._admit(root, config, resume=resume)
-        self._capacity(root, resume=resume)
+        self.deferred = self._capacity(root, resume=resume)
+        if not resume:
+            self.unpublished = root
         self.remaining = MAX_BYTES
         self.export = MAX_EXPORT
         for file in root.glob("*.json"):
@@ -352,22 +373,59 @@ class HostedStore(experiments.Store):
             if self.request_key:
                 # Store.start publishes state.json only after the receipt and
                 # frozen config are durable, and only then starts evaluation.
-                experiments.write(
-                    path.parent / (".request-" + self.request_key), self.request_digest
-                )
+                marker = path.parent / (".request-" + self.request_key)
+                experiments.write(marker, self.request_digest)
+                if self.deferred:
+                    # Keep GET and retry lookups from observing a provisional
+                    # state.json while a failed eviction can still roll it back.
+                    self.pending_receipt = marker.open("rb")
+                    fcntl.flock(self.pending_receipt, fcntl.LOCK_EX)
         self.remaining -= size
         if not trial:
             self.export -= size
 
+    def run(self, ident, config, progress=None):
+        # Store.start spawns this thread after publishing state.json. Keep
+        # evaluation behind the final count check while the lease is held.
+        if self.deferred:
+            self._handoff.wait()
+            if not self._accepted:
+                return
+        self.unpublished = None
+        super().run(ident, config, progress)
+
     def _release(self):
         try:
+            if self.unpublished is not None:
+                # Only a fresh, collision-checked launch can own this directory.
+                shutil.rmtree(self.unpublished, ignore_errors=True)
+                self.unpublished = None
+            if self.pending_receipt is not None:
+                self.pending_receipt.close()
             if self.lease is not None:
                 self.lease.close()
         finally:
             super()._release()
 
     def start(self, body, ident=None):
+        self._handoff = threading.Event()
+        self._accepted = False
         result = super().start(body, ident)
+        if self.deferred:
+            try:
+                for job in self.deferred:
+                    self._evict(job)
+                if self.pending_receipt is not None:
+                    self.pending_receipt.close()
+                self._accepted = True
+            except Exception:
+                # The worker has not taken ownership yet. Roll back like a
+                # failed Store.start without exposing an over-cap campaign.
+                experiments.ACTIVE.update(root=None, id=None)
+                self._release()
+                raise
+            finally:
+                self._handoff.set()
         if self.request_key:
             return self._acknowledgement(result["id"])
         return {**result, "maxIdleDays": RETENTION_DAYS}

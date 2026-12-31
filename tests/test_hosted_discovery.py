@@ -234,9 +234,35 @@ def test_storage_guard_runs_after_cleanup_and_allows_replay(tmp_path, worker, mo
 
 def test_corrupt_record_cannot_disable_unrelated_visitors(tmp_path, worker):
     folder = archived(tmp_path, OTHER, 1)
-    (folder / "run.json").write_bytes(b"{")
-    assert call(tmp_path, "/" + folder.name, owner=OTHER)[0] == 503
+    archive = folder / "run.json"
+    archive.write_bytes(b"{")
+    path = "/" + folder.name
+    assert call(tmp_path, path)[0] == 404
+    for query in ({}, {"have_replay": "1"}):
+        assert call(tmp_path, path, owner=OTHER, **query) == (
+            422, {"error": "This saved Chore recording cannot be opened. Start a new run."}
+        )
+    assert archive.read_bytes() == b"{"
     assert wait(tmp_path, launch(tmp_path))["status"] == "passed"
+
+
+def test_replay_read_retries_while_a_writer_is_live_or_storage_is_unavailable(tmp_path, monkeypatch):
+    folder = archived(tmp_path, OWNER, 1)
+    path = "/" + folder.name
+    archive = folder / "run.json"
+    original = archive.read_bytes()
+    with (folder / "lease").open("a") as lease:
+        h.fcntl.flock(lease, h.fcntl.LOCK_EX)
+        archive.write_bytes(b"{")
+        assert call(tmp_path, path)[0] == 503
+        h._write(archive, original)
+    with monkeypatch.context() as patch:
+        def unreadable(path):
+            raise OSError("Storage unavailable")
+
+        patch.setattr(h, "_read", unreadable)
+        assert call(tmp_path, path)[0] == 503
+    assert call(tmp_path, path) == (200, json.loads(original))
 
 
 @pytest.mark.skipif(not os.getenv("MORPHEUS_DISCOVERY_PYTHON"), reason="needs offline G1 worker")

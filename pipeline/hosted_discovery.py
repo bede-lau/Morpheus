@@ -25,6 +25,7 @@ PREFIX = "/api/training/discovery"
 OWNER = re.compile("[0-9a-f]{64}")
 ID = re.compile("[0-9a-f]{24}")
 ROUTE = re.compile(PREFIX + r"/([0-9a-f]{24})(?:/(cancel|pause|resume))?")
+REQUEST = re.compile("[0-9a-f]{32}")
 ROOM = "sequence-demo"
 LIBRARY = "sequence-demo-task-sequences.json"
 MAX_BYTES = 4_000_000
@@ -118,10 +119,12 @@ def _failure(run, code, message):
                 progress=dict(run["progress"], stage="done"))
 
 
-def _running(folder):
-    with (folder / "lease").open("a") as lease:
+def _running(folder, *, read_only=False):
+    # Simultaneous readers must not mistake each other for a live supervisor.
+    # Only the worker and its inherited lease hold an exclusive lock.
+    with (folder / "lease").open("r" if read_only else "a+") as lease:
         try:
-            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             return True
     return False
@@ -147,7 +150,7 @@ def _remove(folder):
         folder.parent.rmdir()
 
 
-def _admit(base, owner, initial):
+def _admit(base, owner, initial, evictions, *, reconnect=True):
     now = time.time()
     finished, recent = [], []
     busy = False
@@ -161,7 +164,7 @@ def _admit(base, owner, initial):
                 # A dropped launch response leaves the visitor without a URL.
                 # Reconnect only to their identical, still-live Chore. No new
                 # simulation, quota charge, pause change or cross-owner read.
-                if visitor.name == owner and not (folder / "cancel").exists():
+                if reconnect and visitor.name == owner and not (folder / "cancel").exists():
                     live = _read(folder / "run.json")
                     fields = ("room", "task", "robot", "controller", "hosted_scene")
                     if (live.get("id") == folder.name and live["status"] == "refine"
@@ -191,13 +194,14 @@ def _admit(base, owner, initial):
     # cannot be admitted. A rejected launch must not spend a visitor's slot.
     if shutil.disk_usage(base).free < MIN_FREE:
         return 503, {"error": "Insufficient storage for a new simulation."}
-    personal = [row for row in finished if row[1].parent.name == owner]
-    if len(personal) >= PER_OWNER:
-        oldest = max(personal)
-        _remove(oldest[1])
-        finished.remove(oldest)
-    if len(finished) >= MAX_RUNS:
-        _remove(max(finished)[1])
+    # A process can exit between creating a run and reclaiming its slot.
+    # Keep the newest records, leaving room for the incoming one at both caps.
+    finished.sort()
+    personal = [folder for _, folder in finished if folder.parent.name == owner]
+    evictions.extend(personal[PER_OWNER - 1:])
+    selected = set(evictions)
+    remaining = [folder for _, folder in finished if folder not in selected]
+    evictions.extend(remaining[MAX_RUNS - 1:])
     return None
 
 
@@ -308,24 +312,92 @@ def _supervise(folder, lease, initial):
             lease.close()
 
 
-def _launch(base, owner, initial):
+def _receipt(base, owner, key, task=None):
+    # Each visitor has at most PER_OWNER archives. The marker expires with its
+    # run and never enters the simulator, skill library or public replay.
+    visitor = base / owner
+    if not visitor.is_dir():
+        return None
+    for folder in visitor.iterdir():
+        if not ID.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        marker = folder / (".request-" + key)
+        if marker.is_symlink() or not marker.is_file():
+            continue
+        path = folder / "run.json"
+        if not path.is_file():
+            continue
+        run = _read(path)
+        if run.get("id") != folder.name:
+            raise ValueError("Mismatched Discover archive")
+        live = (run["status"] == "refine" and (folder / "lease").is_file()
+                and _running(folder, read_only=True))
+        if not live and time.time() - path.stat().st_mtime >= TTL:
+            continue
+        if task is not None and task.strip() != run["task"]:
+            return 409, {"error": "clientRequestId already used for a different task."}
+        # Run detail handles interrupted work. A lookup must never mutate it.
+        status = "failed" if run["status"] == "refine" and not live else run["status"]
+        return (202 if task is not None and live else 200), {"id": folder.name, "status": status}
+    return None
+
+
+def _lookup(base, owner, key, task=None):
+    try:
+        lock = (base / ".lock").open("r")
+    except FileNotFoundError:
+        return None
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        return _receipt(base, owner, key, task)
+
+
+def _launch(base, owner, initial, key=None):
     with _locked(base):
-        response = _admit(base, owner, initial)
+        if key:
+            # A concurrent launch may have published while we prepared the plan.
+            known = _receipt(base, owner, key, initial["task"])
+            if known:
+                return known
+        evictions = []
+        response = _admit(base, owner, initial, evictions, reconnect=key is None)
         if response:
             return response
         ident = secrets.token_hex(12)
         folder = base / owner / ident
         folder.mkdir(mode=0o700, parents=True)
         run = dict(initial, id=ident)
-        lease = (folder / "lease").open("x")
+        lease = None
+        gate = threading.Event()
+        admitted = False
+
+        def supervise_when_admitted():
+            gate.wait()
+            if admitted:
+                _supervise(folder, lease, run)
+
         try:
+            lease = (folder / "lease").open("x")
             fcntl.flock(lease, fcntl.LOCK_EX)
             _save(folder, run)
-            threading.Thread(target=_supervise, args=(folder, lease, run), daemon=True).start()
+            if key:
+                _write(folder / (".request-" + key), b"")
+            # Reserve the supervisor before evicting any replay. It must not
+            # touch the new folder until retention and publication both succeed.
+            try:
+                threading.Thread(target=supervise_when_admitted, daemon=True).start()
+            except RuntimeError as exc:
+                raise OSError("Could not start the Discover supervisor") from exc
+            for victim in reversed(evictions):
+                _remove(victim)
+            admitted = True
         except Exception:
-            lease.close()
+            if lease is not None:
+                lease.close()
             _remove(folder)
             raise
+        finally:
+            gate.set()
     return 202, {"id": ident, "status": "refine"}
 
 
@@ -339,7 +411,14 @@ def _access(base, owner, ident, action, query):
         if time.time() - path.stat().st_mtime >= TTL and not _running(folder):
             _remove(folder)
             return missing
-        run = _recover(folder)
+        try:
+            run = _recover(folder)
+        except ValueError:
+            # A live worker can replace a broken snapshot. Once the lease
+            # ends, retrying the same invalid archive would loop forever.
+            if action or _running(folder):
+                raise
+            return 422, {"error": "This saved Chore recording cannot be opened. Start a new run."}
         if not action:
             if run["status"] == "refine":
                 stage = run["progress"]["stage"]
@@ -371,6 +450,12 @@ def request(root: Path, owner: str, path: str, method: str, body: dict | None,
     bad = 400, {"error": "Choose the hosted G1 Chore example."}
     missing = 404, {"error": "Unknown discovery route."}
     try:
+        key = None
+        if path.startswith(PREFIX + "/requests/"):
+            key = path[len(PREFIX + "/requests/"):]
+            if method != "GET" or query or body is not None or not REQUEST.fullmatch(key):
+                return bad
+            return _lookup(base, owner, key) or missing
         route = ROUTE.fullmatch(path)
         if route:
             ident, action = route.groups()
@@ -389,9 +474,16 @@ def request(root: Path, owner: str, path: str, method: str, body: dict | None,
             if path.endswith("/steps"):
                 if set(body) != {"task"}:
                     return bad
-            elif (set(body) - {"task", "room", "controller", "robot"} or body.get("room") != ROOM
+            elif (set(body) - {"task", "room", "controller", "robot", "clientRequestId"} or body.get("room") != ROOM
                   or body.get("controller", "steps") != "steps" or body.get("robot", "g1") != "g1"):
                 return bad
+            elif "clientRequestId" in body:
+                key = body["clientRequestId"]
+                if not isinstance(key, str) or not REQUEST.fullmatch(key):
+                    return bad
+                known = _lookup(base, owner, key, body["task"])
+                if known:
+                    return known
         else:
             return missing
         if not ready():
@@ -407,7 +499,7 @@ def request(root: Path, owner: str, path: str, method: str, body: dict | None,
             return bad
         if path.endswith("/steps"):
             return 200, plan
-        return _launch(base, owner, dict(initial, hosted_scene=examples['scene']))
+        return _launch(base, owner, dict(initial, hosted_scene=examples['scene']), key)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         LOG.exception("Hosted discovery unavailable")
         return 503, {"error": "The hosted Chore simulator is unavailable."}

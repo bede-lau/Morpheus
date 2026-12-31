@@ -21,7 +21,7 @@ type Preview={rgb:string;depth:string;depth_range_mm:[number,number];depth_color
 
 const readPlan=(task:string,signal:AbortSignal)=>request<Omit<Plan,'task'>>('/steps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task}),signal});
 
-export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boolean;ownerKey?:string}){
+export default function Discovery({hostedChore=false,ownerKey,launchHosted}:{hostedChore?:boolean;ownerKey?:string;launchHosted?:()=>Promise<{id:string}>}){
   const [initial]=useState(()=>hostedChore?hostedChoreLocation(location.search):discoveryLocation(location.search));
   const [setupError,setSetupError]=useState(''),[readRetry,setReadRetry]=useState(0);
   const [room,setRoom]=useState<Room>(initial.room),[id,setId]=useState<string|undefined>(initial.run);
@@ -190,12 +190,12 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
 
   async function discover(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if(hostedChore&&(id||!choreReady))return;
+    if(hostedChore&&(id||!choreReady||!launchHosted))return;
     if(sceneControlsLocked||!task.trim()||ownRoom&&(!own?.check.ready||!own.current)||customEnabled&&(!configuration||!readyPreview||!languageTask)||stepsTask&&!run&&!plan?.steps.length)return;
     editTask(task);setSubmitting(true);panel.current?.scrollTo({top:0});
     try{
-      const started=await request<{id:string;status:'refine'}>('',{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(hostedChore?choreLaunch:{
+      const started=launchHosted?await launchHosted():await request<{id:string;status:'refine'}>('',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           room,task,...(ownRoom&&own?{room_digest:own.room.digest}:{}),...(configuration??(languageTask&&languageLayout!=='tabletop'?{layout:languageLayout}:{})),
           ...(stepsTask?{controller:'steps',robot:'g1',...(!ownRoom&&room!=='sequence-demo'&&station!=="kitchen"&&!customEnabled?{station}:{})}
             :languageTask&&vision?{controller:'vision',...(station!=="kitchen"&&!customEnabled?{station}:{})}:{}),
@@ -205,9 +205,7 @@ export default function Discovery({hostedChore=false,ownerKey}:{hostedChore?:boo
       activeRun.current=started.id;setId(started.id);
       history.replaceState(null,'',discoveryUrl(room,started.id));
     }catch(e){
-      const message=e instanceof Error?e.message:'Discovery could not start.';
-      setError(hostedChore&&e instanceof ServiceDown
-        ?message+' Try again to reconnect if the chore is still running. If it has finished, trying again starts a new run.':message);
+      setError(e instanceof Error?e.message:'Discovery could not start.');
     }
     finally{setSubmitting(false);}
   }
