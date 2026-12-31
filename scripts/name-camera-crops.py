@@ -61,7 +61,11 @@ def normalize_offline(response):
     if isinstance(text, str) and "?" in text:
         return "unknown"
     name = normalize(response)
-    return "unknown" if TENTATIVE.search(name) else name
+    # Graders normalize each stored vote again. A second article removal
+    # could change its meaning, e.g. "a frame tent" becomes "frame tent".
+    if TENTATIVE.search(name) or normalize(name) != name:
+        return "unknown"
+    return name
 
 
 def agree_temporal_names(votes):

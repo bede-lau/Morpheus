@@ -34,6 +34,9 @@ normalize_offline = NAMER["normalize_offline"]
         "mug or cup",
         "mug/cup",
         "unknown object",
+        "An A frame tent",
+        "An A line skirt.",
+        "A a mug.",
     ],
 )
 def test_ambiguous_caption_abstains(response):
@@ -51,6 +54,8 @@ def test_ambiguous_caption_abstains(response):
         ("A salt and pepper shaker", "salt and pepper shaker"),
         ("a can opener", "can opener"),
         ("A mighty oak", "mighty oak"),
+        ("An A-frame tent.", "a-frame tent"),
+        ("An A-line skirt.", "a-line skirt"),
     ],
 )
 def test_clear_noun_phrase_survives(response, expected):
@@ -64,7 +69,10 @@ def test_question_mark_never_becomes_an_affirmative_vote(phrase):
     assert normalize_offline(f"{phrase}?") == "unknown"
 
 
-def test_repeated_hedge_never_becomes_a_temporal_suggestion(tmp_path, monkeypatch):
+@pytest.mark.parametrize("response", ["Maybe a mug.", "An A frame tent"])
+def test_repeated_unsafe_vote_never_becomes_a_suggestion(
+    tmp_path, monkeypatch, response
+):
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text("{}")
@@ -82,7 +90,7 @@ def test_repeated_hedge_never_becomes_a_temporal_suggestion(tmp_path, monkeypatc
     prompts = ModuleType("mlx_vlm.prompt_utils")
     backend.load = lambda *_, **__: (SimpleNamespace(config={}), None)
     prompts.apply_chat_template = lambda *_, **__: "prompt"
-    backend.generate = lambda *_, **__: SimpleNamespace(text="Maybe a mug.")
+    backend.generate = lambda *_, **__: SimpleNamespace(text=response)
     monkeypatch.setitem(sys.modules, backend.__name__, backend)
     monkeypatch.setitem(sys.modules, prompts.__name__, prompts)
 

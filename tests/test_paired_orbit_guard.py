@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 from test_paired_orbits import api, fixture
+from test_revisit_occupied import independent_pair
+from test_track_captioning import _results
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
@@ -133,3 +135,99 @@ def test_neutral_orbit_requires_guard_and_counts_both_votes(orbit_report):
     report["caption_calls"] = 15
     with pytest.raises(ValueError):
         check(guard_panel=True, neutral_prompt=True)
+
+
+def test_reuse_verifies_original_halves_before_exact_agreement(tmp_path):
+    # Exercise the real single-view verifier, including all 20 track bindings.
+    grader = runpy.run_path(str(SCRIPTS / "grade-track-views.py"))
+    select = runpy.run_path(str(SCRIPTS / "render-track-orbits.py"))["select"]
+    root, reports, first, other = (
+        tmp_path / p for p in ("root", "reports", "first", "other")
+    )
+    reports.mkdir()
+    for folder in (first, other):
+        (folder / "images").mkdir(parents=True)
+    records = [[], []]
+    cameras = sorted(grader["replay"]["pair"]["CAMERAS"])
+    for i in range(20):
+        camera = cameras[i // 2]
+        clip = f"{camera}-{i % 2}"
+        report, truth = independent_pair()
+        report.update(camera=camera, clip=clip)
+        truth.update(camera=camera)
+        run, view = select(report["rows"], i)
+        (root / clip).mkdir(parents=True)
+        (root / clip / "truth.json").write_text(json.dumps(truth))
+        (reports / f"{clip}.json").write_text(json.dumps(report))
+        native = Image.new("RGB", (60, 16), (i, 30, 60))
+        native.save(root / clip / f"{view['frame']}.png")
+        for j, folder in enumerate((first, other)):
+            # Only the first right exposure conflicts with its left counterparts.
+            color = (20, 20, 225) if j and i == 0 else (225, 20, 20)
+            image = Image.new("RGB", (224, 224), color)
+            image.putpixel((0, 0), (i, j, 0))
+            path = sha256(image.tobytes()).hexdigest() + ".png"
+            image.save(folder / "images" / path)
+            records[j].append(
+                {
+                    "clip": clip,
+                    "run": run,
+                    "path": path,
+                    "seed": i,
+                    "render_ms": 1,
+                    "native_sha256": sha256(native.tobytes()).hexdigest(),
+                    "azimuth_offset_deg": -45 if j else 45,
+                }
+            )
+    for folder, rows in zip((first, other), records, strict=True):
+        (folder / "manifest.json").write_text(json.dumps(rows))
+        names = {
+            row["path"]: "cup" if i % 2 else "desk-lamp" for i, row in enumerate(rows)
+        }
+        if folder == other:
+            names[rows[2]["path"]] = "desk lamp"  # Alias only, not an exact vote.
+            names[rows[4]["path"]] = "cup"  # Agrees only with the rival trial.
+        data = _results(names)
+        for row in data["results"]:
+            row["name"] = names[row["path"]]
+        (folder / "names.json").write_text(json.dumps(data))
+
+    args = (
+        SCRIPTS,
+        first,
+        other,
+        root,
+        reports,
+        first / "names.json",
+        other / "names.json",
+    )
+    options = {
+        "negatives": True,
+        "guard_panel": True,
+        "neutral_prompt": True,
+        "reuse_single": True,
+    }
+    result = api["grade"](*args, **options)
+    paired, negative = result["metrics"]["paired"], result["negatives"]
+    assert result["metrics"]["agree"]["named"] == 19
+    assert paired["named"] == 17 and negative["named"] == 1
+    assert result["rows"][5]["negative"] == "cup"
+    for metrics in (paired, negative):
+        assert metrics["processed"] == 20 and metrics["calls"] == 0
+        assert metrics["reused_votes"] == 38 and metrics["panel_p50_p95_ms"] is None
+
+    with pytest.raises(ValueError, match="--names"):
+        api["grade"](*args)
+    with pytest.raises(ValueError, match="--names"):
+        api["grade"](*args, names=tmp_path / "pairs.json", **options)
+    for flag in ("neutral_prompt", "guard_panel"):
+        with pytest.raises(ValueError, match="requires"):
+            api["grade"](*args, **(options | {flag: False}))
+    data["results"][0]["pixels_sha256"] = "0" * 64
+    (other / "names.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Invalid caption result"):
+        api["grade"](*args, **options)
+    for invalid in ({}, {"model_dir": "  "}):
+        (other / "names.json").write_text(json.dumps(invalid))
+        with pytest.raises(ValueError, match="Missing single-view model"):
+            api["grade"](*args, **options)

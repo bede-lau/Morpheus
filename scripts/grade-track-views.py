@@ -129,6 +129,31 @@ def _panel_vetoes(directory, expected):
     return withheld
 
 
+def _reuse_single_votes(rows, views, withheld):
+    """Replay verified single captions for the exact RGB halves, before aliasing."""
+    if not views:
+        raise ValueError("Incomplete caption run")
+    namer = runpy.run_path(str(Path(__file__).with_name("name-camera-crops.py")))
+    raw = {row["path"]: row["name"] for row in rows}
+    if len(raw) != len(rows) or any(
+        namer["normalize_offline"](name) != name for name in raw.values()
+    ):
+        raise ValueError("Invalid neutral single votes")
+    answers = {}
+    for panel, (left, right) in views.items():
+        if panel in withheld:
+            answers[panel] = None
+            continue
+        name = namer["agree_temporal_names"]([raw[left], raw[right]])
+        answers[panel] = None if name == "unknown" else _word(name)
+    return answers, {
+        "calls": 0,
+        "processed": len(views),
+        "reused_votes": 2 * (len(views) - len(withheld)),
+        "median_panel_ms": None,
+    }
+
+
 def propose(run, singles, panels):
     views = run["views"]
     name = singles[views[0]["crop"]]
@@ -203,7 +228,14 @@ def grade(
     guard_panel=False,
     panel_dir=None,
     neutral_prompt=False,
+    reuse_single=False,
 ):
+    if reuse_single:
+        if paired is not None or not neutral_prompt:
+            raise ValueError("Expected neutral grading without paired captions")
+        model = single.get("model_dir")
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("Missing single-view model")
     if neutral_prompt and not guard_panel:
         raise ValueError("Neutral panel grading requires the panel guard")
     if guard_panel and panel_dir is None:
@@ -214,18 +246,19 @@ def grade(
         or sorted(p.stem for p in reports.glob("*.json")) != clips
     ):
         raise ValueError("Clip population mismatch")
-    if not single["model_dir"] or single["model_dir"] != paired["model_dir"]:
-        raise ValueError("Caption checkpoints differ")
-    for data, prompt in (
-        (single, PROMPT),
-        (paired, PROMPT if neutral_prompt else PAIRED_PROMPT),
+    if not single["model_dir"] or (
+        not reuse_single and single["model_dir"] != paired["model_dir"]
     ):
+        raise ValueError("Caption checkpoints differ")
+    inputs = [(single, PROMPT, [224, 224])]
+    if not reuse_single:
+        inputs.append((paired, PROMPT if neutral_prompt else PAIRED_PROMPT, [456, 224]))
+    for data, prompt, size in inputs:
         if (
             data.get("instruction_sha256")
             != hashlib.sha256(prompt.encode()).hexdigest()
         ):
             raise ValueError("Unexpected caption instruction")
-    for data, size in ((single, [224, 224]), (paired, [456, 224])):
         if any(row.get("pixel_size") != size for row in data["results"]):
             raise ValueError("Unexpected caption image dimensions")
     cases = {}
@@ -245,9 +278,18 @@ def grade(
     singles, one = _captions(single, {v["crop"] for r in all_runs for v in r["views"]})
     expected = {r["panel"] for r in all_runs if r["panel"]}
     withheld = _panel_vetoes(panel_dir, expected) if guard_panel else None
-    panels, two = _captions(
-        paired, expected, withheld_panels=withheld, neutral_prompt=neutral_prompt
-    )
+    if reuse_single:
+        # prepare() rebuilt these ordered crop and panel digests from the frames.
+        views = {
+            r["panel"]: tuple(v["crop"] for v in r["views"])
+            for r in all_runs
+            if r["panel"]
+        }
+        panels, two = _reuse_single_votes(single["results"], views, withheld)
+    else:
+        panels, two = _captions(
+            paired, expected, withheld_panels=withheld, neutral_prompt=neutral_prompt
+        )
     totals = defaultdict(lambda: defaultdict(Counter))
     for clip, args in cases.items():
         for kind, counts in score(*args, singles, panels).items():
@@ -264,8 +306,15 @@ def grade(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("root", "reports", "manifest", "single", "paired"):
+    for key in ("root", "reports", "manifest", "single"):
         parser.add_argument("--" + key, type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--paired", type=Path)
+    source.add_argument(
+        "--reuse-single",
+        action="store_true",
+        help="Replay verified single votes for guarded neutral panels. This adds no independent evidence.",
+    )
     parser.add_argument(
         "--guard-panel",
         action="store_true",
@@ -277,6 +326,8 @@ if __name__ == "__main__":
         help="Require two neutral votes per admitted panel and verify exact agreement",
     )
     args = parser.parse_args()
+    if args.reuse_single and not args.neutral_prompt:
+        parser.error("--reuse-single requires --neutral-prompt")
     if args.neutral_prompt and not args.guard_panel:
         parser.error("--neutral-prompt requires --guard-panel")
     print(
@@ -284,10 +335,10 @@ if __name__ == "__main__":
             grade(
                 args.root,
                 args.reports,
-                *[
-                    replay["_read"](path)
-                    for path in (args.manifest, args.single, args.paired)
-                ],
+                replay["_read"](args.manifest),
+                replay["_read"](args.single),
+                None if args.reuse_single else replay["_read"](args.paired),
+                reuse_single=args.reuse_single,
                 guard_panel=args.guard_panel,
                 neutral_prompt=args.neutral_prompt,
                 panel_dir=args.manifest.parent / "paired",

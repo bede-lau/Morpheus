@@ -196,17 +196,23 @@ def test_grade_rejects_inconsistent_guard_evidence(workspace, generated, mutatio
         grade_captions(data, expected, withheld_panels=withheld)
 
 
-def test_guarded_grade_recomputes_vetoes_from_staged_rgb(evidence, tmp_path):
+@pytest.fixture
+def staged_guard(evidence, tmp_path):
     root, reports, manifest, _, _ = evidence
     # Change one camera exposure before staging, leaving all assignments fixed.
-    run = next(run for run in manifest["go2-0"] if run["panel"])
+    run = next(r for r in manifest["go2-0"] if r["panel"] and r["id"] == 1)
     frame = run["views"][0]["frame"]
     Image.new("RGB", (60, 16), (255, 30, 0)).save(root / "go2-0" / f"{frame}.png")
     staged = tmp_path / "staged"
     stage = runpy.run_path(str(existing.SCRIPT.with_name("inspect-track-views.py")))
     manifest = stage["stage"](root, reports, staged)
     single = track._results({p.name for p in (staged / "single").glob("*.png")})
-    paths = list((staged / "paired").glob("*.png"))
+    return root, reports, manifest, single, staged / "paired"
+
+
+def test_guarded_grade_recomputes_vetoes_from_staged_rgb(staged_guard):
+    root, reports, manifest, single, panel_dir = staged_guard
+    paths = list(panel_dir.glob("*.png"))
     paired = track._results({p.name for p in paths}, name="unknown", paired=True)
     vetoes = [
         p.stem
@@ -224,7 +230,7 @@ def test_guarded_grade_recomputes_vetoes_from_staged_rgb(evidence, tmp_path):
             single,
             paired,
             guard_panel=True,
-            panel_dir=staged / "paired",
+            panel_dir=panel_dir,
         )
 
     assert grade()["paired"]["calls"] == len(paths) - len(vetoes)
@@ -319,3 +325,79 @@ def test_neutral_grade_rejects_tampering(workspace, neutral_backend, mutation):
         data["withheld_panels"].pop()
     with pytest.raises(ValueError):
         grade_captions(data, expected, withheld_panels=withheld, neutral_prompt=True)
+
+
+@pytest.fixture
+def reuse_evidence(staged_guard):
+    root, reports, manifest, single, panel_dir = staged_guard
+    # The grader aliases "desk-lamp" and "desk lamp" after exact vote agreement.
+    alias = next(r for r in manifest["go2-1"] if r["panel"] and r["id"] == 2)
+    key = alias["views"][0]["crop"]
+    next(r for r in single["results"] if r["path"] == key)["name"] = "desk lamp"
+    return (root, reports, manifest, single), {
+        "guard_panel": True,
+        "neutral_prompt": True,
+        "panel_dir": panel_dir,
+    }
+
+
+def test_reused_singles_match_direct_guarded_votes_before_aliasing(
+    reuse_evidence, workspace, backend, monkeypatch
+):
+    args, options = reuse_evidence
+    single = args[-1]
+    single["model_dir"] = str(workspace.model_dir)
+    replies = {r["pixels_sha256"]: r["name"] for r in single["results"]}
+
+    def generate(*_, image, **kwargs):
+        (view,) = image
+        return replies[sha256(view.tobytes()).hexdigest()]
+
+    monkeypatch.setattr(backend, "generate", generate)
+    paired = crops.run(
+        workspace.model_dir,
+        options["panel_dir"],
+        paired=True,
+        guard_panel=True,
+        neutral_prompt=True,
+    )
+    direct = track.grade(*args, paired, **options)
+    reused = track.grade(*args, None, **options, reuse_single=True)
+    assert reused["totals"] == direct["totals"]
+    totals = reused["totals"]["all"]["paired"]
+    assert totals["correct"] == 1 and totals["wrong"] == 0
+    assert reused["single"] == direct["single"]
+    stats = reused["paired"]
+    assert stats["processed"] == paired["count"]
+    assert stats["calls"] == 0 and stats["median_panel_ms"] is None
+    assert stats["reused_votes"] == paired["caption_calls"] > 0
+    vetoes = len(paired["withheld_panels"])
+    assert vetoes and stats["reused_votes"] == 2 * (stats["processed"] - vetoes)
+    with pytest.raises(ValueError):
+        track.grade(*args, paired, **options, reuse_single=True)
+
+
+@pytest.mark.parametrize("missing", ["guard_panel", "neutral_prompt"])
+def test_single_reuse_requires_both_flags(reuse_evidence, missing):
+    args, options = reuse_evidence
+    del options[missing]
+    with pytest.raises(ValueError):
+        track.grade(*args, None, **options, reuse_single=True)
+
+
+@pytest.mark.parametrize("damage", ["missing", "digest", "tentative", "model"])
+def test_single_reuse_rejects_bad_source_votes(reuse_evidence, damage):
+    args, options = reuse_evidence
+    single = args[-1]
+    row = next(r for r in single["results"] if r["name"] == "desk lamp")
+    if damage == "missing":
+        single["results"].remove(row)
+        single["count"] -= 1
+    elif damage == "digest":
+        row["pixels_sha256"] = "0" * 64
+    elif damage == "model":
+        single["model_dir"] = " "
+    else:
+        row["name"] = "maybe-desk-lamp"
+    with pytest.raises(ValueError):
+        track.grade(*args, None, **options, reuse_single=True)
