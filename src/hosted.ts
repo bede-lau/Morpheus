@@ -22,6 +22,13 @@ export function serverlessBuild(env: unknown): boolean {
 export const HOSTED = hostedBuild(import.meta.env);
 export const SERVERLESS = serverlessBuild(import.meta.env);
 
+// Use the documented example only. Hosted tasks and saved run IDs stay on their original site.
+const choreTask = 'Pick up the blue mug, place it beside the sink, then bring the sponge to the table.';
+export const LOCAL_CHORE = {
+  guide: 'https://github.com/bede-lau/Morpheus/blob/main/docs/DISCOVER_ROOM_CHORE.md',
+  url: 'http://127.0.0.1:5197/?' + new URLSearchParams({ view: 'discover', room: 'sequence-demo', task: choreTask }),
+};
+
 export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; guide: string }> = {
   train: {
     title: 'Train a robot',
@@ -30,7 +37,7 @@ export const LOCAL_VIEW_INFO: Record<LocalView, { title: string; blurb: string; 
   },
   discover: {
     title: 'Discover skills',
-    blurb: 'Try a cup, sponge, water bottle, bottle or tape roll in the local G1 simulator. Preview the counter, then watch the robot try the lift and check it from three new starting positions.',
+    blurb: 'The blue mug and sponge chore needs the local G1 simulator. Choose Chore because the default Kitchen lacks the blue mug. This tabletop simulation uses a blue cylinder for the mug and a yellow block for the sponge.',
     guide: 'https://github.com/bede-lau/Morpheus/blob/main/docs/discovery.md',
   },
   vision: {

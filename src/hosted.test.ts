@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { HOSTED, LOCAL_VIEW_INFO, hostedBuild, type LocalView } from './hosted';
+import { discoveryLocation } from './discovery-player';
+import { HOSTED, LOCAL_CHORE, LOCAL_VIEW_INFO, hostedBuild, type LocalView } from './hosted';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,4 +28,21 @@ test('every local-only view has a handoff with a verified setup guide', () => {
   }
   assert.equal('so101' in LOCAL_VIEW_INFO, false);
   assert.equal(LOCAL_VIEW_INFO.vision.guide, LOCAL_VIEW_INFO.crossing.guide);
+});
+
+test('hosted Discover hands off the documented tabletop chore as an unsubmitted local draft', () => {
+  const path = 'docs/DISCOVER_ROOM_CHORE.md';
+  assert.equal(LOCAL_CHORE.guide, 'https://github.com/bede-lau/Morpheus/blob/main/' + path);
+  const guide = readFileSync(join(root, path), 'utf8');
+  const local = new URL(LOCAL_CHORE.url);
+  assert.equal(local.origin, 'http://127.0.0.1:5197');
+  assert.equal(local.pathname, '/');
+  assert.deepEqual(discoveryLocation(local.search), { room: 'sequence-demo', run: undefined });
+  assert.equal(local.searchParams.get('view'), 'discover');
+  assert.equal(local.searchParams.get('task'), 'Pick up the blue mug, place it beside the sink, then bring the sponge to the table.');
+  assert.ok(guide.includes('> ' + local.searchParams.get('task')));
+  local.searchParams.delete('task');
+  assert.ok(guide.includes(local.href));
+  assert.match(LOCAL_VIEW_INFO.discover.blurb, /local G1 simulator/);
+  assert.match(LOCAL_VIEW_INFO.discover.blurb, /Kitchen lacks the blue mug/);
 });

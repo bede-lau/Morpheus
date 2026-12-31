@@ -644,13 +644,19 @@ class TranslationSearch:
             column = [(int(u), j) for u in np.flatnonzero(rivals[:, j])]
             if not reserve(column) or retry_rival(i, j):
                 continue
+            # An ambiguous target cannot win. Keep its full reservation, but
+            # skip the rival rays unless an upper-surface retry depends on
+            # exactly which alignments the ordinary pass has already used.
+            distinct = unambiguous(vectors, profiles, np.array([j]))[0]
+            if not distinct and not retries:
+                continue
             score = aligned[i, j][1]
             if any(
                 _contested(score, alignment(*pair)[1], True)
                 for pair in {*row, *column} - {(i, j)}
             ):
                 continue
-            if not unambiguous(vectors, profiles, np.array([j]))[0]:
+            if not distinct:
                 continue
             # A cropped detection can put a strong shape rival outside the
             # size gate. Keep the nomination as a veto against other owners,

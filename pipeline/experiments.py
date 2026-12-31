@@ -1003,6 +1003,7 @@ def handle(handler, method, path, body=None):
     """Shared local/hosted routes; hosted owner root is supplied by prepare_visitor."""
     if not path.startswith("/api/experiments"):
         return False
+    serverless = is_serverless() or not getattr(handler, "supports_background_work", True)
     root = getattr(handler, "experiment_root", ROOT)
     scene_path = getattr(handler, "scene_path", None)
     if scene_path and not Path(scene_path).exists():
@@ -1018,7 +1019,7 @@ def handle(handler, method, path, body=None):
             config = freeze(body, store.scene_path)
             result = {"config": config, "scenario": sample(config, 0)}
         elif path == "/api/experiments" and method == "POST":
-            if is_serverless():
+            if serverless:
                 handler._json(503, {"error": SERVERLESS_ERROR})
                 return True
             _prepare_collider(handler)
@@ -1029,7 +1030,7 @@ def handle(handler, method, path, body=None):
             if len(parts) == 3 and method == "GET":
                 result = store.get(ident)
             elif len(parts) == 4 and parts[3] == "cancel" and method == "POST":
-                if is_serverless():
+                if serverless:
                     handler._json(503, {"error": SERVERLESS_ERROR})
                     return True
                 if not folder.exists():
@@ -1037,7 +1038,7 @@ def handle(handler, method, path, body=None):
                 (folder / "cancel").touch()
                 result = {"id": ident, "status": "cancelling"}
             elif len(parts) == 4 and parts[3] == "resume" and method == "POST":
-                if is_serverless():
+                if serverless:
                     handler._json(503, {"error": SERVERLESS_ERROR})
                     return True
                 _prepare_collider(handler)
