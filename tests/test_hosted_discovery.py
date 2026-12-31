@@ -170,7 +170,14 @@ def archived(root, owner, number, age=0, status="passed"):
     folder = root / "discover" / owner / f"{number:024x}"
     folder.mkdir(parents=True)
     (folder / "lease").touch()
-    h._save(folder, dict(INITIAL, id=folder.name, status=status))
+    run = dict(INITIAL, id=folder.name, status=status)
+    if status == "passed":
+        run.update(progress={"stage": "done"}, frames=[{"time": 0}], commanded_control_steps=1,
+                   steps=[{"state": "verified"}] * 2,
+                   revalidation={"passed": 3, "total": 3, "cases": [
+                       {"pose_seed": seed, "success": True, "mode": "frozen"} for seed in range(3)
+                   ]})
+    h._save(folder, run)
     for file in folder.iterdir():
         stamp = time.time() - age
         os.utime(file, (stamp, stamp))
@@ -230,6 +237,20 @@ def test_storage_guard_runs_after_cleanup_and_allows_replay(tmp_path, worker, mo
     free += 1
     assert wait(tmp_path, launch(tmp_path))["status"] == "passed"
     assert not keep.exists()
+
+
+@pytest.mark.parametrize("damage", [{"passed": 2}, {"cases": [None] * 3}, {"cases": [{}] * 3}])
+def test_saved_success_requires_the_same_evidence_as_skill_reuse(tmp_path, damage):
+    folder = archived(tmp_path, OWNER, 1)
+    path = "/" + folder.name
+    code, run = call(tmp_path, path)
+    assert code == 200 and run["status"] == "passed"
+    run["revalidation"].update(damage)
+    h._save(folder, run)
+    assert call(tmp_path, path)[0] == 422
+    assert call(tmp_path, path, have_replay="1")[0] == 422
+    assert call(tmp_path, path, owner=OTHER)[0] == 404
+    assert json.loads((folder / "run.json").read_bytes()) == run
 
 
 def test_corrupt_record_cannot_disable_unrelated_visitors(tmp_path, worker):

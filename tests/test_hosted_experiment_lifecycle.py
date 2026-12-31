@@ -58,7 +58,18 @@ def _trial(config, scenario, task, robot):
         "minimumBaseClearance": 0.1,
         "envelope": {
             "environmentRevision": config["environmentRevision"],
-            "replay": {"robot": robot, "task": task},
+            "environmentId": "kitchen",
+            "task": "Experiment transfer " + task,
+            "replay": {
+                "robot": robot, "task": "Experiment transfer " + task,
+                "version": 1, "source": "backend", "duration": 2.5,
+                "frames": [
+                    {"time": t, "position": [0, 0, 0], "yaw": 0, "armExtension": 0}
+                    for t in (0, 2.5)
+                ],
+                "verdict": {"status": "completed", "summary": "Delivered",
+                            "steps": [{"name": "Place", "status": "done"}]},
+            },
         },
     }
 
@@ -773,3 +784,110 @@ def test_validated_worker_fingerprint_can_resume(request_api, tmp_path, monkeypa
     _wait_for_worker()
     assert evaluated == [1]
     assert request_api("/" + folder.name)["status"] == "completed"
+
+
+@pytest.mark.parametrize("damage", [
+    "copy", "verdict", "no_verdict", "step", "no_replay", "frames", "carried", "task", "robot", "revision",
+])
+def test_broken_trial_cannot_count_as_a_success_or_hide_its_neighbor(
+    request_api, tmp_path, monkeypatch, damage
+):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    ident = request_api(body=_config())["id"]
+    _wait_for_worker()
+    key = "/" + ident
+    folder = tmp_path / "experiments" / OWNER / ident
+    path = folder / "trial-0001-cup-stretch.json"
+    assert request_api(key)["summary"]["cup/stretch"]["completed"] == 2
+    row = json.loads(path.read_bytes())
+    replay = row["envelope"]["replay"]
+    if damage == "copy":
+        row = json.loads((folder / "trial-0000-cup-stretch.json").read_bytes())
+    elif damage == "verdict":
+        replay["verdict"]["status"] = "failed"
+    elif damage == "no_verdict":
+        del replay["verdict"]
+    elif damage == "step":
+        replay["verdict"]["steps"][0]["status"] = "failed"
+    elif damage == "no_replay":
+        del row["envelope"]["replay"]
+    elif damage == "frames":
+        replay["frames"] = []
+    elif damage == "carried":
+        replay["carried"] = [{
+            "objectId": "cup", "pickTime": 2, "placeTime": 1,
+            "placeAt": [0, 0, 0], "carryOffset": [0, 0, 0],
+        }]
+    elif damage == "task":
+        replay["task"] = "Experiment transfer bowl"
+    elif damage == "robot":
+        replay["robot"] = "go2"
+    else:
+        row["envelope"]["environmentRevision"] = "0" * 64
+    experiments.write(path, row)
+    before = path.read_bytes()
+    report = request_api(key)
+    assert report["status"] == "error" and report["resumable"] is False
+    assert [r["scenario"] for r in report["results"]] == [0, 1]
+    group = report["summary"]["cup/stretch"]
+    assert (group["completed"], group["evaluated"], group["errors"]) == (1, 1, 1)
+    assert [r["status"] for r in request_api(key + "/csv")] == ["completed", "error"]
+    assert request_api(key + "/export")["report"] == report
+    assert request_api(key + "/trial-0000-cup-stretch")["trial"]["status"] == "completed"
+    request_api(key + "/trial-0001-cup-stretch", status=400)
+    assert path.read_bytes() == before
+
+
+def test_missing_trial_without_exhaustion_counter_is_not_complete(
+    request_api, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    ident = request_api(body=_config())["id"]
+    _wait_for_worker()
+    folder = tmp_path / "experiments" / OWNER / ident
+    state = json.loads((folder / "state.json").read_bytes())
+    del state["generationExhausted"]
+    experiments.write(folder / "state.json", state)
+    (folder / "trial-0001-cup-stretch.json").unlink()
+    for suffix in ("", "/csv", "/export"):
+        assert "incomplete" in request_api("/" + ident + suffix, status=400)["error"]
+    assert request_api("/" + ident + "/trial-0000-cup-stretch")["trial"]["scenario"] == 0
+    (folder / "trial-0000-cup-stretch.json").unlink()
+    for suffix in ("", "/csv", "/export"):
+        assert "incomplete" in request_api("/" + ident + suffix, status=400)["error"]
+
+
+def test_noncanonical_copy_never_counts_twice(request_api, tmp_path, monkeypatch):
+    monkeypatch.setattr(experiments, "evaluate", _trial)
+    key = "/" + request_api(body=_config())["id"]
+    _wait_for_worker()
+    folder = tmp_path / "experiments" / OWNER / key[1:]
+    original = folder / "trial-0000-cup-stretch.json"
+    (folder / "trial-0000-cup-stretch-copy.json").write_bytes(original.read_bytes())
+    report = request_api(key)
+    assert report["status"] == "error"
+    assert report["summary"]["cup/stretch"]["completed"] == 2
+    assert [r["scenario"] for r in request_api(key + "/csv")] == ["0", "1"]
+    assert request_api(key + "/export")["report"] == report
+
+
+def test_valid_failures_and_evaluator_errors_are_not_damaged(request_api, monkeypatch):
+    def evaluate(cfg, scenario, task, robot):
+        if scenario["index"]:
+            raise ValueError("Evaluator unavailable")
+        trial = _trial(cfg, scenario, task, robot)
+        trial["status"] = "failed"
+        trial["envelope"]["replay"]["verdict"] = {
+            "status": "failed", "summary": "Obstructed",
+            "steps": [{"name": "Place", "status": "failed"}],
+        }
+        return trial
+
+    monkeypatch.setattr(experiments, "evaluate", evaluate)
+    key = "/" + request_api(body=_config())["id"]
+    _wait_for_worker()
+    report = request_api(key)
+    assert report["status"] == "completed"
+    assert [row["status"] for row in report["results"]] == ["failed", "error"]
+    assert report["results"][1]["error"] == "Evaluator unavailable"
+    assert request_api(key + "/export")["report"] == report

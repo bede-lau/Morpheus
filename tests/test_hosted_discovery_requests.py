@@ -237,6 +237,32 @@ def test_next_admission_repairs_excess_slots_after_a_crash(tmp_path, worker, sco
     assert len(list(tmp_path.rglob("run.json"))) == limit
 
 
+def test_new_visitor_reclaims_prior_visitors_excess_before_global_eviction(
+    tmp_path, worker
+):
+    # Two interrupted launches published before their own oldest replays were removed.
+    prior = []
+    for visitor in (demo.OWNER, "c" * 64):
+        jobs = [
+            demo.archived(tmp_path, visitor, i, age=discovery.WINDOW + 10 + i)
+            for i in range(discovery.PER_OWNER)
+        ]
+        demo.archived(tmp_path, visitor, 99, status="refine")
+        prior.append(jobs)
+    # These unrelated replays are older. Only one global slot is needed.
+    unrelated = [
+        demo.archived(tmp_path, f"{i:064x}", i, age=discovery.WINDOW + 100 + i)
+        for i in range(discovery.MAX_RUNS - 2 * discovery.PER_OWNER)
+    ]
+    code, reply = launch(tmp_path, owner=demo.OTHER)
+    assert code == 202
+    assert demo.wait(tmp_path, "/" + reply["id"], demo.OTHER)["status"] == "passed"
+    for jobs in prior:
+        assert [p for p in jobs if p.exists()] == jobs[:-1]
+    assert [p for p in unrelated if p.exists()] == unrelated[:-1]
+    assert len(list(tmp_path.rglob("run.json"))) == discovery.MAX_RUNS
+
+
 def test_eviction_failure_releases_waiting_thread_without_running_simulator(
     tmp_path, worker, monkeypatch
 ):

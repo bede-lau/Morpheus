@@ -134,6 +134,14 @@ def _recover(folder):
     run = _read(folder / "run.json")
     if run.get("id") != folder.name:
         raise ValueError("Mismatched Discover archive")
+    if run["status"] == "passed":
+        # Replay and skill reuse must agree before showing a verified result.
+        try:
+            verified = _verified(run)
+        except (KeyError, TypeError):
+            verified = False
+        if not verified:
+            raise ValueError("Incomplete Chore verification")
     if run["status"] == "refine" and not _running(folder):
         shutil.rmtree(folder / "work", ignore_errors=True)
         if (folder / "cancel").exists():
@@ -194,14 +202,21 @@ def _admit(base, owner, initial, evictions, *, reconnect=True):
     # cannot be admitted. A rejected launch must not spend a visitor's slot.
     if shutil.disk_usage(base).free < MIN_FREE:
         return 503, {"error": "Insufficient storage for a new simulation."}
-    # A process can exit between creating a run and reclaiming its slot.
-    # Keep the newest records, leaving room for the incoming one at both caps.
-    finished.sort()
-    personal = [folder for _, folder in finished if folder.parent.name == owner]
-    evictions.extend(personal[PER_OWNER - 1:])
-    selected = set(evictions)
-    remaining = [folder for _, folder in finished if folder not in selected]
+    # An interrupted launch can leave any visitor over quota. Reserve the
+    # incoming slot and keep each visitor's newest records before the global cut.
+    counts = {owner: 1}
+    remaining, excess = [], []
+    for _, folder in sorted(finished):
+        visitor = folder.parent.name
+        count = counts.get(visitor, 0)
+        if count >= PER_OWNER:
+            excess.append(folder)
+        else:
+            counts[visitor] = count + 1
+            remaining.append(folder)
+    # Launch removes in reverse order, so personal excess goes first.
     evictions.extend(remaining[MAX_RUNS - 1:])
+    evictions.extend(excess)
     return None
 
 

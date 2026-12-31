@@ -8,10 +8,13 @@ import shutil
 import tempfile
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import experiments, landmarks, object_server, simready
+from .read_api import finite_number, validate_replay
+from .task_planner import validate_carried
 
 PREFIX = "/api/experiments"
 OWNER = re.compile(r"[0-9a-f]{64}")
@@ -56,6 +59,94 @@ def _evictable(state):
         return False
 
 
+TRIAL = re.compile(r"trial-([0-9]{4})-(cup|bowl|plate)-(stretch|go2|g1)")
+DAMAGED = "The saved trial does not match its replay or is damaged."
+
+
+def _stamp(path):
+    stat = path.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=64)
+def _trial_spec(path, stamp):
+    # Keep only identity fields, never the room or the potentially large grid.
+    config = json.loads(path.read_bytes())
+    return (
+        config["repetitions"], config["tasks"], config["robots"],
+        config["environmentRevision"],
+    )
+
+
+def _identity(name, spec):
+    match = TRIAL.fullmatch(name)
+    if not match:
+        raise ValueError("Invalid trial filename")
+    index, task, robot = match.groups()
+    count, tasks, robots, _ = spec
+    if int(index) >= count or task not in tasks or robot not in robots:
+        raise ValueError("Unexpected trial for this experiment")
+    return int(index), task, robot
+
+
+def _check_trial(row, identity, revision):
+    _, task, robot = identity
+    if (
+        type(row["scenario"]) is not int
+        or (row["scenario"], row["task"], row["robot"]) != identity
+    ):
+        raise ValueError(DAMAGED)
+    if row["status"] == "error":
+        if not isinstance(row.get("error"), str):
+            raise ValueError(DAMAGED)
+        return
+
+    envelope = validate_replay(row["envelope"], robot, revision)
+    replay = envelope["replay"]
+    validate_carried(replay)
+    verdict = replay["verdict"]
+    if (
+        row["status"] not in ("completed", "partial", "failed")
+        or verdict["status"] != row["status"]
+        or replay["task"] != "Experiment transfer " + task
+        or envelope["task"] != replay["task"]
+        or row["duration"] != replay["duration"]
+        or not all(
+            finite_number(row[k])
+            for k in ("duration", "pathLength", "minimumBaseClearance")
+        )
+        or not isinstance(row.get("failureReason") or "", str)
+    ):
+        raise ValueError(DAMAGED)
+
+    steps = verdict["steps"]
+    if (
+        not isinstance(verdict["summary"], str)
+        or not isinstance(verdict.get("planner", ""), str)
+        or not isinstance(steps, list)
+        or not steps
+        or any(
+            step["status"] not in ("done", "failed", "skipped")
+            or not isinstance(step["name"], str)
+            or not isinstance(step.get("note", ""), str)
+            for step in steps
+        )
+        or (row["status"] == "completed" and row.get("failureReason"))
+        or (row["status"] == "completed") != all(s["status"] == "done" for s in steps)
+    ):
+        raise ValueError(DAMAGED)
+
+
+@lru_cache(maxsize=MAX_TRIALS)
+def _verified_row(path, stamp, identity, revision):
+    # Immutable trial files are polled repeatedly. Cache only the checked row,
+    # keyed by file version so a replacement cannot inherit an old success.
+    row = json.loads(path.read_bytes())
+    _check_trial(row, identity, revision)
+    row.pop("envelope", None)
+    return row
+
+
 class HostedStore(experiments.Store):
     """The mount lease complements the engine's single in-process worker."""
 
@@ -73,14 +164,18 @@ class HostedStore(experiments.Store):
             raise FileNotFoundError()
         return folder
 
+    def _state(self, ident):
+        path = self.path(ident) / "state.json"
+        state = json.loads(path.read_bytes())
+        if state["status"] == "running" and not self._running(ident):
+            # The worker can publish a terminal state just before releasing its lease.
+            state = json.loads(path.read_bytes())
+            if state["status"] == "running" and not self._running(ident):
+                state["status"] = "interrupted"
+        return state
+
     def _acknowledgement(self, ident):
-        state = self.path(ident) / "state.json"
-        status = json.loads(state.read_bytes())["status"]
-        if status == "running" and not self._running(ident):
-            status = json.loads(state.read_bytes())["status"]
-            if status == "running" and not self._running(ident):
-                status = "interrupted"
-        return {"id": ident, "status": status}
+        return {"id": ident, "status": self._state(ident)["status"]}
 
     def lookup(self, key, digest=None):
         # There are at most MAX_PER_OWNER campaigns. Keeping the receipt beside
@@ -110,55 +205,79 @@ class HostedStore(experiments.Store):
         return None
 
     def get(self, ident):
-        try:
-            return self._verified_report(ident)
-        except (FileNotFoundError, KeyError, TypeError, ValueError, RecursionError):
-            # A damaged layout can prevent reconstruction of interrupted progress.
-            # Only offer the intact, independently stored trial rows in that case.
-            folder = self.path(ident)
-            state = json.loads((folder / "state.json").read_bytes())
-            if state.get("status") != "running" or self._running(ident):
-                raise
-            rows = []
-            for path in sorted(folder.glob("trial-*.json")):
-                row = json.loads(path.read_bytes())
-                expected = (
-                    f"trial-{row['scenario']:04}-{row['task']}-{row['robot']}.json"
-                )
-                if path.name != expected:
-                    raise ValueError(
-                        "Trial does not match its saved identity"
-                    ) from None
-                row.pop("envelope", None)
-                rows.append(row)
-            return {
-                "id": ident,
-                "status": "error",
-                "total": state.get("total"),
-                "resumable": False,
-                "error": "A saved scenario is missing or damaged. Export the "
-                "recorded trials as CSV and start a new experiment.",
-                "results": rows,
-                "summary": experiments.summary(rows),
-            }
+        return self._verified_report(ident, allow_partial=True)
 
-    def _verified_report(self, ident):
-        report = super().get(ident)
-        if report["status"] == "completed" and "generationExhausted" in report:
-            # Completed layouts that exhausted generation legitimately have no
-            # trial files. Every valid layout needs a row per task and robot.
-            trials = report["total"]
-            if report["generationExhausted"]:
-                config = json.loads((self.path(ident) / "config.json").read_bytes())
-                trials -= (
-                    report["generationExhausted"]
-                    * len(config["tasks"])
-                    * len(config["robots"])
+    def _verified_report(self, ident, *, allow_partial=False):
+        folder = self.path(ident)
+        report = self._state(ident)
+        damaged_layout = False
+        if report["status"] == "interrupted":
+            try:
+                report.update(experiments.saved_progress(folder))
+            except (FileNotFoundError, KeyError, TypeError, ValueError, RecursionError):
+                if not allow_partial:
+                    raise
+                damaged_layout = True
+                report.update(
+                    status="error", resumable=False,
+                    error="A saved scenario is missing or damaged. Export the "
+                    "recorded trials as CSV and start a new experiment.",
                 )
-            if len(report["results"]) != trials:
-                raise ValueError(
-                    "Saved experiment is incomplete. A trial record is missing or unexpected."
-                )
+
+        paths = sorted(folder.glob("trial-*.json"))
+        rows = []
+        damaged = False
+        config = folder / "config.json"
+        # Legacy layout-only exports have no trial specification. If a real
+        # campaign lost every row, still reconcile its total against the layouts.
+        check_empty = (
+            not paths and report["status"] == "completed" and "total" in report
+            and "generationExhausted" not in report
+            and "repetitions" in json.loads(config.read_bytes())
+        )
+        if paths or "generationExhausted" in report or check_empty:
+            spec = _trial_spec(config, _stamp(config))
+            count, tasks, robots, revision = spec
+            for path in paths:
+                # Canonical filenames give each slot exactly one identity. A
+                # copied row cannot claim its sibling's slot or inflate totals.
+                try:
+                    identity = _identity(path.stem, spec)
+                except ValueError:
+                    damaged = True
+                    continue
+                try:
+                    row = _verified_row(path, _stamp(path), identity, revision).copy()
+                except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+                    damaged = True
+                    index, task, robot = identity
+                    row = {
+                        "scenario": index,
+                        "task": task,
+                        "robot": robot,
+                        "status": "error",
+                        "error": DAMAGED,
+                    }
+                rows.append(row)
+
+            if report["status"] == "completed":
+                exhausted = report.get("generationExhausted")
+                if exhausted is None:
+                    exhausted = experiments.saved_progress(folder)["generationExhausted"]
+                per_layout = len(tasks) * len(robots)
+                if (
+                    report["total"] != count * per_layout
+                    or len(rows) != (count - exhausted) * per_layout
+                ):
+                    raise ValueError(
+                        "Saved experiment is incomplete. A trial record is missing or unexpected."
+                    )
+
+        if damaged and damaged_layout and not any(r["status"] != "error" for r in rows):
+            raise ValueError(DAMAGED)
+        if damaged and report["status"] != "running":
+            report.update(status="error", resumable=False, error=DAMAGED)
+        report.update(results=rows, summary=experiments.summary(rows))
         return report
 
     def send_export(self, handler, ident):
@@ -588,6 +707,17 @@ def dispatch(
             prepare_plan=prepare,
         )
         if not snapshot:
+            if method == "GET" and "/trial-" in route:
+                # Check the exact payload being sent, including direct replay URLs.
+                def checked_trial(code, data):
+                    if code == 200:
+                        config = store.path(route.split("/")[1]) / "config.json"
+                        spec = _trial_spec(config, _stamp(config))
+                        identity = _identity(route.rsplit("/", 1)[1], spec)
+                        _check_trial(data["trial"], identity, spec[3])
+                    return handler._json(code, data)
+
+                proxy._json = checked_trial
             return experiments.handle(proxy, method, path, body, store=store)
         if store.request_key:
             return _send_receipt(handler, *_launch_once(proxy, store, body, files))

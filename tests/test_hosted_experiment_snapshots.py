@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_hosted_experiment_lifecycle import _trial
 
 from pipeline import (
     experiments,
@@ -89,19 +90,7 @@ def root(monkeypatch, tmp_path):
     monkeypatch.setattr(
         experiments, "implementation_identity", lambda: {"code": "fixture"}
     )
-    monkeypatch.setattr(
-        experiments,
-        "evaluate",
-        lambda cfg, sample, task, robot: {
-            "scenario": sample["index"],
-            "task": task,
-            "robot": robot,
-            "status": "completed",
-            "duration": 1,
-            "pathLength": 1,
-            "minimumBaseClearance": 1,
-        },
-    )
+    monkeypatch.setattr(experiments, "evaluate", _trial)
     monkeypatch.setattr(experiments, "LOCK", Lock())
     monkeypatch.setattr(experiments, "ACTIVE", {"root": None, "id": None})
     monkeypatch.delenv("MORPHEUS_COLLIDER_PATH", raising=False)
